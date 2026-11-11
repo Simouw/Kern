@@ -28,7 +28,7 @@ cd ui && npm install && npm run build
 | Server | `crates/rcode-server/tests/api.rs` | health public, token required, session CRUD, run to idle, read-only adoption, no MCP/prompt routes, queued follow-up runs |
 | Studio API | `crates/rcode-server/tests/api.rs`, `studio.rs` | isolated copy, tokenised preview + inspector, selection, annotation, diff, refused/confirmed merge, studio tools |
 | Desktop shell | `cargo build -p rcode-desktop` | Tauri v2, embedded server, webview target, no IPC surface |
-| MCP | `crates/rcode-mcp` unit | real stdio handshake against a mock Python server: tools, call, resources, prompts |
+| MCP | `crates/rcode-mcp` unit | stdio handshake against a mock Python server; streamable HTTP (JSON and SSE responses); explicit 401; tool adapter |
 | Studio | `crates/rcode-studio` unit | exclusions, diff, confirmation-gated merge with backup, inspector injection |
 | Plugin gate | `crates/rcode-plugin` unit | untriaged rejection, level mismatch, T3 opt-in, forbidden capabilities |
 | Security | `tests/security` | no OpenCode path is ever touched; path/symlink escape refused |

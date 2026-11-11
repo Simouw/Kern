@@ -19,6 +19,7 @@ applicable to this increment.
 | Session coordinator (one run/session) | `session/run-coordinator.ts` | `rcode-agent` | Partial | agent tests | busy returns 409; no inbox queue yet |
 | Inbox / queued messages | `session/inbox.ts` | `rcode-server` | Done | queue API test | prompts persist when their run starts (causal seq) |
 | Agent loop, max steps, streaming | `session/runner/` | `rcode-agent` | Done | scripted model | text, reasoning, tools, usage |
+| Retry with backoff on transient errors | `session/runner/` | `rcode-agent` | Partial | flaky-model test | retries before a stream is established; mid-stream retry not attempted |
 | System prompt (compiled, non-exposed) | `session/runner/` | `rcode-agent` | Done | prompt + API tests | own text, `include_str!` |
 | Context compaction | `session/compaction.ts` | `rcode-agent` | Partial | unit | deterministic keep-tail; no model summary |
 | Revert / snapshots | `session/revert.ts`, `snapshot.ts` | — | Planned | — | blob table ready |
@@ -47,7 +48,8 @@ applicable to this increment.
 | MCP stdio client | `mcp/client.ts`, `stdio.ts` | `rcode-mcp` | Done | mock server test | initialize/list/call/resources/prompts |
 | MCP tools exposed to the agent | `tool/mcp.ts` | `rcode-mcp` | Done | adapter test | registered as `mcp__server__tool`, permission `ask` |
 | MCP config wiring in `rcode serve` / `rcode run` | `config/mcp.ts` | `rcode-cli` | Done | manual | local servers only; failures logged |
-| MCP SSE/HTTP + OAuth | `mcp/connection.ts`, `oauth.ts` | — | Planned | — | explicit unsupported error |
+| MCP remote (streamable HTTP + SSE responses) | `mcp/connection.ts` | `rcode-mcp` | Done | HTTP mock tests | static headers + session id; OAuth discovery planned |
+| MCP OAuth | `mcp/oauth.ts` | — | Planned | — | 401 returned as explicit auth error |
 | Internal MCP gateway (Unix socket) | `mcp/pool.ts` | — | Planned | — | no listener by default |
 | Plugin triage gate | `plugin/*` | `rcode-plugin` | Done | plugin tests | no runtime yet |
 | Plugin runtimes T0/T1/T2/T3 | `tool/plugin/*` | — | Planned | — | |
@@ -59,7 +61,7 @@ applicable to this increment.
 | Studio missions | — | — | Planned | — | `mission` table exists |
 | Desktop Tauri shell | `packages/desktop` | `rcode-desktop` | Partial | `cargo build -p rcode-desktop` | single process + embedded server + webview; installers not produced |
 | Single binary embeds the UI | — | `rcode-server/src/assets.rs` | Done | manual | `ui/dist` embedded at build time |
-| UI: home, sidebar, session, composer, timeline, tool cards, permissions, settings | `packages/app`, `packages/session-ui` | `ui/` | Done | build + visual check | Doveki skin |
+| UI: home, sidebar, session, composer, timeline, tool cards, permissions, settings | `packages/app`, `packages/session-ui` | `ui/` | Done | build + visual check | Doveki skin; deep links; delete with confirmation; queued badge |
 | UI: command palette, files, VCS, terminal tabs | `packages/app` | — | Planned | — | |
 | Migration CLI | `cli/` | `rcode-cli` | Done | real DB dry run + apply | read-only source |
 | Headless `run` | `cli/` | `rcode-cli` | Done | agent tests | interactive/`--yes` approvals |

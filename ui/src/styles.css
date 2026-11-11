@@ -1453,3 +1453,12 @@ pre,
     overflow-y: auto;
   }
 }
+
+.danger-ghost {
+  color: var(--text-faint);
+}
+.danger-ghost:hover {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-soft));
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}

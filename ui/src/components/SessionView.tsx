@@ -10,6 +10,7 @@ type Props = {
   session: Session;
   timeline: TimelineItem[];
   busy: boolean;
+  queued: boolean;
   permission: PermissionRequest | null;
   models: ModelInfo[];
   agents: AgentInfo[];
@@ -17,12 +18,14 @@ type Props = {
   onStop: () => void;
   onReply: (allow: boolean) => void;
   onAdopt: () => void;
+  onDelete: () => void;
   initialStudio?: boolean;
 };
 
 export default function SessionView(props: Props) {
   const tokens = () => props.session.tokens.input + props.session.tokens.output;
   const [studioOpen, setStudioOpen] = createSignal(Boolean(props.initialStudio));
+  const [deleteArmed, setDeleteArmed] = createSignal(false);
   return (
     <div class="stage" classList={{ "studio-open": studioOpen() }}>
       <section class="chat">
@@ -51,6 +54,9 @@ export default function SessionView(props: Props) {
               <span class="status-dot" classList={{ run: props.busy, ok: !props.busy }} />
               {props.busy ? props.t("session.busy") : props.t("session.idle")}
             </span>
+            <Show when={props.queued}>
+              <span class="badge warn">{props.t("session.queued")}</span>
+            </Show>
           </div>
         </header>
 
@@ -136,6 +142,21 @@ export default function SessionView(props: Props) {
           <p class="micro">RACCOURCIS</p>
           <p class="micro faint">⏎ envoyer · ⇧⏎ ligne</p>
           <p class="micro faint">⌘K palette · bientôt</p>
+        </div>
+        <div class="rack-block">
+          <button
+            class="btn ghost small danger-ghost"
+            onClick={() => {
+              if (!deleteArmed()) {
+                setDeleteArmed(true);
+                window.setTimeout(() => setDeleteArmed(false), 4000);
+                return;
+              }
+              props.onDelete();
+            }}
+          >
+            {deleteArmed() ? props.t("session.confirmDelete") : props.t("session.delete")}
+          </button>
         </div>
       </aside>
       </Show>

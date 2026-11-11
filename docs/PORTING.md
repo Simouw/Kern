@@ -26,7 +26,7 @@ where it landed, and how it is tested.
 | `packages/core/src/session/model-request.ts` | gateway attribution headers (`x-opencode-session`, affinity, project, client) | `rcode-provider/src/{openai,anthropic}.rs` | provider tests + live routing probe | Done |
 | `packages/core/src/usage-limits.ts` | Go rolling/weekly/monthly + budgets | `rcode-auth/src/console.rs` | parse tests | Done |
 | `packages/core/src/credential.ts` | credential metadata + secret reference | `rcode-auth/src/credential.rs`, `rcode-storage` `credential` | vault/manager tests | Done |
-| `packages/core/src/mcp/client.ts`, `stdio.ts` | JSON-RPC handshake, tools, resources, prompts | `rcode-mcp/src/lib.rs` | mock stdio server | Partial (stdio only) |
+| `packages/core/src/mcp/client.ts`, `stdio.ts`, `connection.ts` | JSON-RPC handshake, tools, resources, prompts; stdio + streamable HTTP | `rcode-mcp/src/lib.rs` | stdio + HTTP mock servers | Partial (OAuth discovery planned) |
 | `packages/server/src/routes.ts` | REST groups, SSE | `rcode-server/src/{lib,api,events}.rs` | `tests/api.rs` | Partial (subset of groups) |
 | `packages/protocol/src/api.ts` | wire casing (`camelCase`) | `rcode-schema` serde attrs | server tests | Done |
 | `packages/app/src/*` | home, sidebar, session, composer, settings | `ui/src/*` | build + screenshot | Partial |

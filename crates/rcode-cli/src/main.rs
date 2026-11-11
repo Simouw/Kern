@@ -11,7 +11,7 @@ use rcode_auth::{
     SecretBackend,
 };
 use rcode_core::{load_config, AgentRegistry, Paths};
-use rcode_mcp::{tool_definitions, McpClient};
+use rcode_mcp::tool_definitions;
 use rcode_provider::Catalog;
 use rcode_schema::{Message, MessageId, Part, PartData, PartId, Role, Session};
 use rcode_server::{
@@ -724,7 +724,7 @@ async fn cmd_mcp(config: &rcode_schema::Config) -> Result<()> {
         return Ok(());
     }
     for (name, server) in &config.mcp.servers {
-        match McpClient::connect(name, server).await {
+        match rcode_mcp::connect(name, server).await {
             Ok(client) => match client.list_tools().await {
                 Ok(tools) => {
                     println!("{name}: {} tool(s)", tools.len());

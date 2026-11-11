@@ -9,10 +9,10 @@ une webview SolidJS construite à la compilation ; elle ne contient aucune logiq
 d'agent et aucun secret.
 
 > **État :** moteur, stockage, serveur, providers (OpenAI Chat Completions +
-> Anthropic Messages), outils, auth Console/Go, client MCP stdio, Studio complet
+> Anthropic Messages), outils, auth Console/Go, client MCP stdio + streamable HTTP, Studio complet
 > (copie isolée, preview, sélection, annotations, diff, merge confirmé, outils agent),
 > file d'attente des messages, UI web et **shell desktop Tauri** sont implémentés et
-> testés. Le binaire `rcode` embarque l'UI. Les runtimes de plugins, le MCP distant,
+> testés. Le binaire `rcode` embarque l'UI. Les runtimes de plugins, le MCP OAuth,
 > les missions Studio et les installeurs desktop restent à faire.
 > Voir [`docs/PARITY.md`](docs/PARITY.md).
 

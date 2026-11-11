@@ -131,7 +131,7 @@ export const api = {
   adopt: (id: string) => request<Session>(`/api/session/${id}/adopt`, { method: "POST" }),
   timeline: (id: string) => request<TimelineItem[]>(`/api/session/${id}/message`),
   send: (id: string, body: { parts: { type: string; text: string }[]; model?: string; agent?: string }) =>
-    request<{ accepted: boolean }>(`/api/session/${id}/message`, {
+    request<{ accepted: boolean; queued: boolean }>(`/api/session/${id}/message`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

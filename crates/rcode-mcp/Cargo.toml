@@ -13,8 +13,13 @@ tokio-util = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
+reqwest = { workspace = true }
+futures = { workspace = true }
+eventsource-stream = "0.2"
 rcode-tools = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+axum = { workspace = true }
+
 rcode-core = { workspace = true }

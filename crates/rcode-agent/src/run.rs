@@ -254,7 +254,7 @@ impl AgentEngine {
             },
         )?;
 
-        for step in 0..max_steps {
+        'steps: for step in 0..max_steps {
             if options.cancel.is_cancelled() {
                 outcome.interrupted = true;
                 break;
@@ -297,7 +297,35 @@ impl AgentEngine {
                 project_id: Some(session.project_id.to_string()),
             };
 
-            let mut stream = model.stream(request, options.cancel.clone()).await?;
+            // Retry only failures that happen before a stream is established, so a
+            // retry can never duplicate already-persisted text or tool parts.
+            let mut attempt = 0u32;
+            let mut stream = loop {
+                match model.stream(request.clone(), options.cancel.clone()).await {
+                    Ok(stream) => break stream,
+                    Err(error) if error.is_retryable() && attempt < 2 => {
+                        attempt += 1;
+                        let delay = std::time::Duration::from_millis(300 * u64::from(attempt));
+                        tracing::warn!(
+                            attempt,
+                            %error,
+                            "retrying provider request after transient failure"
+                        );
+                        tokio::select! {
+                            _ = tokio::time::sleep(delay) => {}
+                            _ = options.cancel.cancelled() => {
+                                outcome.interrupted = true;
+                                break 'steps;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.fail_part(&assistant, next_ordinal, &error)?;
+                        self.finish_run(&session, &outcome)?;
+                        return Err(error.into());
+                    }
+                }
+            };
             let mut text_ordinal: Option<u32> = None;
             let mut reasoning_ordinal: Option<u32> = None;
             let mut calls: Vec<(String, String, Value)> = Vec::new();
@@ -1011,6 +1039,114 @@ mod tests {
             "isolated"
         );
         assert!(!source.path().join("copy.txt").exists());
+    }
+
+    struct FlakyModel {
+        info: ModelInfo,
+        calls: std::sync::atomic::AtomicU32,
+        fail_first: u32,
+    }
+
+    #[async_trait]
+    impl LanguageModel for FlakyModel {
+        async fn stream(
+            &self,
+            _request: LlmRequest,
+            _cancel: CancellationToken,
+        ) -> Result<rcode_provider::LlmStream, ProviderError> {
+            let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if call < self.fail_first {
+                return Err(ProviderError::RateLimit("slow down".into()));
+            }
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(LlmEvent::TextDelta { text: "ok".into() }),
+                Ok(LlmEvent::Finish {
+                    reason: FinishReason::Stop,
+                }),
+            ])))
+        }
+
+        fn info(&self) -> &ModelInfo {
+            &self.info
+        }
+
+        fn protocol(&self) -> rcode_schema::Protocol {
+            rcode_schema::Protocol::ChatCompletions
+        }
+    }
+
+    struct FlakyFactory(Arc<FlakyModel>);
+
+    impl ModelFactory for FlakyFactory {
+        fn build(
+            &self,
+            _model: &rcode_schema::session::ModelRef,
+        ) -> Result<Arc<dyn LanguageModel>, ProviderError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_provider_errors_are_retried_before_streaming() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let store = Arc::new(Store::open_memory().expect("store"));
+        let project = store.project_for_directory(dir.path()).expect("project");
+        let session = Session::new(project.id.clone(), dir.path().to_string_lossy());
+        store.create_session(&session).expect("session");
+        let user = Message {
+            id: MessageId::new(),
+            session_id: session.id.clone(),
+            role: Role::User,
+            seq: 1,
+            time_created: 0,
+            time_updated: 0,
+            model: None,
+            agent: None,
+        };
+        store.add_message(&user).expect("user");
+        store
+            .put_part(&Part {
+                id: PartId::new(),
+                message_id: user.id.clone(),
+                session_id: session.id.clone(),
+                ordinal: 0,
+                data: PartData::Text {
+                    text: "retry".into(),
+                },
+                time_created: 0,
+                time_updated: 0,
+            })
+            .expect("part");
+        let model = Arc::new(FlakyModel {
+            info: ModelInfo::default(),
+            calls: std::sync::atomic::AtomicU32::new(0),
+            fail_first: 2,
+        });
+        let engine = AgentEngine::new(
+            store,
+            Arc::new(FlakyFactory(model.clone())),
+            ToolRegistry::builtin(),
+            AgentRegistry::builtin(),
+            rcode_schema::Config::default(),
+        );
+        let outcome = engine
+            .run(
+                RunOptions::new(session.id.clone())
+                    .with_approver(Arc::new(AllowAll))
+                    .with_model(rcode_schema::session::ModelRef {
+                        provider_id: "fake".into(),
+                        model_id: "fake".into(),
+                        variant: None,
+                    }),
+            )
+            .await
+            .expect("run");
+        assert_eq!(outcome.final_text, "ok");
+        assert_eq!(
+            model.calls.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "two transient failures then a success"
+        );
     }
 
     #[tokio::test]

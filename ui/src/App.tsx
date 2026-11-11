@@ -41,6 +41,7 @@ export default function App() {
   const [current, setCurrent] = createSignal<Session | null>(null);
   const [timeline, setTimeline] = createSignal<TimelineItem[]>([]);
   const [busy, setBusy] = createSignal(false);
+  const [queued, setQueued] = createSignal(false);
   const [permission, setPermission] = createSignal<PermissionRequest | null>(null);
   const [error, setError] = createSignal("");
 
@@ -131,6 +132,7 @@ export default function App() {
           break;
         case "session.idle":
           setBusy(false);
+          setQueued(false);
           setPermission(null);
           scheduleTimelineRefresh(id);
           void refreshSessions();
@@ -161,6 +163,7 @@ export default function App() {
   async function openSession(session: Session) {
     setError("");
     setBusy(false);
+    setQueued(false);
     setPermission(null);
     setCurrent(session);
     setView("session");
@@ -205,10 +208,29 @@ export default function App() {
     setError("");
     setBusy(true);
     try {
-      await api.send(session.id, { parts: [{ type: "text", text }], model, agent });
+      const result = await api.send(session.id, {
+        parts: [{ type: "text", text }],
+        model,
+        agent,
+      });
+      setQueued(Boolean(result.queued));
       scheduleTimelineRefresh(session.id);
     } catch (cause) {
       setBusy(false);
+      setError(String(cause));
+    }
+  }
+
+  async function removeSession() {
+    const session = current();
+    if (!session) return;
+    try {
+      await api.deleteSession(session.id);
+      source?.close();
+      setCurrent(null);
+      setView("home");
+      await refreshSessions();
+    } catch (cause) {
       setError(String(cause));
     }
   }
@@ -317,6 +339,7 @@ export default function App() {
                     session={session()}
                     timeline={timeline()}
                     busy={busy()}
+                    queued={queued()}
                     permission={permission()}
                     models={models()}
                     agents={agents()}
@@ -324,6 +347,7 @@ export default function App() {
                     onStop={() => void stop()}
                     onReply={(allow) => void reply(allow)}
                     onAdopt={() => void adopt()}
+                    onDelete={() => void removeSession()}
                     initialStudio={requestedStudio}
                   />
                 )}

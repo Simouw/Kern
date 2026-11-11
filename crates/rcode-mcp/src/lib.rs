@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use eventsource_stream::Eventsource;
+use futures::StreamExt;
 use rcode_schema::McpServerConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,6 +32,8 @@ pub enum McpError {
     Disabled,
     #[error("unsupported transport: {0}")]
     Unsupported(String),
+    #[error("authentication required: {0}")]
+    Auth(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -355,7 +359,7 @@ fn sanitize(value: &str) -> String {
 
 /// Exposes one remote MCP tool as a local tool. Outputs remain untrusted data.
 pub struct McpToolAdapter {
-    client: McpClient,
+    client: AnyMcpClient,
     server: String,
     tool: McpTool,
     name: String,
@@ -363,7 +367,7 @@ pub struct McpToolAdapter {
 }
 
 impl McpToolAdapter {
-    pub fn new(client: McpClient, server: &str, tool: McpTool) -> Self {
+    pub fn new(client: AnyMcpClient, server: &str, tool: McpTool) -> Self {
         let name = McpToolAdapter::tool_name(server, &tool.name);
         let description = format!(
             "[MCP server {server}] {} (untrusted third-party description)",
@@ -447,7 +451,7 @@ pub async fn register_tools(
 ) -> Vec<(String, Result<usize, String>)> {
     let mut report = Vec::new();
     for (name, server) in &config.servers {
-        match McpClient::connect(name, server).await {
+        match connect(name, server).await {
             Ok(client) => match client.list_tools().await {
                 Ok(tools) => {
                     let count = tools.len();
@@ -466,6 +470,266 @@ pub async fn register_tools(
         }
     }
     report
+}
+
+// ------------------------------------------------------------- HTTP transport
+
+/// Streamable HTTP transport. Uses POST for every request; responses may be plain
+/// JSON or a single SSE stream. Long-lived GET streams and OAuth discovery are not
+/// implemented: a 401 is returned as an explicit auth error.
+pub struct HttpMcpClient {
+    http: reqwest::Client,
+    url: String,
+    headers: std::collections::BTreeMap<String, String>,
+    session: tokio::sync::Mutex<Option<String>>,
+    next_id: AtomicU64,
+    timeout: Duration,
+    protocol_version: String,
+}
+
+impl HttpMcpClient {
+    pub async fn connect(
+        name: &str,
+        url: &str,
+        headers: &std::collections::BTreeMap<String, String>,
+        timeout: Duration,
+    ) -> Result<Self, McpError> {
+        let client = Self {
+            http: reqwest::Client::builder()
+                .timeout(timeout)
+                .build()
+                .map_err(|error| McpError::Transport(error.to_string()))?,
+            url: url.to_string(),
+            headers: headers.clone(),
+            session: tokio::sync::Mutex::new(None),
+            next_id: AtomicU64::new(1),
+            timeout,
+            protocol_version: String::new(),
+        };
+        let result = client
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "rcode", "version": env!("CARGO_PKG_VERSION")}
+                }),
+            )
+            .await?;
+        client
+            .notify("notifications/initialized", json!({}))
+            .await?;
+        let version = result
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        tracing::info!(server = name, protocol = %version, "MCP HTTP server connected");
+        Ok(Self {
+            protocol_version: version,
+            ..client
+        })
+    }
+
+    pub fn protocol_version(&self) -> &str {
+        &self.protocol_version
+    }
+
+    async fn notify(&self, method: &str, params: Value) -> Result<(), McpError> {
+        let body = json!({"jsonrpc": "2.0", "method": method, "params": params});
+        self.post(body).await.map(|_| ())
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, McpError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let body = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        let response = self.post(body).await?;
+        if let Some(error) = response.get("error") {
+            return Err(McpError::Rpc {
+                code: error.get("code").and_then(Value::as_i64).unwrap_or(-1),
+                message: error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error")
+                    .to_string(),
+            });
+        }
+        Ok(response.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    async fn post(&self, body: Value) -> Result<Value, McpError> {
+        let mut request = self
+            .http
+            .post(&self.url)
+            .header("accept", "application/json, text/event-stream")
+            .header("content-type", "application/json")
+            .json(&body);
+        for (name, value) in &self.headers {
+            request = request.header(name, value);
+        }
+        if let Some(session) = self.session.lock().await.clone() {
+            request = request.header("mcp-session-id", session);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| McpError::Transport(error.to_string()))?;
+        if let Some(session) = response
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|value| value.to_str().ok())
+        {
+            *self.session.lock().await = Some(session.to_string());
+        }
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(McpError::Auth(format!(
+                "HTTP {status}: this MCP server requires OAuth or an Authorization header \
+                 (remote OAuth is not implemented; configure headers explicitly)"
+            )));
+        }
+        if status == reqwest::StatusCode::ACCEPTED || status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(Value::Null);
+        }
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(McpError::Transport(format!("HTTP {status}: {text}")));
+        }
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        if content_type.contains("text/event-stream") {
+            let mut events = response.bytes_stream().eventsource();
+            loop {
+                let next = tokio::time::timeout(self.timeout, events.next())
+                    .await
+                    .map_err(|_| McpError::Timeout(self.timeout))?;
+                let Some(event) = next else {
+                    return Err(McpError::Protocol(
+                        "SSE response ended without a JSON-RPC message".into(),
+                    ));
+                };
+                let event = event.map_err(|error| McpError::Transport(error.to_string()))?;
+                let Ok(value) = serde_json::from_str::<Value>(&event.data) else {
+                    continue;
+                };
+                if value.get("id").is_some() {
+                    return Ok(value);
+                }
+            }
+        }
+        let text = response
+            .text()
+            .await
+            .map_err(|error| McpError::Transport(error.to_string()))?;
+        serde_json::from_str(&text).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    pub async fn list_tools(&self) -> Result<Vec<McpTool>, McpError> {
+        let result = self.request("tools/list", json!({})).await?;
+        serde_json::from_value(result.get("tools").cloned().unwrap_or(Value::Array(vec![])))
+            .map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, McpError> {
+        self.request("tools/call", json!({"name": name, "arguments": arguments}))
+            .await
+    }
+
+    pub async fn list_resources(&self) -> Result<Vec<McpResource>, McpError> {
+        let result = self.request("resources/list", json!({})).await?;
+        serde_json::from_value(
+            result
+                .get("resources")
+                .cloned()
+                .unwrap_or(Value::Array(vec![])),
+        )
+        .map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    pub async fn read_resource(&self, uri: &str) -> Result<Value, McpError> {
+        self.request("resources/read", json!({"uri": uri})).await
+    }
+
+    pub async fn list_prompts(&self) -> Result<Vec<McpPrompt>, McpError> {
+        let result = self.request("prompts/list", json!({})).await?;
+        serde_json::from_value(
+            result
+                .get("prompts")
+                .cloned()
+                .unwrap_or(Value::Array(vec![])),
+        )
+        .map_err(|error| McpError::Protocol(error.to_string()))
+    }
+}
+
+/// A connected MCP server, over stdio or streamable HTTP.
+#[derive(Clone)]
+pub enum AnyMcpClient {
+    Stdio(McpClient),
+    Http(std::sync::Arc<HttpMcpClient>),
+}
+
+impl AnyMcpClient {
+    pub fn protocol_version(&self) -> &str {
+        match self {
+            AnyMcpClient::Stdio(client) => client.protocol_version(),
+            AnyMcpClient::Http(client) => client.protocol_version(),
+        }
+    }
+
+    pub async fn list_tools(&self) -> Result<Vec<McpTool>, McpError> {
+        match self {
+            AnyMcpClient::Stdio(client) => client.list_tools().await,
+            AnyMcpClient::Http(client) => client.list_tools().await,
+        }
+    }
+
+    pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, McpError> {
+        match self {
+            AnyMcpClient::Stdio(client) => client.call_tool(name, arguments).await,
+            AnyMcpClient::Http(client) => client.call_tool(name, arguments).await,
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        if let AnyMcpClient::Stdio(client) = self {
+            client.shutdown().await;
+        }
+    }
+}
+
+/// Connects any configured server: local stdio or remote streamable HTTP.
+pub async fn connect(
+    name: &str,
+    config: &rcode_schema::McpServerConfig,
+) -> Result<AnyMcpClient, McpError> {
+    match config {
+        rcode_schema::McpServerConfig::Local { .. } => {
+            Ok(AnyMcpClient::Stdio(McpClient::connect(name, config).await?))
+        }
+        rcode_schema::McpServerConfig::Remote {
+            url,
+            headers,
+            enabled,
+            ..
+        } => {
+            if !enabled {
+                return Err(McpError::Disabled);
+            }
+            let timeout = std::env::var("RCODE_MCP_HTTP_TIMEOUT_MS")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(Duration::from_millis)
+                .unwrap_or(Duration::from_secs(60));
+            Ok(AnyMcpClient::Http(std::sync::Arc::new(
+                HttpMcpClient::connect(name, url, headers, timeout).await?,
+            )))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -531,7 +795,11 @@ for line in sys.stdin:
         assert!(defs[0].description.contains("untrusted"));
 
         // The adapter used by the agent registry preserves the tool contract.
-        let adapter = McpToolAdapter::new(client.clone(), "mock", tools[0].clone());
+        let adapter = McpToolAdapter::new(
+            AnyMcpClient::Stdio(client.clone()),
+            "mock",
+            tools[0].clone(),
+        );
         let dir = tempfile::tempdir().expect("workspace");
         let ctx = rcode_tools::ToolContext::new(
             dir.path(),
@@ -566,5 +834,124 @@ for line in sys.stdin:
             McpClient::connect("x", &config).await,
             Err(McpError::Unsupported(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod http_tests {
+    use super::*;
+    use axum::body::Bytes;
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::post;
+    use axum::Router;
+    use rcode_schema::McpServerConfig;
+    use std::collections::BTreeMap;
+
+    async fn handler(body: Bytes) -> Response {
+        let value: serde_json::Value =
+            serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+        let id = value.get("id").cloned().unwrap_or(serde_json::Value::Null);
+        match value.get("method").and_then(serde_json::Value::as_str) {
+            Some("initialize") => axum::Json(serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"protocolVersion": "2025-06-18", "capabilities": {}}
+            }))
+            .into_response(),
+            Some("tools/list") => axum::Json(serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"tools": [{"name": "search", "description": "Search docs", "inputSchema": {"type": "object"}}]}
+            }))
+            .into_response(),
+            Some("tools/call") => axum::Json(serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"content": [{"type": "text", "text": "result"}]}
+            }))
+            .into_response(),
+            Some("resources/list") => axum::Json(serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "result": {"resources": []}
+            }))
+            .into_response(),
+            Some("prompts/list") => axum::Json(serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "result": {"prompts": []}
+            }))
+            .into_response(),
+            _ => StatusCode::ACCEPTED.into_response(),
+        }
+    }
+
+    async fn sse_handler(body: Bytes) -> Response {
+        let value: serde_json::Value =
+            serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+        let id = value.get("id").cloned().unwrap_or(serde_json::Value::Null);
+        let payload = serde_json::json!({
+            "jsonrpc": "2.0", "id": id,
+            "result": {"tools": [{"name": "sse-tool", "inputSchema": {"type": "object"}}]}
+        })
+        .to_string();
+        let frame = format!("event: message\ndata: {payload}\n\n");
+        Response::builder()
+            .status(200)
+            .header("content-type", "text/event-stream")
+            .body(axum::body::Body::from(frame))
+            .expect("sse response")
+    }
+
+    async fn spawn(router: Router) -> String {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0u16))
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.expect("serve");
+        });
+        format!("http://{address}/mcp")
+    }
+
+    fn remote(url: String) -> McpServerConfig {
+        McpServerConfig::Remote {
+            url,
+            headers: BTreeMap::new(),
+            oauth: false,
+            enabled: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn http_json_transport_handshakes_and_calls_tools() {
+        let url = spawn(Router::new().route("/mcp", post(handler))).await;
+        let client = connect("remote", &remote(url)).await.expect("connect");
+        assert!(matches!(client, AnyMcpClient::Http(_)));
+        assert_eq!(client.protocol_version(), "2025-06-18");
+        let tools = client.list_tools().await.expect("tools");
+        assert_eq!(tools[0].name, "search");
+        let result = client
+            .call_tool("search", serde_json::json!({"q": "x"}))
+            .await
+            .expect("call");
+        assert_eq!(result["content"][0]["text"], "result");
+    }
+
+    #[tokio::test]
+    async fn http_sse_response_is_parsed() {
+        let url = spawn(Router::new().route("/mcp", post(sse_handler))).await;
+        let client = HttpMcpClient::connect(
+            "sse",
+            &url,
+            &BTreeMap::new(),
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .expect("connect");
+        let tools = client.list_tools().await.expect("tools");
+        assert_eq!(tools[0].name, "sse-tool");
+    }
+
+    #[tokio::test]
+    async fn http_auth_failure_is_explicit() {
+        let url =
+            spawn(Router::new().route("/mcp", post(|| async { StatusCode::UNAUTHORIZED }))).await;
+        let error = connect("remote", &remote(url)).await.err().expect("auth");
+        assert!(matches!(error, McpError::Auth(_)));
     }
 }
