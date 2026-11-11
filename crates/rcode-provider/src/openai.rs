@@ -182,6 +182,17 @@ impl LanguageModel for OpenAiModel {
         for (name, value) in self.config.inference_headers(&self.base_url) {
             builder = builder.header(name, value);
         }
+        builder = builder.header("x-opencode-client", "rcode");
+        if let Some(session) = &request.session_id {
+            builder = builder
+                .header("x-opencode-session", session)
+                .header("x-opencode-session-id", session)
+                .header("x-session-affinity", session)
+                .header("X-Session-Id", session);
+        }
+        if let Some(project) = &request.project_id {
+            builder = builder.header("x-opencode-project", project);
+        }
         let response = builder
             .send()
             .await
@@ -348,6 +359,8 @@ mod tests {
             temperature: Some(0.2),
             max_tokens: Some(1000),
             reasoning: true,
+            session_id: Some("ses_test".into()),
+            project_id: Some("prj_test".into()),
         }
     }
 

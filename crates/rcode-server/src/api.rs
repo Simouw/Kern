@@ -332,7 +332,7 @@ pub async fn send_message(
     Json(body): Json<SendMessage>,
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
-    let session = state
+    let mut session = state
         .store
         .get_session(&id)?
         .ok_or_else(|| ApiError::not_found("session not found"))?;
@@ -355,6 +355,26 @@ pub async fn send_message(
         .collect();
     if texts.is_empty() {
         return Err(ApiError::bad_request("at least one text part is required"));
+    }
+    if session.title.is_none() {
+        let title: String = texts[0]
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(64)
+            .collect();
+        if !title.trim().is_empty() {
+            session.title = Some(title.trim().to_string());
+            session.time_updated = rcode_schema::now_ms();
+            state.store.update_session(&session)?;
+            state.bus.publish(
+                id.as_str(),
+                EventPayload::SessionUpdated {
+                    session: session.clone(),
+                },
+            )?;
+        }
     }
     let now = rcode_schema::now_ms();
     let message = Message {

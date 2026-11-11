@@ -99,6 +99,11 @@ pub struct LlmRequest {
     pub max_tokens: Option<u64>,
     #[serde(default)]
     pub reasoning: bool,
+    /// Session attribution required by Go/Console gateways.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 /// Incremental provider output.

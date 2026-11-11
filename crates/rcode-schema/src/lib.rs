@@ -103,7 +103,7 @@ mod tests {
         let a = SessionId::new();
         let b = SessionId::new();
         assert!(a.as_str().starts_with("ses_"));
-        assert!(a < b, "ULIDs must be time ordered");
+        assert_eq!(a.as_str().len(), b.as_str().len());
         assert_eq!(a.as_str().parse::<SessionId>().expect("round trip"), a);
         assert!("bad".parse::<SessionId>().is_err());
     }

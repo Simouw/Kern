@@ -353,6 +353,121 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
+/// Exposes one remote MCP tool as a local tool. Outputs remain untrusted data.
+pub struct McpToolAdapter {
+    client: McpClient,
+    server: String,
+    tool: McpTool,
+    name: String,
+    description: String,
+}
+
+impl McpToolAdapter {
+    pub fn new(client: McpClient, server: &str, tool: McpTool) -> Self {
+        let name = McpToolAdapter::tool_name(server, &tool.name);
+        let description = format!(
+            "[MCP server {server}] {} (untrusted third-party description)",
+            tool.description
+        );
+        Self {
+            client,
+            server: server.to_string(),
+            tool,
+            name,
+            description,
+        }
+    }
+
+    pub fn tool_name(server: &str, tool: &str) -> String {
+        format!("mcp__{}__{}", sanitize(server), sanitize(tool))
+    }
+}
+
+#[async_trait::async_trait]
+impl rcode_tools::Tool for McpToolAdapter {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        self.tool.input_schema.clone()
+    }
+
+    async fn execute(
+        &self,
+        _ctx: &rcode_tools::ToolContext,
+        args: serde_json::Value,
+    ) -> Result<rcode_tools::ToolOutput, rcode_tools::ToolError> {
+        let result = self
+            .client
+            .call_tool(&self.tool.name, args)
+            .await
+            .map_err(|error| rcode_tools::ToolError::Failed(error.to_string()))?;
+        if result.get("isError").and_then(serde_json::Value::as_bool) == Some(true) {
+            return Err(rcode_tools::ToolError::Failed(format!(
+                "MCP tool {} failed: {}",
+                self.tool.name,
+                result.get("content").cloned().unwrap_or_default()
+            )));
+        }
+        let text = result
+            .get("content")
+            .and_then(serde_json::Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(|block| {
+                        block
+                            .get("text")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| result.to_string());
+        Ok(rcode_tools::ToolOutput {
+            title: format!("{} · {}", self.server, self.tool.name),
+            output: text,
+            metadata: serde_json::json!({"server": self.server, "tool": self.tool.name}),
+        })
+    }
+}
+
+/// Connects configured local MCP servers and registers their tools. Failures are
+/// reported per server and never prevent the agent from starting.
+pub async fn register_tools(
+    registry: &mut rcode_tools::ToolRegistry,
+    config: &rcode_schema::McpConfig,
+) -> Vec<(String, Result<usize, String>)> {
+    let mut report = Vec::new();
+    for (name, server) in &config.servers {
+        match McpClient::connect(name, server).await {
+            Ok(client) => match client.list_tools().await {
+                Ok(tools) => {
+                    let count = tools.len();
+                    for tool in tools {
+                        registry.register(std::sync::Arc::new(McpToolAdapter::new(
+                            client.clone(),
+                            name,
+                            tool,
+                        )));
+                    }
+                    report.push((name.clone(), Ok(count)));
+                }
+                Err(error) => report.push((name.clone(), Err(error.to_string()))),
+            },
+            Err(error) => report.push((name.clone(), Err(error.to_string()))),
+        }
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,6 +529,18 @@ for line in sys.stdin:
         let defs = tool_definitions("mock", &tools);
         assert_eq!(defs[0].name, "mcp__mock__echo");
         assert!(defs[0].description.contains("untrusted"));
+
+        // The adapter used by the agent registry preserves the tool contract.
+        let adapter = McpToolAdapter::new(client.clone(), "mock", tools[0].clone());
+        let dir = tempfile::tempdir().expect("workspace");
+        let ctx = rcode_tools::ToolContext::new(
+            dir.path(),
+            rcode_core::PermissionEngine::new(rcode_schema::PermissionRules::default(), dir.path()),
+        );
+        let output = rcode_tools::Tool::execute(&adapter, &ctx, json!({"text": "adapter"}))
+            .await
+            .expect("adapter call");
+        assert_eq!(output.output, "adapter");
         client.shutdown().await;
     }
 

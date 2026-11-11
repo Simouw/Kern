@@ -23,7 +23,7 @@ applicable to this increment.
 | Context compaction | `session/compaction.ts` | `rcode-agent` | Partial | unit | deterministic keep-tail; no model summary |
 | Revert / snapshots | `session/revert.ts`, `snapshot.ts` | — | Planned | — | blob table ready |
 | Subagents / child sessions | `session/subagent-*.ts` | — | Planned | — | `parent_id` exists |
-| Title generation / session stats | `session/title.ts`, `stats.ts` | — | Partial | — | tokens/cost tracked; no auto title |
+| Title generation / session stats | `session/title.ts`, `stats.ts` | `rcode-server` | Partial | — | first-prompt title; tokens/cost tracked; no model title |
 | Permission engine (allow/ask/deny, wildcard) | `permission.ts` | `rcode-core` | Done | core tests | ordered rules, deny precedence |
 | Interactive approvals | `permission/saved.ts` | `rcode-server` | Done | agent/server tests | oneshot + event + timeout |
 | Permissions saved per project | `permission/saved.ts` | — | Planned | — | table exists |
@@ -39,12 +39,14 @@ applicable to this increment.
 | OpenAI Chat Completions streaming | `packages/ai` | `rcode-provider` | Done | body/unit tests | tool calls, usage, reasoning deltas |
 | Anthropic Messages streaming | `packages/ai` | `rcode-provider` | Done | body/unit tests | thinking + tool use |
 | OpenAI Responses / Gemini / SystemOne | `packages/ai/src/protocols` | `rcode-provider` | Planned | — | explicit `Unsupported` error |
-| OpenCode Go / Zen endpoints | `plugin/provider/opencode.ts` | `rcode-provider` | Done | catalog tests | base URLs + org headers |
+| OpenCode Go / Zen endpoints | `plugin/provider/opencode.ts` | `rcode-provider` | Done | catalog + live routing probe | base URLs, org headers, session attribution headers (`x-opencode-session*`) |
 | Console device flow + refresh | `plugin/provider/opencode.ts` | `rcode-auth` | Done | parse tests | live login not exercised in CI |
 | Console orgs / SSO / config / instructions / skills | `plugin/provider/opencode.ts` | `rcode-auth` | Done | parse tests | config not applied to runtime yet |
 | Console budgets + Go usage | `usage-limits.ts` | `rcode-auth` | Done | parse tests | UI meters |
 | OS keyring + encrypted vault | `credential.ts` | `rcode-auth` | Done | vault tests | Argon2id + XChaCha20 |
 | MCP stdio client | `mcp/client.ts`, `stdio.ts` | `rcode-mcp` | Done | mock server test | initialize/list/call/resources/prompts |
+| MCP tools exposed to the agent | `tool/mcp.ts` | `rcode-mcp` | Done | adapter test | registered as `mcp__server__tool`, permission `ask` |
+| MCP config wiring in `rcode serve` / `rcode run` | `config/mcp.ts` | `rcode-cli` | Done | manual | local servers only; failures logged |
 | MCP SSE/HTTP + OAuth | `mcp/connection.ts`, `oauth.ts` | — | Planned | — | explicit unsupported error |
 | Internal MCP gateway (Unix socket) | `mcp/pool.ts` | — | Planned | — | no listener by default |
 | Plugin triage gate | `plugin/*` | `rcode-plugin` | Done | plugin tests | no runtime yet |

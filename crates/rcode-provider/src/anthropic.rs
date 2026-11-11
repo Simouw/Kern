@@ -185,6 +185,17 @@ impl LanguageModel for AnthropicModel {
         for (name, value) in self.config.inference_headers(&self.base_url) {
             builder = builder.header(name, value);
         }
+        builder = builder.header("x-opencode-client", "rcode");
+        if let Some(session) = &request.session_id {
+            builder = builder
+                .header("x-opencode-session", session)
+                .header("x-opencode-session-id", session)
+                .header("x-session-affinity", session)
+                .header("X-Session-Id", session);
+        }
+        if let Some(project) = &request.project_id {
+            builder = builder.header("x-opencode-project", project);
+        }
         let response = builder
             .send()
             .await
@@ -355,6 +366,8 @@ mod tests {
             temperature: None,
             max_tokens: Some(100),
             reasoning: false,
+            session_id: None,
+            project_id: None,
         };
         let body = messages_body(&request, &ModelInfo::default());
         assert_eq!(body["system"], "system");

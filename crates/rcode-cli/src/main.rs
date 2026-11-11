@@ -141,7 +141,7 @@ async fn main() {
     let cli = Cli::parse();
     init_tracing(cli.verbose);
     if let Err(error) = run(cli).await {
-        eprintln!("rcode: {error:#}");
+        eprintln!("rcode: {error}");
         std::process::exit(1);
     }
 }
@@ -180,17 +180,24 @@ async fn run(cli: Cli) -> Result<()> {
     }
 }
 
-fn engine(
+async fn engine(
     store: Arc<Store>,
     credentials: Option<Arc<CredentialManager>>,
     config: rcode_schema::Config,
 ) -> Result<Arc<AgentEngine>> {
     let catalog = Arc::new(std::sync::RwLock::new(Catalog::embedded()));
     let factory = Arc::new(CatalogModelFactory::new(catalog, credentials));
+    let mut tools = ToolRegistry::builtin();
+    for (name, result) in rcode_mcp::register_tools(&mut tools, &config.mcp).await {
+        match result {
+            Ok(count) => tracing::info!(server = %name, tools = count, "MCP tools registered"),
+            Err(error) => tracing::warn!(server = %name, %error, "MCP server unavailable"),
+        }
+    }
     Ok(Arc::new(AgentEngine::new(
         store,
         factory,
-        ToolRegistry::builtin(),
+        tools,
         AgentRegistry::builtin(),
         config,
     )))
@@ -210,7 +217,7 @@ async fn cmd_serve(
             host = args.host
         );
     }
-    let engine = engine(store.clone(), credentials.clone(), config.clone())?;
+    let engine = engine(store.clone(), credentials.clone(), config.clone()).await?;
     let token = args.token.unwrap_or_else(generate_token);
     let ui = args.ui.or_else(|| {
         let default = PathBuf::from("ui/dist");
@@ -298,7 +305,7 @@ async fn cmd_run(
     store.create_session(&session)?;
     simulate_user_message(&store, &session, &args.prompt.join(" "))?;
 
-    let engine = engine(store.clone(), credentials, config)?;
+    let engine = engine(store.clone(), credentials, config).await?;
     let mut options = RunOptions::new(session.id.clone());
     options.agent = Some(args.agent);
     options.model = session.model.clone();

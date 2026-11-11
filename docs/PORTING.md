@@ -23,6 +23,7 @@ where it landed, and how it is tested.
 | `packages/core/src/tool/plugin/*` | read/write/edit/patch/glob/grep/shell | `rcode-tools/src/fs.rs`, `shell.rs` | tools tests | Done |
 | `packages/core/src/models-dev.ts` | catalog + fallback snapshot | `rcode-provider/src/catalog.rs`, `data/models.json` | catalog tests | Done |
 | `packages/core/src/plugin/provider/opencode.ts` | device flow, refresh, orgs, config, SSO, skills | `rcode-auth/src/console.rs` | parse/URL/org tests | Partial (runtime config application) |
+| `packages/core/src/session/model-request.ts` | gateway attribution headers (`x-opencode-session`, affinity, project, client) | `rcode-provider/src/{openai,anthropic}.rs` | provider tests + live routing probe | Done |
 | `packages/core/src/usage-limits.ts` | Go rolling/weekly/monthly + budgets | `rcode-auth/src/console.rs` | parse tests | Done |
 | `packages/core/src/credential.ts` | credential metadata + secret reference | `rcode-auth/src/credential.rs`, `rcode-storage` `credential` | vault/manager tests | Done |
 | `packages/core/src/mcp/client.ts`, `stdio.ts` | JSON-RPC handshake, tools, resources, prompts | `rcode-mcp/src/lib.rs` | mock stdio server | Partial (stdio only) |

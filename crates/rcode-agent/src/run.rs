@@ -287,6 +287,8 @@ impl AgentEngine {
                 temperature: None,
                 max_tokens: Some(info.limit.output.clamp(1024, 32_000)),
                 reasoning: info.reasoning,
+                session_id: Some(session.id.to_string()),
+                project_id: Some(session.project_id.to_string()),
             };
 
             let mut stream = model.stream(request, options.cancel.clone()).await?;
