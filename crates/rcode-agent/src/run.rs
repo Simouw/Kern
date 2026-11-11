@@ -92,6 +92,8 @@ pub struct RunOptions {
     pub approver: Arc<dyn Approver>,
     pub max_steps: Option<u32>,
     pub instructions: Option<String>,
+    /// Overrides the session directory (used by Studio to run in an isolated copy).
+    pub workspace: Option<std::path::PathBuf>,
 }
 
 impl RunOptions {
@@ -104,6 +106,7 @@ impl RunOptions {
             approver: Arc::new(DenyAll),
             max_steps: None,
             instructions: None,
+            workspace: None,
         }
     }
 
@@ -170,7 +173,10 @@ impl AgentEngine {
         if session.read_only {
             return Err(AgentError::ReadOnly);
         }
-        let workspace = PathBuf::from(&session.directory)
+        let workspace = options
+            .workspace
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(&session.directory))
             .canonicalize()
             .map_err(|_| {
                 AgentError::Io(std::io::Error::new(
@@ -523,6 +529,7 @@ impl AgentEngine {
                     workspace: workspace.clone(),
                     permissions: permissions.clone(),
                     cancel: options.cancel.child_token(),
+                    session_id: Some(session.id.to_string()),
                 };
                 let execution = tokio::select! {
                     _ = options.cancel.cancelled() => Err(rcode_tools::ToolError::Cancelled),
@@ -969,6 +976,41 @@ mod tests {
             .expect("tool part");
         assert_eq!(tool.0, ToolStatus::Error);
         assert!(tool.1.unwrap_or_default().contains("permission denied"));
+    }
+
+    #[tokio::test]
+    async fn workspace_override_keeps_edits_in_the_isolated_copy() {
+        let steps = vec![
+            vec![
+                LlmEvent::ToolCall {
+                    id: "call_1".into(),
+                    name: "write".into(),
+                    arguments: json!({"path": "copy.txt", "content": "isolated"}),
+                },
+                LlmEvent::Finish {
+                    reason: FinishReason::ToolCalls,
+                },
+            ],
+            vec![LlmEvent::Finish {
+                reason: FinishReason::Stop,
+            }],
+        ];
+        let (engine, session, source) = fixture(steps);
+        let copy = tempfile::tempdir().expect("copy");
+        let mut options = RunOptions::new(session.id.clone())
+            .with_approver(Arc::new(AllowAll))
+            .with_model(rcode_schema::session::ModelRef {
+                provider_id: "fake".into(),
+                model_id: "fake".into(),
+                variant: None,
+            });
+        options.workspace = Some(copy.path().to_path_buf());
+        engine.run(options).await.expect("run");
+        assert_eq!(
+            std::fs::read_to_string(copy.path().join("copy.txt")).expect("copy file"),
+            "isolated"
+        );
+        assert!(!source.path().join("copy.txt").exists());
     }
 
     #[tokio::test]

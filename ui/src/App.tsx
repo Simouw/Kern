@@ -21,6 +21,10 @@ import TokenGate from "./components/TokenGate";
 
 type View = "home" | "session" | "settings";
 
+const initialParams = new URLSearchParams(window.location.search);
+const requestedSession = initialParams.get("session");
+const requestedStudio = initialParams.get("studio") === "1";
+
 export default function App() {
   const [lang, setLang] = createSignal<Lang>((localStorage.getItem("rcode.lang") as Lang) || "fr");
   const t = (key: Parameters<ReturnType<typeof translator>>[0]) => translator(lang())(key);
@@ -63,6 +67,11 @@ export default function App() {
       setAgents(agentList);
       setReady(true);
       setHasToken(true);
+      if (requestedSession && !current()) {
+        const session = sessionList.find((item) => item.id === requestedSession);
+        const target = session ?? (await api.session(requestedSession).catch(() => null));
+        if (target) await openSession(target);
+      }
     } catch (cause) {
       setReady(false);
       if (cause instanceof Unauthorized) {
@@ -116,6 +125,9 @@ export default function App() {
             title: event.properties.title,
           });
           setBusy(true);
+          break;
+        case "session.status":
+          if (event.properties.status === "busy") setBusy(true);
           break;
         case "session.idle":
           setBusy(false);
@@ -312,6 +324,7 @@ export default function App() {
                     onStop={() => void stop()}
                     onReply={(allow) => void reply(allow)}
                     onAdopt={() => void adopt()}
+                    initialStudio={requestedStudio}
                   />
                 )}
               </Show>

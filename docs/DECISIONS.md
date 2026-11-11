@@ -27,9 +27,11 @@ contention from streaming part updates.
 
 ## ADR-003 — Tauri v2 for desktop
 
-**Planned (P7).** The desktop shell will embed the same axum server on a random
-loopback port and load the built UI in a Tauri webview. No Electron, no Bun, no
-separate Node runtime. Until it lands, `rcode serve` is the supported entry point.
+**Accepted (shell built, packaging pending).** `rcode-desktop` embeds the same axum
+server on a random loopback port and loads it in a Tauri webview. No Electron, no Bun,
+no separate Node runtime. The webview is pointed at `http://127.0.0.1:<port>/?token=…`;
+the UI is embedded in the `rcode` binary at build time. Installer generation
+(AppImage/deb/dmg/msi) is the remaining P7 work.
 
 ## ADR-004 — No JavaScript runtime in the engine
 

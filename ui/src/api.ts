@@ -169,3 +169,62 @@ export function eventSource(sessionId: string, after: number, onEvent: (event: a
   };
   return source;
 }
+
+export type Selection = {
+  url?: string;
+  viewport?: { width: number; height: number };
+  element?: { tag?: string; id?: string | null; classes?: string[]; text?: string; box?: unknown };
+  summary?: string;
+  time?: number;
+};
+
+export type StudioAnnotation = {
+  id: string;
+  note: string;
+  priority: string;
+  selection?: Selection | null;
+  timeCreated: number;
+};
+
+export type StudioInfo = {
+  sessionId: string;
+  source: string;
+  workspace: string;
+  previewUrl: string;
+  token: string;
+  upstream?: string | null;
+  annotations: StudioAnnotation[];
+  selection?: Selection | null;
+  timeCreated: number;
+};
+
+export type FileChange = { path: string; kind: string; diff: string; binary: boolean };
+
+export const studioApi = {
+  start: (sessionId: string, body: { command?: string; port?: number } = {}) =>
+    request<StudioInfo>(`/api/studio/${sessionId}/start`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  get: (sessionId: string) => request<StudioInfo>(`/api/studio/${sessionId}`),
+  stop: (sessionId: string) =>
+    request<{ stopped: boolean }>(`/api/studio/${sessionId}/stop`, { method: "POST" }),
+  selection: (sessionId: string, selection: Selection) =>
+    request<Selection>(`/api/studio/${sessionId}/selection`, {
+      method: "POST",
+      body: JSON.stringify(selection),
+    }),
+  annotate: (sessionId: string, note: string, priority = "normal") =>
+    request<StudioAnnotation>(`/api/studio/${sessionId}/annotation`, {
+      method: "POST",
+      body: JSON.stringify({ note, priority }),
+    }),
+  annotations: (sessionId: string) =>
+    request<StudioAnnotation[]>(`/api/studio/${sessionId}/annotations`),
+  diff: (sessionId: string) => request<FileChange[]>(`/api/studio/${sessionId}/diff`),
+  merge: (sessionId: string, confirm: boolean) =>
+    request<{ merged: boolean; changes: FileChange[] }>(`/api/studio/${sessionId}/merge`, {
+      method: "POST",
+      body: JSON.stringify({ confirm }),
+    }),
+};

@@ -140,7 +140,8 @@ impl PermissionEngine {
             return action.into();
         }
         match permission {
-            "read" | "glob" | "grep" | "list" | "todo" | "skill" | "question" => Decision::Allow,
+            "read" | "glob" | "grep" | "list" | "todo" | "skill" | "question"
+            | "studio_context" | "studio_diff" | "studio_preview" => Decision::Allow,
             "write" | "edit" | "patch" | "shell" | "webfetch" | "websearch" | "task" | "mcp"
             | "external_directory" => Decision::Ask,
             _ if permission.starts_with("mcp:") || permission.starts_with("studio_") => {

@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,6 +58,22 @@ impl From<rcode_auth::credential::CredentialError> for ApiError {
             StatusCode::INTERNAL_SERVER_ERROR,
             "credential storage error",
         )
+    }
+}
+
+impl From<crate::studio::StudioError> for ApiError {
+    fn from(error: crate::studio::StudioError) -> Self {
+        match error {
+            crate::studio::StudioError::NotFound => Self::not_found(error.to_string()),
+            crate::studio::StudioError::Invalid(message) => Self::bad_request(message),
+            crate::studio::StudioError::Studio(rcode_studio::StudioError::ConfirmationRequired) => {
+                Self::conflict("merge requires explicit confirmation")
+            }
+            other => {
+                tracing::error!(%other, "studio error");
+                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "studio error")
+            }
+        }
     }
 }
 
@@ -258,6 +275,7 @@ pub async fn delete_session(
     if let Some(cancel) = state.runs.lock().await.remove(id.as_str()) {
         cancel.cancel();
     }
+    state.queue.lock().await.remove(id.as_str());
     state.store.delete_session(&id)?;
     state.bus.publish(
         id.as_str(),
@@ -332,18 +350,13 @@ pub async fn send_message(
     Json(body): Json<SendMessage>,
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
-    let mut session = state
+    let session = state
         .store
         .get_session(&id)?
         .ok_or_else(|| ApiError::not_found("session not found"))?;
     if session.read_only {
         return Err(ApiError::conflict(
             "session is read-only; adopt it before sending messages",
-        ));
-    }
-    if state.runs.lock().await.contains_key(id.as_str()) {
-        return Err(ApiError::conflict(
-            "session is busy; wait for the current run to finish or interrupt it",
         ));
     }
     let texts: Vec<String> = body
@@ -356,60 +369,6 @@ pub async fn send_message(
     if texts.is_empty() {
         return Err(ApiError::bad_request("at least one text part is required"));
     }
-    if session.title.is_none() {
-        let title: String = texts[0]
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .chars()
-            .take(64)
-            .collect();
-        if !title.trim().is_empty() {
-            session.title = Some(title.trim().to_string());
-            session.time_updated = rcode_schema::now_ms();
-            state.store.update_session(&session)?;
-            state.bus.publish(
-                id.as_str(),
-                EventPayload::SessionUpdated {
-                    session: session.clone(),
-                },
-            )?;
-        }
-    }
-    let now = rcode_schema::now_ms();
-    let message = Message {
-        id: MessageId::new(),
-        session_id: id.clone(),
-        role: Role::User,
-        seq: state.store.next_seq(&id)?,
-        time_created: now,
-        time_updated: now,
-        model: None,
-        agent: body.agent.clone(),
-    };
-    state.store.add_message(&message)?;
-    state.bus.publish(
-        id.as_str(),
-        EventPayload::MessageCreated {
-            message: message.clone(),
-        },
-    )?;
-    for (ordinal, text) in texts.iter().enumerate() {
-        let part = Part {
-            id: PartId::new(),
-            message_id: message.id.clone(),
-            session_id: id.clone(),
-            ordinal: ordinal as u32,
-            data: PartData::Text { text: text.clone() },
-            time_created: now,
-            time_updated: now,
-        };
-        state.store.put_part(&part)?;
-        state
-            .bus
-            .publish(id.as_str(), EventPayload::PartCreated { part })?;
-    }
-
     let model = match body.model.as_deref() {
         Some(model) => Some(
             rcode_schema::Config::parse_model_ref(model)
@@ -418,23 +377,89 @@ pub async fn send_message(
         None => session.model.clone(),
     };
     let agent = body.agent.clone().or(session.agent.clone());
+    let prompt = crate::QueuedPrompt {
+        texts,
+        model,
+        agent,
+    };
+    if state.runs.lock().await.contains_key(id.as_str()) {
+        state
+            .queue
+            .lock()
+            .await
+            .entry(id.to_string())
+            .or_default()
+            .push_back(prompt);
+        return Ok(Json(json!({"accepted": false, "queued": true})));
+    }
+    if !start_run(state.clone(), id.clone(), prompt.clone()).await {
+        state
+            .queue
+            .lock()
+            .await
+            .entry(id.to_string())
+            .or_default()
+            .push_back(prompt);
+        return Ok(Json(json!({"accepted": false, "queued": true})));
+    }
+    Ok(Json(json!({"accepted": true, "queued": false})))
+}
 
+/// Spawns the next run without making `start_run`'s future recursively typed.
+fn schedule_start(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) {
+    tokio::spawn(async move {
+        if !start_run(state, id, prompt).await {
+            tracing::debug!("queued run could not start");
+        }
+    });
+}
+
+/// Starts a run when the session is idle; returns false when it is busy.
+async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) -> bool {
     let cancel = tokio_util::sync::CancellationToken::new();
-    state
-        .runs
-        .lock()
-        .await
-        .insert(id.to_string(), cancel.clone());
-
+    {
+        let mut runs = state.runs.lock().await;
+        if runs.contains_key(id.as_str()) {
+            return false;
+        }
+        runs.insert(id.to_string(), cancel.clone());
+    }
+    let mut session = match state.store.get_session(&id) {
+        Ok(Some(session)) => session,
+        Ok(None) => {
+            state.runs.lock().await.remove(id.as_str());
+            return false;
+        }
+        Err(error) => {
+            tracing::error!(%error, "cannot load session for run");
+            state.runs.lock().await.remove(id.as_str());
+            return false;
+        }
+    };
+    if let Err(error) = persist_prompt(&state, &mut session, &prompt.texts, &prompt.agent) {
+        tracing::error!(%error, "cannot persist prompt");
+        state.runs.lock().await.remove(id.as_str());
+        return false;
+    }
     let mut options = RunOptions::new(id.clone());
-    options.model = model;
-    options.agent = agent;
+    options.model = prompt.model;
+    options.agent = prompt.agent;
     options.cancel = cancel;
     options.approver = Arc::new(ServerApprover {
         pending: state.pending.clone(),
         timeout: Duration::from_secs(300),
     });
-    options.instructions = read_instructions(&session.directory);
+    let mut instructions = read_instructions(&session.directory).unwrap_or_default();
+    if let Some(workspace) = state.studio.workspace(id.as_str()).await {
+        options.workspace = Some(workspace);
+    }
+    if let Some(context) = state.studio.model_context(id.as_str()).await {
+        if !instructions.is_empty() {
+            instructions.push_str("\n\n");
+        }
+        instructions.push_str(&context);
+    }
+    options.instructions = (!instructions.trim().is_empty()).then_some(instructions);
 
     let state_for_run = state.clone();
     let run_id = id.to_string();
@@ -446,6 +471,7 @@ pub async fn send_message(
             }
         }
         let result = state_for_run.engine.run(options).await;
+        let failed = result.is_err();
         if let Err(error) = &result {
             tracing::warn!(session = %run_id, %error, "agent run failed");
             let _ = state_for_run.bus.publish(
@@ -458,9 +484,86 @@ pub async fn send_message(
             );
         }
         state_for_run.runs.lock().await.remove(&run_id);
+        if failed {
+            // Do not replay a failing prompt queue endlessly.
+            state_for_run.queue.lock().await.remove(&run_id);
+            return;
+        }
+        let next = {
+            let mut queues = state_for_run.queue.lock().await;
+            let next = queues.get_mut(&run_id).and_then(|queue| queue.pop_front());
+            if queues.get(&run_id).map(VecDeque::is_empty).unwrap_or(false) {
+                queues.remove(&run_id);
+            }
+            next
+        };
+        if let Some(prompt) = next {
+            schedule_start(state_for_run.clone(), SessionId(run_id), prompt);
+        }
     });
+    true
+}
 
-    Ok(Json(json!({"message": message, "accepted": true})))
+fn persist_prompt(
+    state: &AppState,
+    session: &mut Session,
+    texts: &[String],
+    agent: &Option<String>,
+) -> Result<(), rcode_storage::Error> {
+    if session.title.is_none() {
+        let title: String = texts
+            .first()
+            .and_then(|text| text.lines().next())
+            .unwrap_or_default()
+            .chars()
+            .take(64)
+            .collect();
+        if !title.trim().is_empty() {
+            session.title = Some(title.trim().to_string());
+            session.time_updated = rcode_schema::now_ms();
+            state.store.update_session(session)?;
+            let _ = state.bus.publish(
+                session.id.as_str(),
+                EventPayload::SessionUpdated {
+                    session: session.clone(),
+                },
+            );
+        }
+    }
+    let now = rcode_schema::now_ms();
+    let message = Message {
+        id: MessageId::new(),
+        session_id: session.id.clone(),
+        role: Role::User,
+        seq: state.store.next_seq(&session.id)?,
+        time_created: now,
+        time_updated: now,
+        model: None,
+        agent: agent.clone(),
+    };
+    state.store.add_message(&message)?;
+    let _ = state.bus.publish(
+        session.id.as_str(),
+        EventPayload::MessageCreated {
+            message: message.clone(),
+        },
+    );
+    for (ordinal, text) in texts.iter().enumerate() {
+        let part = Part {
+            id: PartId::new(),
+            message_id: message.id.clone(),
+            session_id: session.id.clone(),
+            ordinal: ordinal as u32,
+            data: PartData::Text { text: text.clone() },
+            time_created: now,
+            time_updated: now,
+        };
+        state.store.put_part(&part)?;
+        let _ = state
+            .bus
+            .publish(session.id.as_str(), EventPayload::PartCreated { part });
+    }
+    Ok(())
 }
 
 fn read_instructions(directory: &str) -> Option<String> {
@@ -490,6 +593,7 @@ pub async fn interrupt(
             true
         })
         .unwrap_or(false);
+    state.queue.lock().await.remove(id.as_str());
     Ok(Json(json!({"interrupted": cancelled})))
 }
 
@@ -619,6 +723,104 @@ pub async fn usage(State(state): State<AppState>) -> ApiResult<Json<Value>> {
         "go": go,
         "budgets": budgets,
     })))
+}
+
+pub async fn studio_start(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<crate::studio::StartStudio>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let session = state
+        .store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::not_found("session not found"))?;
+    let info = state.studio.start(&session, body).await?;
+    Ok(Json(json!(info)))
+}
+
+pub async fn studio_info(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    Ok(Json(json!(state.studio.info(id.as_str()).await?)))
+}
+
+pub async fn studio_stop(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    state.studio.stop(id.as_str()).await;
+    Ok(Json(json!({"stopped": true})))
+}
+
+pub async fn studio_selection(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(selection): Json<rcode_studio::Selection>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    Ok(Json(json!(
+        state.studio.set_selection(id.as_str(), selection).await?
+    )))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotationInput {
+    pub note: String,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub selection: Option<rcode_studio::Selection>,
+}
+
+pub async fn studio_annotation(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<AnnotationInput>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let annotation = state
+        .studio
+        .annotate(id.as_str(), body.note, body.priority, body.selection)
+        .await?;
+    Ok(Json(json!(annotation)))
+}
+
+pub async fn studio_annotations(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    Ok(Json(json!(state.studio.annotations(id.as_str()).await?)))
+}
+
+pub async fn studio_diff(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    Ok(Json(json!(state.studio.diff(id.as_str()).await?)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeInput {
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+pub async fn studio_merge(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<MergeInput>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let changes = state.studio.merge(id.as_str(), body.confirm).await?;
+    Ok(Json(json!({"merged": body.confirm, "changes": changes})))
 }
 
 /// Interactive approval: waits for the UI, defaults to deny on timeout.

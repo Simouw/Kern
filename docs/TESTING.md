@@ -21,11 +21,13 @@ cd ui && npm install && npm run build
 | Storage | `crates/rcode-storage` unit | session/message/part round-trip, event sequencing, cascade delete, blobs, KV |
 | Import | `crates/rcode-storage::import` unit | read-only source, derived parts from v2 message data, read-only sessions |
 | Config, permissions, agents | `crates/rcode-core` unit | defaults (ask for mutations), path confinement, agent overrides |
-| Providers | `crates/rcode-provider` unit | request shaping, SSE event mapping, console endpoints, error mapping |
+| Providers | `crates/rcode-provider` unit + `tests/streaming.rs` | request shaping, real SSE frames from local mock OpenAI/Anthropic servers, tool-call assembly, usage, cancellation |
 | Agent loop | `crates/rcode-agent` unit | tool call → permission → execution → result → next step; denial; read-only refusal |
 | Tools | `crates/rcode-tools` unit | read/write/edit/patch/glob/grep, shell timeout/exit, SSRF guard, path escape |
 | Auth | `crates/rcode-auth` unit | device token parsing, SSO URL, org selection, Go meters, vault encryption + wrong passphrase |
-| Server | `crates/rcode-server/tests/api.rs` | health public, token required, session CRUD, run to idle, read-only adoption, no MCP/prompt routes |
+| Server | `crates/rcode-server/tests/api.rs` | health public, token required, session CRUD, run to idle, read-only adoption, no MCP/prompt routes, queued follow-up runs |
+| Studio API | `crates/rcode-server/tests/api.rs`, `studio.rs` | isolated copy, tokenised preview + inspector, selection, annotation, diff, refused/confirmed merge, studio tools |
+| Desktop shell | `cargo build -p rcode-desktop` | Tauri v2, embedded server, webview target, no IPC surface |
 | MCP | `crates/rcode-mcp` unit | real stdio handshake against a mock Python server: tools, call, resources, prompts |
 | Studio | `crates/rcode-studio` unit | exclusions, diff, confirmation-gated merge with backup, inspector injection |
 | Plugin gate | `crates/rcode-plugin` unit | untriaged rejection, level mismatch, T3 opt-in, forbidden capabilities |
@@ -38,8 +40,9 @@ cd ui && npm install && npm run build
 - A **live** Console device flow (needs a human approving a code). Parsing, refresh
   semantics and URL construction are tested.
 - Live MCP SSE/HTTP and OAuth (not implemented).
-- Tauri desktop (not built).
-- Studio UI annotations (not built).
+- Desktop runtime with a real display (the shell compiles; no headless X server here).
+- Installer packaging (AppImage/deb/dmg/msi).
+- Studio mission workflow (annotations and selection are wired; missions are not).
 
 ## Manual checks
 

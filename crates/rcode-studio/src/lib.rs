@@ -240,6 +240,35 @@ pub fn merge_workspace(source: &Path, workspace: &Path, confirm: bool) -> Result
 
 // ------------------------------------------------------------------- preview
 
+/// Element selection posted by the preview inspector bridge.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub viewport: serde_json::Value,
+    #[serde(default)]
+    pub element: serde_json::Value,
+    /// Minimal one-line context kept for the model.
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub time: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Annotation {
+    pub id: String,
+    pub note: String,
+    #[serde(default)]
+    pub priority: String,
+    #[serde(default)]
+    pub selection: Option<Selection>,
+    pub time_created: i64,
+}
+
 #[derive(Clone)]
 pub struct PreviewState {
     pub root: PathBuf,
@@ -258,9 +287,19 @@ struct PreviewQuery {
 /// in a sandboxed iframe by the shell, never inside the main app document.
 pub fn preview_router(state: PreviewState) -> Router {
     Router::new()
-        .route("/", get(handler))
+        .route("/", get(root_handler))
         .route("/{*path}", get(handler))
         .with_state(state)
+}
+
+async fn root_handler(
+    State(state): State<PreviewState>,
+    Query(query): Query<PreviewQuery>,
+) -> Response {
+    if query.token.as_deref() != Some(state.token.as_str()) {
+        return (StatusCode::UNAUTHORIZED, "missing preview token").into_response();
+    }
+    preview_response(&state, "").await
 }
 
 async fn handler(
@@ -272,7 +311,12 @@ async fn handler(
     if query.token.as_deref() != Some(state.token.as_str()) {
         return (StatusCode::UNAUTHORIZED, "missing preview token").into_response();
     }
-    let path = path.trim_start_matches('/');
+    preview_response(&state, &path).await
+}
+
+/// Renders a preview path. The caller is responsible for checking the token.
+pub async fn preview_response(state: &PreviewState, raw_path: &str) -> Response {
+    let path = raw_path.trim_start_matches('/');
     if path.split('/').any(|part| part == "..") {
         return (StatusCode::BAD_REQUEST, "invalid path").into_response();
     }
@@ -346,12 +390,22 @@ fn render(status: StatusCode, content_type: &str, body: bytes::Bytes, token: &st
 
 fn inject_inspector(html: &str, token: &str) -> String {
     let script = format!(
-        r#"<script>window.__RCODE_PREVIEW_TOKEN__={token:?};</script><script src="/__rcode/inspector.js"></script>"#
+        "<script>window.__RCODE_PREVIEW_TOKEN__={token:?};</script><script>{INSPECTOR_JS}</script>"
     );
     match html.rfind("</body>") {
         Some(index) => format!("{}{}{}", &html[..index], script, &html[index..]),
         None => format!("{html}{script}"),
     }
+}
+
+/// Chooses the directory a static preview should serve: `dist/` when a build
+/// exists, else the workspace root.
+pub fn detect_preview_root(workspace: &Path) -> PathBuf {
+    let dist = workspace.join("dist");
+    if dist.join("index.html").exists() {
+        return dist;
+    }
+    workspace.to_path_buf()
 }
 
 fn content_type(path: &Path) -> &'static str {
@@ -456,8 +510,18 @@ mod tests {
     #[test]
     fn inspector_is_injected_before_body_end() {
         let html = inject_inspector("<html><body>hi</body></html>", "tok");
-        assert!(html.contains("inspector.js"));
+        assert!(html.contains("rcode-selection"));
         assert!(html.contains("__RCODE_PREVIEW_TOKEN__"));
         assert!(html.find("__RCODE_PREVIEW_TOKEN__").unwrap() < html.find("</body>").unwrap());
+    }
+
+    #[test]
+    fn preview_root_prefers_dist() {
+        let dir = tempfile::tempdir().expect("tmp");
+        std::fs::create_dir_all(dir.path().join("dist")).expect("dist");
+        std::fs::write(dir.path().join("dist/index.html"), "<html></html>").expect("html");
+        assert_eq!(detect_preview_root(dir.path()), dir.path().join("dist"));
+        std::fs::remove_dir_all(dir.path().join("dist")).expect("rm");
+        assert_eq!(detect_preview_root(dir.path()), dir.path());
     }
 }

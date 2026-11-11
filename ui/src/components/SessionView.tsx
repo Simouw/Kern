@@ -1,8 +1,9 @@
-import { Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import type { AgentInfo, ModelInfo, PermissionRequest, Session, TimelineItem } from "../api";
 import type { T } from "../i18n";
 import Composer from "./Composer";
 import Timeline from "./Timeline";
+import StudioPanel from "./StudioPanel";
 
 type Props = {
   t: T;
@@ -16,12 +17,14 @@ type Props = {
   onStop: () => void;
   onReply: (allow: boolean) => void;
   onAdopt: () => void;
+  initialStudio?: boolean;
 };
 
 export default function SessionView(props: Props) {
   const tokens = () => props.session.tokens.input + props.session.tokens.output;
+  const [studioOpen, setStudioOpen] = createSignal(Boolean(props.initialStudio));
   return (
-    <div class="stage">
+    <div class="stage" classList={{ "studio-open": studioOpen() }}>
       <section class="chat">
         <header class="session-head">
           <div>
@@ -31,6 +34,13 @@ export default function SessionView(props: Props) {
             </h2>
           </div>
           <div class="session-flags">
+            <button
+              class="btn ghost small"
+              classList={{ active: studioOpen() }}
+              onClick={() => setStudioOpen((value) => !value)}
+            >
+              Studio
+            </button>
             <Show when={props.session.readOnly}>
               <span class="badge warn">{props.t("session.readonly")}</span>
               <button class="btn ghost small" onClick={props.onAdopt}>
@@ -78,6 +88,7 @@ export default function SessionView(props: Props) {
         />
       </section>
 
+      <Show when={!studioOpen()} fallback={<StudioPanel t={props.t} session={props.session} />}>
       <aside class="rack">
         <div class="rack-block">
           <p class="micro">SESSION</p>
@@ -127,6 +138,7 @@ export default function SessionView(props: Props) {
           <p class="micro faint">⌘K palette · bientôt</p>
         </div>
       </aside>
+      </Show>
     </div>
   );
 }

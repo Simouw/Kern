@@ -14,7 +14,9 @@ use rcode_core::{load_config, AgentRegistry, Paths};
 use rcode_mcp::{tool_definitions, McpClient};
 use rcode_provider::Catalog;
 use rcode_schema::{Message, MessageId, Part, PartData, PartId, Role, Session};
-use rcode_server::{bind, generate_token, refresh_catalog, serve, AppState, CatalogModelFactory};
+use rcode_server::{
+    bind, generate_token, refresh_catalog, serve, AppState, CatalogModelFactory, StudioManager,
+};
 use rcode_storage::import::{self, ImportOptions};
 use rcode_storage::Store;
 use rcode_tools::ToolRegistry;
@@ -184,6 +186,7 @@ async fn engine(
     store: Arc<Store>,
     credentials: Option<Arc<CredentialManager>>,
     config: rcode_schema::Config,
+    studio: Option<Arc<StudioManager>>,
 ) -> Result<Arc<AgentEngine>> {
     let catalog = Arc::new(std::sync::RwLock::new(Catalog::embedded()));
     let factory = Arc::new(CatalogModelFactory::new(catalog, credentials));
@@ -193,6 +196,9 @@ async fn engine(
             Ok(count) => tracing::info!(server = %name, tools = count, "MCP tools registered"),
             Err(error) => tracing::warn!(server = %name, %error, "MCP server unavailable"),
         }
+    }
+    if let Some(studio) = &studio {
+        rcode_server::studio_tools::register(&mut tools, studio.clone());
     }
     Ok(Arc::new(AgentEngine::new(
         store,
@@ -207,7 +213,7 @@ async fn cmd_serve(
     args: ServeArgs,
     store: Arc<Store>,
     config: rcode_schema::Config,
-    _paths: Paths,
+    paths: Paths,
     credentials: Option<Arc<CredentialManager>>,
 ) -> Result<()> {
     let loopback = matches!(args.host.as_str(), "127.0.0.1" | "localhost" | "::1");
@@ -217,7 +223,14 @@ async fn cmd_serve(
             host = args.host
         );
     }
-    let engine = engine(store.clone(), credentials.clone(), config.clone()).await?;
+    let studio = Arc::new(StudioManager::new(paths.workspaces()));
+    let engine = engine(
+        store.clone(),
+        credentials.clone(),
+        config.clone(),
+        Some(studio.clone()),
+    )
+    .await?;
     let token = args.token.unwrap_or_else(generate_token);
     let ui = args.ui.or_else(|| {
         let default = PathBuf::from("ui/dist");
@@ -305,7 +318,7 @@ async fn cmd_run(
     store.create_session(&session)?;
     simulate_user_message(&store, &session, &args.prompt.join(" "))?;
 
-    let engine = engine(store.clone(), credentials, config).await?;
+    let engine = engine(store.clone(), credentials, config, None).await?;
     let mut options = RunOptions::new(session.id.clone());
     options.agent = Some(args.agent);
     options.model = session.model.clone();

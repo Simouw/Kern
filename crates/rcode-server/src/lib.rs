@@ -6,16 +6,19 @@
 //! * the server binds loopback by default (the CLI is responsible for the bind).
 
 pub mod api;
+pub mod assets;
 pub mod events;
 pub mod models;
+pub mod studio;
+pub mod studio_tools;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use axum::extract::{Request, State};
+use axum::extract::{OriginalUri, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -30,11 +33,23 @@ use serde_json::json;
 use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
 
 pub use models::{load_catalog, refresh_catalog, CatalogModelFactory};
+pub use studio::{StartStudio, StudioError, StudioInfo, StudioManager};
 
 pub type PendingApprovals = Arc<tokio::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>>;
+/// A prompt accepted while a session is busy. It is persisted only when its run
+/// starts, so message `seq` stays causally ordered.
+#[derive(Clone, Debug)]
+pub struct QueuedPrompt {
+    pub texts: Vec<String>,
+    pub model: Option<rcode_schema::session::ModelRef>,
+    pub agent: Option<String>,
+}
+
+/// Follow-up runs accepted while a session is busy (the inbox).
+pub type RunQueue = Arc<tokio::sync::Mutex<HashMap<String, VecDeque<QueuedPrompt>>>>;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -44,9 +59,11 @@ pub struct AppState {
     pub token: String,
     pub pending: PendingApprovals,
     pub runs: Arc<tokio::sync::Mutex<HashMap<String, CancellationToken>>>,
+    pub queue: RunQueue,
     pub catalog: Arc<RwLock<Catalog>>,
     pub credentials: Option<Arc<CredentialManager>>,
     pub config: Arc<RwLock<rcode_schema::Config>>,
+    pub studio: Arc<StudioManager>,
     pub ui_dir: Option<PathBuf>,
     pub started: Instant,
 }
@@ -60,9 +77,13 @@ impl AppState {
             token: token.into(),
             pending: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             runs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            queue: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             catalog: Arc::new(RwLock::new(Catalog::embedded())),
             credentials: None,
             config: Arc::new(RwLock::new(rcode_schema::Config::default())),
+            studio: Arc::new(StudioManager::new(
+                rcode_core::Paths::discover().workspaces(),
+            )),
             ui_dir: None,
             started: Instant::now(),
         }
@@ -85,6 +106,16 @@ impl AppState {
 
     pub fn with_ui(mut self, directory: impl Into<PathBuf>) -> Self {
         self.ui_dir = Some(directory.into());
+        self
+    }
+
+    pub fn with_studio(mut self, studio: StudioManager) -> Self {
+        self.studio = Arc::new(studio);
+        self
+    }
+
+    pub fn with_studio_arc(mut self, studio: Arc<StudioManager>) -> Self {
+        self.studio = studio;
         self
     }
 }
@@ -127,6 +158,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/model", get(api::list_models))
         .route("/api/config", get(api::get_config))
         .route("/api/usage", get(api::usage))
+        .route("/api/studio/{id}/start", post(api::studio_start))
+        .route(
+            "/api/studio/{id}",
+            get(api::studio_info).delete(api::studio_stop),
+        )
+        .route("/api/studio/{id}/stop", post(api::studio_stop))
+        .route("/api/studio/{id}/selection", post(api::studio_selection))
+        .route("/api/studio/{id}/annotation", post(api::studio_annotation))
+        .route("/api/studio/{id}/annotations", get(api::studio_annotations))
+        .route("/api/studio/{id}/diff", get(api::studio_diff))
+        .route("/api/studio/{id}/merge", post(api::studio_merge))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
 
@@ -135,9 +177,11 @@ pub fn router(state: AppState) -> Router {
         .route("/openapi.json", get(api::openapi))
         .merge(api);
     if let Some(dir) = &state.ui_dir {
-        let index = dir.join("index.html");
-        router =
-            router.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)));
+        router = router.fallback_service(ServeDir::new(dir));
+    } else if assets::has_assets() {
+        router = router
+            .route("/", get(embedded_index))
+            .fallback(embedded_asset);
     } else {
         router = router
             .route("/", get(api::ui_missing))
@@ -226,6 +270,31 @@ fn url_decode(value: &str) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&out).to_string()
+}
+
+async fn embedded_index() -> Response {
+    match assets::index() {
+        Some(bytes) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            bytes,
+        )
+            .into_response(),
+        None => api::ui_missing().await.into_response(),
+    }
+}
+
+async fn embedded_asset(OriginalUri(uri): OriginalUri) -> Response {
+    let path = uri.path().trim_start_matches('/').to_string();
+    if let Some(bytes) = assets::get(&path) {
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, assets::content_type(&path))],
+            bytes,
+        )
+            .into_response();
+    }
+    (StatusCode::NOT_FOUND, "not found").into_response()
 }
 
 /// Runs the server on an already-bound listener.

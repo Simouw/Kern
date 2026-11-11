@@ -13,6 +13,7 @@ members = [
   "crates/rcode-studio",
   "crates/rcode-server",
   "crates/rcode-cli",
+  "crates/rcode-desktop",
   "tests/security",
 ]
 

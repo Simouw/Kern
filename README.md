@@ -8,11 +8,13 @@ le stockage, les outils, le client MCP et le serveur HTTP sont en Rust. L'interf
 une webview SolidJS construite à la compilation ; elle ne contient aucune logique
 d'agent et aucun secret.
 
-> **État :** fondations, boucle d'agent, stockage, serveur, providers (OpenAI Chat
-> Completions + Anthropic Messages), outils, auth Console/Go, client MCP stdio,
-> Studio (copie isolée + diff + merge confirmé) et UI web sont implémentés et testés.
-> Le shell desktop Tauri, les runtimes de plugins, le MCP distant et l'éditeur Studio
-> intégré ne sont **pas** encore livrés. Voir [`docs/PARITY.md`](docs/PARITY.md).
+> **État :** moteur, stockage, serveur, providers (OpenAI Chat Completions +
+> Anthropic Messages), outils, auth Console/Go, client MCP stdio, Studio complet
+> (copie isolée, preview, sélection, annotations, diff, merge confirmé, outils agent),
+> file d'attente des messages, UI web et **shell desktop Tauri** sont implémentés et
+> testés. Le binaire `rcode` embarque l'UI. Les runtimes de plugins, le MCP distant,
+> les missions Studio et les installeurs desktop restent à faire.
+> Voir [`docs/PARITY.md`](docs/PARITY.md).
 
 ## Sommaire
 
@@ -50,8 +52,17 @@ Sans build UI, le serveur expose l'API et une page d'accueil minimale.
 
 ### Build desktop
 
-Le shell Tauri v2 (`rcode-desktop`) est planifié, pas livré. Ne construisez pas
-`webkit2gtk` pour le mode actuel.
+```bash
+cargo build -p rcode-desktop
+./target/debug/rcode-desktop
+```
+
+Le shell Tauri v2 démarre le serveur embarqué sur un port loopback aléatoire et ouvre
+la webview. Un seul processus, aucun Node/Electron. Les installeurs
+(AppImage/deb/dmg/msi) ne sont pas encore générés (bundle désactivé).
+
+L'UI est embarquée dans le binaire au build : `ui/dist` est intégré par
+`rcode-server`. Un `rcode` compilé sans UI construite affiche la page minimale.
 
 ## Providers et OpenCode Console / Go
 
@@ -116,19 +127,24 @@ inline, réglages, providers et usage Console.
 - `POST /api/session/{id}/interrupt` annule ;
 - `POST /api/session/{id}/permission/{permissionID}` répond `allow` ou `deny`.
 
-Une seule exécution par session ; la file d'attente (inbox) est planifiée.
+Une seule exécution active par session. Les prompts envoyés pendant une exécution sont
+mis en file (inbox), persistés au démarrage de leur run, puis exécutés dans l'ordre.
 
 ## Studio
 
-Studio est une **bibliothèque** dans ce build, pas encore un mode de l'UI :
+Studio est un mode de session, accessible par le bouton **Studio** :
 
 - copie isolée du projet (`.git`, `node_modules`, `target`, `.env`, clés exclus) ;
-- diff unifié du workspace isolé ;
-- merge vers la source uniquement avec confirmation explicite, après backup dans
+- preview sur un port loopback dédié, avec jeton et inspecteur injecté ;
+- sélection d'élément, annotations, contexte minimal injecté dans le prompt ;
+- l'agent travaille **dans la copie** (`RunOptions.workspace`) ;
+- diff unifié, merge en deux étapes, confirmation explicite, backup
   `.rcode-backup/` ;
-- proxy de preview loopback avec jeton et injection du bridge inspecteur.
+- outils agent : `studio_context`, `studio_diff`, `studio_preview`,
+  `studio_annotate`, `studio_merge`.
 
-L'éditeur de sélection, les annotations et les missions UI restent à faire.
+Serveur de dev optionnel : indiquez une commande et un port au démarrage (proxy HTTP).
+Détails et limites : [`docs/STUDIO.md`](docs/STUDIO.md).
 
 ## Migration depuis OpenCode
 

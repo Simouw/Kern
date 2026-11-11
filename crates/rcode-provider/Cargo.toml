@@ -19,3 +19,9 @@ bytes = { workspace = true }
 eventsource-stream = "0.2"
 async-stream = "0.3"
 chrono = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+futures = { workspace = true }
+serde_json = { workspace = true }

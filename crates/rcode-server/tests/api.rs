@@ -10,7 +10,7 @@ use rcode_core::AgentRegistry;
 use rcode_provider::{LanguageModel, LlmStream};
 use rcode_schema::llm::{FinishReason, LlmEvent, LlmRequest, ProviderError};
 use rcode_schema::{Config, EventPayload, ModelInfo, SessionId, Tokens};
-use rcode_server::{router, AppState};
+use rcode_server::{router, AppState, StudioManager};
 use rcode_storage::Store;
 use rcode_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -19,6 +19,7 @@ use tower::ServiceExt;
 
 struct EchoModel {
     info: ModelInfo,
+    delay_ms: u64,
 }
 
 #[async_trait]
@@ -28,6 +29,9 @@ impl LanguageModel for EchoModel {
         _request: LlmRequest,
         _cancel: CancellationToken,
     ) -> Result<LlmStream, ProviderError> {
+        if self.delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(self.delay_ms)).await;
+        }
         Ok(Box::pin(futures::stream::iter(vec![
             Ok(LlmEvent::TextDelta {
                 text: "Hello from the test model.".into(),
@@ -71,14 +75,20 @@ struct Fixture {
     app: Router,
     state: AppState,
     _dir: tempfile::TempDir,
+    _studio: tempfile::TempDir,
     token: String,
 }
 
 fn fixture() -> Fixture {
+    fixture_with_delay(0)
+}
+
+fn fixture_with_delay(delay_ms: u64) -> Fixture {
     let dir = tempfile::tempdir().expect("tmp");
     let store = Arc::new(Store::open_memory().expect("store"));
     let project = store.project_for_directory(dir.path()).expect("project");
     let model = Arc::new(EchoModel {
+        delay_ms,
         info: ModelInfo {
             id: "echo".into(),
             name: "Echo".into(),
@@ -97,13 +107,16 @@ fn fixture() -> Fixture {
         Config::default(),
     ));
     let token = "test-token".to_string();
-    let state = AppState::new(store, engine, token.clone());
+    let studio_dir = tempfile::tempdir().expect("studio dir");
+    let state = AppState::new(store, engine, token.clone())
+        .with_studio(StudioManager::new(studio_dir.path().to_path_buf()));
     let app = router(state.clone());
     let _ = project;
     Fixture {
         app,
         state,
         _dir: dir,
+        _studio: studio_dir,
         token,
     }
 }
@@ -346,4 +359,209 @@ async fn read_only_sessions_cannot_receive_messages_until_adopted() {
     assert_eq!(response.status(), StatusCode::OK);
     let adopted = body_json(response).await;
     assert_eq!(adopted["readOnly"], false);
+}
+
+#[tokio::test]
+async fn studio_flow_copies_previews_annotates_diffs_and_merges() {
+    let fixture = fixture();
+    std::fs::write(
+        fixture._dir.path().join("index.html"),
+        "<html><body><h1 id=\"hero\">Hello</h1></body></html>",
+    )
+    .expect("index");
+    std::fs::write(fixture._dir.path().join("app.txt"), "original\n").expect("app");
+
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let id = session["id"].as_str().expect("id").to_string();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/studio/{id}/start"),
+            Some(&fixture.token),
+            Some(json!({})),
+        ))
+        .await
+        .expect("start studio");
+    assert_eq!(response.status(), StatusCode::OK);
+    let info = body_json(response).await;
+    let workspace = std::path::PathBuf::from(info["workspace"].as_str().expect("workspace"));
+    let preview_url = info["previewUrl"].as_str().expect("preview").to_string();
+    assert!(workspace.join("app.txt").exists());
+    assert!(!workspace.join(".git").exists());
+
+    let preview = reqwest::get(&preview_url).await.expect("preview");
+    assert_eq!(preview.status(), StatusCode::OK);
+    let html = preview.text().await.expect("html");
+    assert!(html.contains("rcode-selection"));
+    let denied = reqwest::get(preview_url.split("?").next().unwrap())
+        .await
+        .expect("no token");
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/studio/{id}/selection"),
+            Some(&fixture.token),
+            Some(json!({
+                "url": "http://127.0.0.1/",
+                "element": {"tag": "h1", "id": "hero", "classes": [], "text": "Hello"}
+            })),
+        ))
+        .await
+        .expect("selection");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/studio/{id}/annotation"),
+            Some(&fixture.token),
+            Some(json!({"note": "Make the hero larger", "priority": "high"})),
+        ))
+        .await
+        .expect("annotation");
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/studio/{id}/annotations"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("annotations");
+    let annotations = body_json(response).await;
+    assert_eq!(annotations.as_array().expect("array").len(), 1);
+
+    std::fs::write(workspace.join("app.txt"), "studio change\n").expect("edit");
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/studio/{id}/diff"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("diff");
+    let changes = body_json(response).await;
+    assert!(changes.to_string().contains("studio change"));
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/studio/{id}/merge"),
+            Some(&fixture.token),
+            Some(json!({"confirm": false})),
+        ))
+        .await
+        .expect("merge refused");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/studio/{id}/merge"),
+            Some(&fixture.token),
+            Some(json!({"confirm": true})),
+        ))
+        .await
+        .expect("merge");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(fixture._dir.path().join("app.txt")).expect("read"),
+        "studio change\n"
+    );
+}
+
+#[tokio::test]
+async fn messages_received_while_busy_are_queued_and_drained() {
+    let fixture = fixture_with_delay(180);
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let id = session["id"].as_str().expect("id").to_string();
+
+    let send = |text: &'static str| {
+        let app = fixture.app.clone();
+        let token = fixture.token.clone();
+        let uri = format!("/api/session/{id}/message");
+        async move {
+            app.oneshot(request(
+                "POST",
+                &uri,
+                Some(&token),
+                Some(json!({"parts": [{"type": "text", "text": text}], "model": "fake/echo"})),
+            ))
+            .await
+            .expect("send")
+        }
+    };
+
+    let first = body_json(send("first").await).await;
+    assert_eq!(first["accepted"], true);
+    let second = body_json(send("second").await).await;
+    assert_eq!(second["queued"], true);
+
+    let mut assistant_messages = 0;
+    for _ in 0..200 {
+        let timeline = fixture
+            .state
+            .store
+            .list_messages(&SessionId(id.clone()))
+            .expect("messages");
+        assistant_messages = timeline
+            .iter()
+            .filter(|message| message.role == rcode_schema::Role::Assistant)
+            .count();
+        if assistant_messages >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
+    assert!(assistant_messages >= 2, "both queued runs should execute");
+    let session = fixture
+        .state
+        .store
+        .get_session(&SessionId(id))
+        .expect("session")
+        .expect("some");
+    assert_eq!(session.title.as_deref(), Some("first"));
 }

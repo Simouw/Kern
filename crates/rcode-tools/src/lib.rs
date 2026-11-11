@@ -72,6 +72,8 @@ pub struct ToolContext {
     pub workspace: PathBuf,
     pub permissions: PermissionEngine,
     pub cancel: CancellationToken,
+    /// Set by the agent loop so session-scoped tools (Studio) can resolve state.
+    pub session_id: Option<String>,
 }
 
 impl ToolContext {
@@ -80,6 +82,7 @@ impl ToolContext {
             workspace: workspace.into(),
             permissions,
             cancel: CancellationToken::new(),
+            session_id: None,
         }
     }
 
@@ -178,14 +181,14 @@ impl ToolRegistry {
     }
 }
 
-pub(crate) fn arg_str(args: &Value, key: &str) -> Result<String, ToolError> {
+pub fn arg_str(args: &Value, key: &str) -> Result<String, ToolError> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| ToolError::InvalidArgs(format!("`{key}` must be a string")))
 }
 
-pub(crate) fn arg_opt_str(args: &Value, key: &str) -> Result<Option<String>, ToolError> {
+pub fn arg_opt_str(args: &Value, key: &str) -> Result<Option<String>, ToolError> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) => Ok(Some(value.clone())),
@@ -193,7 +196,7 @@ pub(crate) fn arg_opt_str(args: &Value, key: &str) -> Result<Option<String>, Too
     }
 }
 
-pub(crate) fn arg_u64(args: &Value, key: &str) -> Result<Option<u64>, ToolError> {
+pub fn arg_u64(args: &Value, key: &str) -> Result<Option<u64>, ToolError> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
@@ -203,7 +206,7 @@ pub(crate) fn arg_u64(args: &Value, key: &str) -> Result<Option<u64>, ToolError>
     }
 }
 
-pub(crate) fn arg_bool(args: &Value, key: &str) -> Result<bool, ToolError> {
+pub fn arg_bool(args: &Value, key: &str) -> Result<bool, ToolError> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(false),
         Some(value) => value

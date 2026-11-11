@@ -1,0 +1,27 @@
+[package]
+name = "rcode-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "R-Code desktop shell (Tauri v2)"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+anyhow = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+rcode-schema = { workspace = true }
+rcode-core = { workspace = true }
+rcode-storage = { workspace = true }
+rcode-auth = { workspace = true }
+rcode-provider = { workspace = true }
+rcode-agent = { workspace = true }
+rcode-tools = { workspace = true }
+rcode-mcp = { workspace = true }
+rcode-server = { workspace = true }
