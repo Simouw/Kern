@@ -32,7 +32,13 @@ export default function Composer(props: Props) {
       const candidate = `${sessionModel.providerId}/${sessionModel.modelId}`;
       if (props.models.some((item) => label(item) === candidate)) return candidate;
     }
-    return props.models[0] ? label(props.models[0]) : "";
+    const preferred =
+      props.models.find(
+        (item) => item.providerID === "opencode-go" && item.modelID === "deepseek-v4.1-flash",
+      ) ??
+      props.models.find((item) => item.providerID === "opencode-go") ??
+      props.models[0];
+    return preferred ? label(preferred) : "";
   });
 
   function submit() {

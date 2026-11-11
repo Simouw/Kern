@@ -159,7 +159,12 @@ export default function App() {
 
   async function newSession(project?: Project) {
     try {
-      const model = models()[0];
+      const model =
+        models().find(
+          (item) => item.providerID === "opencode-go" && item.modelID === "deepseek-v4.1-flash",
+        ) ??
+        models().find((item) => item.providerID === "opencode-go") ??
+        models()[0];
       const created = await api.createSession({
         projectId: project?.id ?? projects()[0]?.id,
         model: model ? `${model.providerID}/${model.modelID}` : undefined,
