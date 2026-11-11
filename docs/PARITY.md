@@ -1,0 +1,74 @@
+# Parity matrix
+
+Status: **Done** = implemented and tested in this repository; **Partial** = core path
+implemented with a documented gap; **Planned** = designed, not built; **N/A** = not
+applicable to this increment.
+
+| Feature | OpenCode source | R-Code crate | Status | Test | Notes |
+|---|---|---|---|---|---|
+| Rust workspace + CI + docs | — | workspace | Done | `cargo test` | P0 |
+| Prefixed IDs / schema types | `packages/schema/src` | `rcode-schema` | Done | unit | |
+| Project/session/message/part storage | `database/migration/` | `rcode-storage` | Done | `storage` tests | v2 table names and indexes |
+| Event log + sequence | `event.ts`, `event-log.ts` | `rcode-storage`, `rcode-core` | Done | `events_are_sequenced...` | persisted before broadcast |
+| SQLite migrations | `database/migration.ts` | `rcode-storage` | Done | open store | append-only `0001_init` |
+| OpenCode import (projects, sessions, messages, parts) | `database/v1-migration` | `rcode-storage::import` | Done | import tests + real DB dry run | derives parts from `session_message.data` |
+| Import credentials | `credential.ts` | — | Planned | — | never copies secrets; reports count only |
+| Import `opencode.json` providers/MCP | `config/` | — | Partial | — | detected + reported; manual mapping |
+| HTTP health/session/message/events | `packages/server/src` | `rcode-server` | Done | `tests/api.rs` | REST + SSE replay |
+| Bearer/cookie auth | `server/auth.ts` | `rcode-server` | Done | `tests/api.rs` | per-process token |
+| Session coordinator (one run/session) | `session/run-coordinator.ts` | `rcode-agent` | Partial | agent tests | busy returns 409; no inbox queue yet |
+| Inbox / queued messages | `session/inbox.ts` | — | Planned | — | table exists |
+| Agent loop, max steps, streaming | `session/runner/` | `rcode-agent` | Done | scripted model | text, reasoning, tools, usage |
+| System prompt (compiled, non-exposed) | `session/runner/` | `rcode-agent` | Done | prompt + API tests | own text, `include_str!` |
+| Context compaction | `session/compaction.ts` | `rcode-agent` | Partial | unit | deterministic keep-tail; no model summary |
+| Revert / snapshots | `session/revert.ts`, `snapshot.ts` | — | Planned | — | blob table ready |
+| Subagents / child sessions | `session/subagent-*.ts` | — | Planned | — | `parent_id` exists |
+| Title generation / session stats | `session/title.ts`, `stats.ts` | — | Partial | — | tokens/cost tracked; no auto title |
+| Permission engine (allow/ask/deny, wildcard) | `permission.ts` | `rcode-core` | Done | core tests | ordered rules, deny precedence |
+| Interactive approvals | `permission/saved.ts` | `rcode-server` | Done | agent/server tests | oneshot + event + timeout |
+| Permissions saved per project | `permission/saved.ts` | — | Planned | — | table exists |
+| Built-in agent registry | `agent.ts` | `rcode-core` | Done | core tests | build/plan/general + config |
+| Tools: read/write/edit/patch/glob/grep/list/shell/todo | `tool/plugin/` | `rcode-tools` | Done | tools tests | path confinement, no interpolation |
+| Tool: webfetch (SSRF guard) | `tool/webfetch` | `rcode-tools` | Done | tools tests | private ranges blocked |
+| Tool: websearch | `websearch.ts` | — | Planned | — | Console endpoint client exists |
+| Tool: question / image / schedule / artifact | `tool/plugin/` | — | Planned | — | |
+| LSP / formatters | `lsp`, `formatter` | — | Planned | — | |
+| PTY / terminal | `pty.ts` | — | Planned | — | |
+| VCS / worktrees | `vcs.ts`, `worktree.ts` | — | Planned | — | tables exist |
+| Model catalog + embedded fallback | `models-dev.ts` | `rcode-provider` | Done | provider tests | remote refresh + ETag |
+| OpenAI Chat Completions streaming | `packages/ai` | `rcode-provider` | Done | body/unit tests | tool calls, usage, reasoning deltas |
+| Anthropic Messages streaming | `packages/ai` | `rcode-provider` | Done | body/unit tests | thinking + tool use |
+| OpenAI Responses / Gemini / SystemOne | `packages/ai/src/protocols` | `rcode-provider` | Planned | — | explicit `Unsupported` error |
+| OpenCode Go / Zen endpoints | `plugin/provider/opencode.ts` | `rcode-provider` | Done | catalog tests | base URLs + org headers |
+| Console device flow + refresh | `plugin/provider/opencode.ts` | `rcode-auth` | Done | parse tests | live login not exercised in CI |
+| Console orgs / SSO / config / instructions / skills | `plugin/provider/opencode.ts` | `rcode-auth` | Done | parse tests | config not applied to runtime yet |
+| Console budgets + Go usage | `usage-limits.ts` | `rcode-auth` | Done | parse tests | UI meters |
+| OS keyring + encrypted vault | `credential.ts` | `rcode-auth` | Done | vault tests | Argon2id + XChaCha20 |
+| MCP stdio client | `mcp/client.ts`, `stdio.ts` | `rcode-mcp` | Done | mock server test | initialize/list/call/resources/prompts |
+| MCP SSE/HTTP + OAuth | `mcp/connection.ts`, `oauth.ts` | — | Planned | — | explicit unsupported error |
+| Internal MCP gateway (Unix socket) | `mcp/pool.ts` | — | Planned | — | no listener by default |
+| Plugin triage gate | `plugin/*` | `rcode-plugin` | Done | plugin tests | no runtime yet |
+| Plugin runtimes T0/T1/T2/T3 | `tool/plugin/*` | — | Planned | — | |
+| Studio isolated copy | — | `rcode-studio` | Done | studio tests | excludes secrets/heavy dirs |
+| Studio diff / confirmed merge | — | `rcode-studio` | Done | studio tests | backup + explicit confirm |
+| Preview proxy + inspector injection | — | `rcode-studio` | Partial | unit | proxy router; not mounted in server |
+| UI editor / annotations / missions UI | `packages/app` | — | Planned | — | storage table exists |
+| Desktop Tauri shell | `packages/desktop` | `rcode-desktop` | Planned | — | P7 |
+| UI: home, sidebar, session, composer, timeline, tool cards, permissions, settings | `packages/app`, `packages/session-ui` | `ui/` | Done | build + visual check | Doveki skin |
+| UI: command palette, files, VCS, terminal tabs | `packages/app` | — | Planned | — | |
+| Migration CLI | `cli/` | `rcode-cli` | Done | real DB dry run + apply | read-only source |
+| Headless `run` | `cli/` | `rcode-cli` | Done | agent tests | interactive/`--yes` approvals |
+| Security tests: no public MCP, prompt not exposed, token required | `server` tests | `rcode-server` | Done | `tests/api.rs` | |
+| Security tests: path escape | — | `rcode-tools` | Done | tools tests | |
+| Security tests: no global config write | — | `tests/security` | Done | security test | |
+
+## Known gaps that matter
+
+1. **No live provider run in CI.** Streaming is tested against recorded request shapes
+   and scripted streams; a real model call requires user credentials.
+2. **Console config is fetched by the client but not yet applied** as a provider/MCP
+   integration layer.
+3. **Studio is a library, not a UI mode.** No annotation panel or mission workflow
+   in the webview yet.
+4. **Desktop binary is not built.** `rcode` headless is the supported path.
+5. **Remote MCP and OAuth** are not implemented; local stdio servers work.

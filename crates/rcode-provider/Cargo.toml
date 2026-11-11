@@ -1,0 +1,21 @@
+[package]
+name = "rcode-provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rcode-schema = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+bytes = { workspace = true }
+eventsource-stream = "0.2"
+async-stream = "0.3"
+chrono = { workspace = true }

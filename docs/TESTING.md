@@ -1,0 +1,81 @@
+# Testing
+
+## Commands
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo nextest run --workspace      # optional
+cargo deny check                   # optional, needs cargo-deny
+cargo audit                        # optional, needs cargo-audit
+
+cd ui && npm install && npm run build
+```
+
+## Coverage map
+
+| Area | Tests | What it proves |
+|---|---|---|
+| IDs, permissions, config | `crates/rcode-schema` unit | prefixed sortable IDs, glob precedence, parse/merge |
+| Storage | `crates/rcode-storage` unit | session/message/part round-trip, event sequencing, cascade delete, blobs, KV |
+| Import | `crates/rcode-storage::import` unit | read-only source, derived parts from v2 message data, read-only sessions |
+| Config, permissions, agents | `crates/rcode-core` unit | defaults (ask for mutations), path confinement, agent overrides |
+| Providers | `crates/rcode-provider` unit | request shaping, SSE event mapping, console endpoints, error mapping |
+| Agent loop | `crates/rcode-agent` unit | tool call → permission → execution → result → next step; denial; read-only refusal |
+| Tools | `crates/rcode-tools` unit | read/write/edit/patch/glob/grep, shell timeout/exit, SSRF guard, path escape |
+| Auth | `crates/rcode-auth` unit | device token parsing, SSO URL, org selection, Go meters, vault encryption + wrong passphrase |
+| Server | `crates/rcode-server/tests/api.rs` | health public, token required, session CRUD, run to idle, read-only adoption, no MCP/prompt routes |
+| MCP | `crates/rcode-mcp` unit | real stdio handshake against a mock Python server: tools, call, resources, prompts |
+| Studio | `crates/rcode-studio` unit | exclusions, diff, confirmation-gated merge with backup, inspector injection |
+| Plugin gate | `crates/rcode-plugin` unit | untriaged rejection, level mismatch, T3 opt-in, forbidden capabilities |
+| Security | `tests/security` | no OpenCode path is ever touched; path/symlink escape refused |
+
+## Not covered by automated tests
+
+- A **live** provider call (needs user credentials). Scripted streams and recorded
+  request shapes are used instead.
+- A **live** Console device flow (needs a human approving a code). Parsing, refresh
+  semantics and URL construction are tested.
+- Live MCP SSE/HTTP and OAuth (not implemented).
+- Tauri desktop (not built).
+- Studio UI annotations (not built).
+
+## Manual checks
+
+### OpenCode Console login
+
+```bash
+cargo run -p rcode-cli -- auth login opencode
+cargo run -p rcode-cli -- auth list
+cargo run -p rcode-cli -- models | grep opencode-go
+cargo run -p rcode-cli -- usage
+```
+
+### Server + UI
+
+```bash
+cargo run -p rcode-cli -- serve --port 4096 --offline
+# open the printed URL (contains ?token=...)
+```
+
+Expected: home renders in French by default; sidebar lists sessions; a new session
+shows the timeline; sending a prompt streams parts, tool cards and inline permission
+requests; settings shows models and Console usage.
+
+### Import against a real OpenCode install
+
+```bash
+cargo run -p rcode-cli -- migrate --dry-run
+RCODE_DB=/tmp/rcode-import.db cargo run -p rcode-cli -- migrate --apply
+```
+
+The source database is opened read-only. Verify with
+`git status` / `stat` that OpenCode files are unchanged.
+
+## Test hygiene
+
+- No test hits the network.
+- No test writes to the real home directory; `tests/security` redirects XDG paths.
+- No test reads the user's OpenCode database except the manual migration command.
+- Ignored tests are not permitted without a written reason in this file.

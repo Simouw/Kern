@@ -1,0 +1,11 @@
+/target
+/vendor
+/ui/node_modules
+/ui/dist
+*.db
+*.db-shm
+*.db-wal
+.rcode-workspace
+.rcode-backup
+.env
+.DS_Store

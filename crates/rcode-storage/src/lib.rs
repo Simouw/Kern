@@ -1,0 +1,857 @@
+//! SQLite storage ported from OpenCode v2's schema.
+//!
+//! Security invariants:
+//! * credentials are stored as references + metadata, never as plaintext;
+//! * imported sessions are flagged `read_only`;
+//! * the import path opens the source database read-only and never writes to it.
+
+pub mod import;
+mod migrations;
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+use rcode_schema::{
+    Event, EventId, EventPayload, Message, MessageId, Part, PartData, PartId, Project, ProjectId,
+    Role, Session, SessionId, Tokens,
+};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+pub use import::{ImportOptions, ImportReport};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("sqlite: {0}")]
+    Sql(#[from] rusqlite::Error),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("invalid data: {0}")]
+    Invalid(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A connection to an R-Code database. Cheap to clone behind an `Arc`.
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    pub fn open_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let store = Self {
+            conn: Mutex::new(conn),
+        };
+        migrations::migrate(&store)?;
+        Ok(store)
+    }
+
+    fn db(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| Error::Invalid("storage mutex poisoned".into()))
+    }
+
+    // ---------------------------------------------------------------- projects
+
+    pub fn upsert_project(&self, project: &Project) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "INSERT INTO project (id, worktree, vcs, name, icon_color, time_created, time_updated, time_active, time_archived, sandboxes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '[]')
+             ON CONFLICT(id) DO UPDATE SET worktree=excluded.worktree, vcs=excluded.vcs,
+               name=excluded.name, icon_color=excluded.icon_color, time_updated=excluded.time_updated,
+               time_active=excluded.time_active, time_archived=excluded.time_archived",
+            params![
+                project.id.as_str(),
+                project.worktree,
+                project.vcs,
+                project.name,
+                project.icon_color,
+                project.time_created,
+                project.time_updated,
+                project.time_active,
+                project.time_archived,
+            ],
+        )?;
+        db.execute(
+            "DELETE FROM project_directory WHERE project_id = ?1",
+            params![project.id.as_str()],
+        )?;
+        for directory in &project.directories {
+            db.execute(
+                "INSERT OR IGNORE INTO project_directory (project_id, directory, type, time_created)
+                 VALUES (?1, ?2, 'worktree', ?3)",
+                params![project.id.as_str(), directory, project.time_created],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn get_project(&self, id: &ProjectId) -> Result<Option<Project>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, worktree, vcs, name, icon_color, time_created, time_updated, time_active, time_archived
+             FROM project WHERE id = ?1",
+        )?;
+        let mut project = stmt
+            .query_row(params![id.as_str()], row_to_project)
+            .optional()?;
+        if let Some(project) = &mut project {
+            project.directories = directories(&db, id)?;
+        }
+        Ok(project)
+    }
+
+    pub fn list_projects(&self) -> Result<Vec<Project>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, worktree, vcs, name, icon_color, time_created, time_updated, time_active, time_archived
+             FROM project ORDER BY time_active DESC, time_updated DESC",
+        )?;
+        let projects = stmt
+            .query_map([], row_to_project)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        let mut out = Vec::with_capacity(projects.len());
+        for mut project in projects {
+            project.directories = directories(&db, &project.id)?;
+            out.push(project);
+        }
+        Ok(out)
+    }
+
+    /// Finds a project by worktree path, creating it when absent.
+    pub fn project_for_directory(&self, directory: &Path) -> Result<Project> {
+        let canonical = directory
+            .canonicalize()
+            .unwrap_or_else(|_| directory.to_path_buf());
+        let worktree = canonical.to_string_lossy().to_string();
+        if let Some(existing) = self
+            .list_projects()?
+            .into_iter()
+            .find(|project| project.worktree == worktree)
+        {
+            return Ok(existing);
+        }
+        let now = rcode_schema::now_ms();
+        let project = Project {
+            id: ProjectId::new(),
+            worktree: worktree.clone(),
+            name: canonical
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string()),
+            vcs: canonical.join(".git").exists().then(|| "git".to_string()),
+            icon_color: None,
+            directories: vec![worktree],
+            time_created: now,
+            time_updated: now,
+            time_active: now,
+            time_archived: None,
+        };
+        self.upsert_project(&project)?;
+        Ok(project)
+    }
+
+    // ---------------------------------------------------------------- sessions
+
+    pub fn create_session(&self, session: &Session) -> Result<()> {
+        let db = self.db()?;
+        let model = session
+            .model
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let revert = session.revert.as_ref().map(Value::to_string);
+        db.execute(
+            "INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version,
+                share_url, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read,
+                tokens_cache_write, revert, agent, model, read_only, time_created, time_updated, time_archived)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+            params![
+                session.id.as_str(),
+                session.project_id.as_str(),
+                session.parent_id.as_ref().map(|id| id.as_str()),
+                session.slug,
+                session.directory,
+                session.title,
+                session.version,
+                session.share_url,
+                session.cost,
+                session.tokens.input as i64,
+                session.tokens.output as i64,
+                session.tokens.reasoning as i64,
+                session.tokens.cache_read as i64,
+                session.tokens.cache_write as i64,
+                revert,
+                session.agent,
+                model,
+                session.read_only as i64,
+                session.time_created,
+                session.time_updated,
+                session.time_archived,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_session(&self, id: &SessionId) -> Result<Option<Session>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM session_v2 WHERE id = ?1"
+        ))?;
+        Ok(stmt
+            .query_row(params![id.as_str()], row_to_session)
+            .optional()?)
+    }
+
+    pub fn list_sessions(&self, project: Option<&ProjectId>, limit: u32) -> Result<Vec<Session>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM session_v2
+             WHERE (?1 IS NULL OR project_id = ?1) AND time_archived IS NULL
+             ORDER BY time_updated DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![project.map(|p| p.as_str()), limit], row_to_session)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn update_session(&self, session: &Session) -> Result<()> {
+        let db = self.db()?;
+        let model = session
+            .model
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let revert = session.revert.as_ref().map(Value::to_string);
+        let changed = db.execute(
+            "UPDATE session_v2 SET title=?2, agent=?3, model=?4, cost=?5, tokens_input=?6,
+               tokens_output=?7, tokens_reasoning=?8, tokens_cache_read=?9, tokens_cache_write=?10,
+               revert=?11, read_only=?12, time_updated=?13, time_archived=?14, share_url=?15
+             WHERE id=?1",
+            params![
+                session.id.as_str(),
+                session.title,
+                session.agent,
+                model,
+                session.cost,
+                session.tokens.input as i64,
+                session.tokens.output as i64,
+                session.tokens.reasoning as i64,
+                session.tokens.cache_read as i64,
+                session.tokens.cache_write as i64,
+                revert,
+                session.read_only as i64,
+                session.time_updated,
+                session.time_archived,
+                session.share_url,
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::NotFound(session.id.to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn delete_session(&self, id: &SessionId) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "DELETE FROM event WHERE aggregate_id = ?1",
+            params![id.as_str()],
+        )?;
+        db.execute(
+            "DELETE FROM event_sequence WHERE aggregate_id = ?1",
+            params![id.as_str()],
+        )?;
+        db.execute("DELETE FROM session_v2 WHERE id = ?1", params![id.as_str()])?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- messages
+
+    pub fn next_seq(&self, session: &SessionId) -> Result<u64> {
+        let db = self.db()?;
+        let seq: i64 = db.query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM session_message WHERE session_id = ?1",
+            params![session.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(seq as u64)
+    }
+
+    pub fn add_message(&self, message: &Message) -> Result<()> {
+        let db = self.db()?;
+        let data = serde_json::json!({
+            "role": message.role,
+            "model": message.model,
+            "agent": message.agent,
+        });
+        db.execute(
+            "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                message.id.as_str(),
+                message.session_id.as_str(),
+                message.role.as_str(),
+                message.seq as i64,
+                message.time_created,
+                message.time_updated,
+                data.to_string(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_messages(&self, session: &SessionId) -> Result<Vec<Message>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, session_id, type, seq, time_created, time_updated, data
+             FROM session_message WHERE session_id = ?1 ORDER BY seq ASC",
+        )?;
+        let rows = stmt.query_map(params![session.as_str()], |row| {
+            let data: String = row.get(6)?;
+            let value: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+            Ok(Message {
+                id: MessageId(row.get::<_, String>(0)?),
+                session_id: SessionId(row.get::<_, String>(1)?),
+                role: match row.get::<_, String>(2)?.as_str() {
+                    "assistant" => Role::Assistant,
+                    "system" => Role::System,
+                    _ => Role::User,
+                },
+                seq: row.get::<_, i64>(3)? as u64,
+                time_created: row.get(4)?,
+                time_updated: row.get(5)?,
+                model: value
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                agent: value
+                    .get("agent")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn put_part(&self, part: &Part) -> Result<()> {
+        let db = self.db()?;
+        let data = serde_json::to_string(&part.data)?;
+        let call_id = match &part.data {
+            PartData::Tool { call_id, .. } => Some(call_id.clone()),
+            _ => None,
+        };
+        db.execute(
+            "INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+             ON CONFLICT(message_id, ordinal) DO UPDATE SET type=excluded.type, call_id=excluded.call_id,
+               time_updated=excluded.time_updated, data=excluded.data",
+            params![
+                part.message_id.as_str(),
+                part.session_id.as_str(),
+                part.ordinal as i64,
+                part_kind(&part.data),
+                call_id,
+                part.time_created,
+                part.time_updated,
+                data,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_parts(&self, message: &MessageId) -> Result<Vec<Part>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT message_id, session_id, ordinal, data, time_created, time_updated
+             FROM session_part WHERE message_id = ?1 ORDER BY ordinal ASC",
+        )?;
+        let rows = stmt.query_map(params![message.as_str()], |row| {
+            let data: String = row.get(3)?;
+            let data: PartData = serde_json::from_str(&data).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+            Ok(Part {
+                id: part_id(message, row.get::<_, i64>(2)? as u32),
+                message_id: MessageId(row.get(0)?),
+                session_id: SessionId(row.get(1)?),
+                ordinal: row.get::<_, i64>(2)? as u32,
+                data,
+                time_created: row.get(4)?,
+                time_updated: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn list_session_parts(&self, session: &SessionId) -> Result<Vec<Part>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT message_id, session_id, ordinal, data, time_created, time_updated
+             FROM session_part WHERE session_id = ?1 ORDER BY message_id, ordinal",
+        )?;
+        let rows = stmt.query_map(params![session.as_str()], |row| {
+            let message_id = MessageId(row.get(0)?);
+            let data: String = row.get(3)?;
+            let data: PartData = serde_json::from_str(&data).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+            Ok(Part {
+                id: part_id(&message_id, row.get::<_, i64>(2)? as u32),
+                message_id,
+                session_id: SessionId(row.get(1)?),
+                ordinal: row.get::<_, i64>(2)? as u32,
+                data,
+                time_created: row.get(4)?,
+                time_updated: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    // ------------------------------------------------------------------ events
+
+    /// Appends an event to the durable log and returns it with its assigned sequence.
+    pub fn append_event(&self, aggregate: &str, payload: EventPayload) -> Result<Event> {
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let seq: i64 = tx.query_row(
+            "INSERT INTO event_sequence (aggregate_id, seq) VALUES (?1, 1)
+             ON CONFLICT(aggregate_id) DO UPDATE SET seq = seq + 1
+             RETURNING seq",
+            params![aggregate],
+            |row| row.get(0),
+        )?;
+        let event = Event {
+            id: EventId::new(),
+            aggregate_id: aggregate.to_string(),
+            seq: seq as u64,
+            created: rcode_schema::now_ms(),
+            payload,
+        };
+        tx.execute(
+            "INSERT INTO event (id, aggregate_id, seq, created, type, data) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![
+                event.id.as_str(),
+                event.aggregate_id,
+                event.seq as i64,
+                event.created,
+                event.payload.kind(),
+                serde_json::to_string(&event.payload)?,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    pub fn list_events(&self, aggregate: &str, after_seq: u64, limit: u32) -> Result<Vec<Event>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, aggregate_id, seq, created, data FROM event
+             WHERE aggregate_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![aggregate, after_seq as i64, limit], |row| {
+            let data: String = row.get(4)?;
+            let payload: EventPayload = serde_json::from_str(&data).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    4,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+            Ok(Event {
+                id: EventId(row.get(0)?),
+                aggregate_id: row.get(1)?,
+                seq: row.get::<_, i64>(2)? as u64,
+                created: row.get(3)?,
+                payload,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    // ---------------------------------------------------------------------- kv
+
+    pub fn kv_get(&self, key: &str) -> Result<Option<Value>> {
+        let db = self.db()?;
+        let value: Option<String> = db
+            .query_row("SELECT value FROM kv WHERE key = ?1", params![key], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(value.and_then(|value| serde_json::from_str(&value).ok()))
+    }
+
+    pub fn kv_set(&self, key: &str, value: &Value) -> Result<()> {
+        let db = self.db()?;
+        let now = rcode_schema::now_ms();
+        db.execute(
+            "INSERT INTO kv (key, value, time_created, time_updated) VALUES (?1,?2,?3,?3)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value, time_updated=excluded.time_updated",
+            params![key, serde_json::to_string(value)?, now],
+        )?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------- credentials
+
+    /// Metadata about a credential. The secret itself lives in the OS keyring or
+    /// the encrypted vault; this table only holds a reference.
+    pub fn put_credential_meta(&self, meta: &CredentialMeta) -> Result<()> {
+        let db = self.db()?;
+        let now = rcode_schema::now_ms();
+        db.execute(
+            "INSERT INTO credential (id, integration_id, label, method_id, active, metadata, time_created, time_updated)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?7)
+             ON CONFLICT(id) DO UPDATE SET integration_id=excluded.integration_id, label=excluded.label,
+               method_id=excluded.method_id, active=excluded.active, metadata=excluded.metadata,
+               time_updated=excluded.time_updated",
+            params![
+                meta.id,
+                meta.integration_id,
+                meta.label,
+                meta.method_id,
+                meta.active as i64,
+                serde_json::to_string(&meta.metadata)?,
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_credential_meta(&self) -> Result<Vec<CredentialMeta>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, integration_id, label, method_id, active, metadata FROM credential ORDER BY time_created",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(CredentialMeta {
+                id: row.get(0)?,
+                integration_id: row.get(1)?,
+                label: row.get(2)?,
+                method_id: row.get(3)?,
+                active: row.get::<_, i64>(4)? != 0,
+                metadata: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or(Value::Null),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn delete_credential_meta(&self, id: &str) -> Result<()> {
+        let db = self.db()?;
+        db.execute("DELETE FROM credential WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------- blobs
+
+    pub fn put_blob(&self, mime: &str, bytes: &[u8]) -> Result<String> {
+        let hash = hex::encode(Sha256::digest(bytes));
+        let db = self.db()?;
+        db.execute(
+            "INSERT OR IGNORE INTO blob (hash, mime, bytes, data, time_created) VALUES (?1,?2,?3,?4,?5)",
+            params![hash, mime, bytes.len() as i64, bytes, rcode_schema::now_ms()],
+        )?;
+        Ok(hash)
+    }
+
+    pub fn get_blob(&self, hash: &str) -> Result<Option<(String, Vec<u8>)>> {
+        let db = self.db()?;
+        Ok(db
+            .query_row(
+                "SELECT mime, data FROM blob WHERE hash = ?1",
+                params![hash],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    // ---------------------------------------------------------------- missions
+
+    pub fn create_mission(&self, mission: &StudioMission) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "INSERT INTO mission (id, project_id, session_id, title, status, workspace, diff, time_created, time_updated)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)",
+            params![
+                mission.id,
+                mission.project_id,
+                mission.session_id,
+                mission.title,
+                mission.status,
+                mission.workspace,
+                mission.diff,
+                rcode_schema::now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_mission_status(&self, id: &str, status: &str) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "UPDATE mission SET status=?2, time_updated=?3 WHERE id=?1",
+            params![id, status, rcode_schema::now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_missions(&self, project: Option<&ProjectId>) -> Result<Vec<StudioMission>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, project_id, session_id, title, status, workspace, diff FROM mission
+             WHERE (?1 IS NULL OR project_id = ?1) ORDER BY time_updated DESC",
+        )?;
+        let rows = stmt.query_map(params![project.map(|p| p.as_str())], |row| {
+            Ok(StudioMission {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                session_id: row.get(2)?,
+                title: row.get(3)?,
+                status: row.get(4)?,
+                workspace: row.get(5)?,
+                diff: row.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialMeta {
+    pub id: String,
+    pub integration_id: String,
+    pub label: String,
+    pub method_id: Option<String>,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub metadata: Value,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioMission {
+    pub id: String,
+    pub project_id: String,
+    pub session_id: Option<String>,
+    pub title: String,
+    pub status: String,
+    pub workspace: String,
+    #[serde(default)]
+    pub diff: Option<String>,
+}
+
+const SESSION_COLUMNS: &str =
+    "id, project_id, parent_id, slug, directory, title, version, share_url, cost,
+    tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write,
+    revert, agent, model, read_only, time_created, time_updated, time_archived";
+
+fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
+    let model: Option<String> = row.get(16)?;
+    Ok(Session {
+        id: SessionId(row.get(0)?),
+        project_id: ProjectId(row.get(1)?),
+        parent_id: row.get::<_, Option<String>>(2)?.map(SessionId),
+        slug: row.get(3)?,
+        directory: row.get(4)?,
+        title: row.get(5)?,
+        version: row.get(6)?,
+        share_url: row.get(7)?,
+        cost: row.get(8)?,
+        tokens: Tokens {
+            input: row.get::<_, i64>(9)? as u64,
+            output: row.get::<_, i64>(10)? as u64,
+            reasoning: row.get::<_, i64>(11)? as u64,
+            cache_read: row.get::<_, i64>(12)? as u64,
+            cache_write: row.get::<_, i64>(13)? as u64,
+        },
+        revert: row
+            .get::<_, Option<String>>(14)?
+            .and_then(|raw| serde_json::from_str(&raw).ok()),
+        agent: row.get(15)?,
+        model: model.and_then(|model| serde_json::from_str(&model).ok()),
+        read_only: row.get::<_, i64>(17)? != 0,
+        time_created: row.get(18)?,
+        time_updated: row.get(19)?,
+        time_archived: row.get(20)?,
+    })
+}
+
+fn row_to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
+    Ok(Project {
+        id: ProjectId(row.get(0)?),
+        worktree: row.get(1)?,
+        vcs: row.get(2)?,
+        name: row.get(3)?,
+        icon_color: row.get(4)?,
+        directories: Vec::new(),
+        time_created: row.get(5)?,
+        time_updated: row.get(6)?,
+        time_active: row.get(7)?,
+        time_archived: row.get(8)?,
+    })
+}
+
+fn directories(db: &Connection, project: &ProjectId) -> Result<Vec<String>> {
+    let mut stmt = db.prepare(
+        "SELECT directory FROM project_directory WHERE project_id = ?1 ORDER BY directory",
+    )?;
+    let rows = stmt.query_map(params![project.as_str()], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn part_id(message: &MessageId, ordinal: u32) -> PartId {
+    PartId(format!(
+        "prt_{}_{}",
+        message.as_str().trim_start_matches("msg_"),
+        ordinal
+    ))
+}
+
+fn part_kind(data: &PartData) -> &'static str {
+    match data {
+        PartData::Text { .. } => "text",
+        PartData::Reasoning { .. } => "reasoning",
+        PartData::Tool { .. } => "tool",
+        PartData::File { .. } => "file",
+        PartData::StepStart => "step-start",
+        PartData::StepFinish { .. } => "step-finish",
+        PartData::Snapshot { .. } => "snapshot",
+        PartData::Patch { .. } => "patch",
+        PartData::Error { .. } => "error",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store_with_session() -> (Store, Session) {
+        let store = Store::open_memory().expect("store");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = store.project_for_directory(dir.path()).expect("project");
+        let session = Session::new(project.id.clone(), dir.path().to_string_lossy());
+        store.create_session(&session).expect("session");
+        (store, session)
+    }
+
+    #[test]
+    fn sessions_messages_and_parts_round_trip() {
+        let (store, mut session) = store_with_session();
+        session.title = Some("Test session".into());
+        session.time_updated += 1;
+        store.update_session(&session).expect("update");
+
+        let loaded = store.get_session(&session.id).expect("get").expect("some");
+        assert_eq!(loaded.title.as_deref(), Some("Test session"));
+
+        let message = Message {
+            id: MessageId::new(),
+            session_id: session.id.clone(),
+            role: Role::User,
+            seq: store.next_seq(&session.id).expect("seq"),
+            time_created: rcode_schema::now_ms(),
+            time_updated: rcode_schema::now_ms(),
+            model: None,
+            agent: None,
+        };
+        store.add_message(&message).expect("message");
+        let part = Part {
+            id: PartId::new(),
+            message_id: message.id.clone(),
+            session_id: session.id.clone(),
+            ordinal: 0,
+            data: PartData::Text {
+                text: "hello".into(),
+            },
+            time_created: rcode_schema::now_ms(),
+            time_updated: rcode_schema::now_ms(),
+        };
+        store.put_part(&part).expect("part");
+        let parts = store.list_parts(&message.id).expect("parts");
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].data.as_text(), Some("hello"));
+        assert_eq!(store.list_messages(&session.id).expect("messages").len(), 1);
+    }
+
+    #[test]
+    fn events_are_sequenced_and_replayable() {
+        let (store, session) = store_with_session();
+        for _ in 0..3 {
+            store
+                .append_event(
+                    session.id.as_str(),
+                    EventPayload::SessionStatus {
+                        session_id: session.id.clone(),
+                        status: "idle".into(),
+                    },
+                )
+                .expect("event");
+        }
+        let events = store
+            .list_events(session.id.as_str(), 0, 10)
+            .expect("events");
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[2].seq, 3);
+        let later = store
+            .list_events(session.id.as_str(), 2, 10)
+            .expect("events");
+        assert_eq!(later.len(), 1);
+    }
+
+    #[test]
+    fn delete_session_cascades_messages() {
+        let (store, session) = store_with_session();
+        store.delete_session(&session.id).expect("delete");
+        assert!(store.get_session(&session.id).expect("get").is_none());
+        assert_eq!(store.list_messages(&session.id).expect("messages").len(), 0);
+    }
+
+    #[test]
+    fn kv_and_blob_round_trip() {
+        let store = Store::open_memory().expect("store");
+        store
+            .kv_set("theme", &serde_json::json!("dark"))
+            .expect("kv");
+        assert_eq!(
+            store.kv_get("theme").expect("kv"),
+            Some(serde_json::json!("dark"))
+        );
+        let hash = store.put_blob("text/plain", b"hello").expect("blob");
+        let (mime, bytes) = store.get_blob(&hash).expect("blob").expect("some");
+        assert_eq!(mime, "text/plain");
+        assert_eq!(bytes, b"hello");
+    }
+}

@@ -1,0 +1,37 @@
+[package]
+name = "rcode-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rcode"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+rcode-schema = { workspace = true }
+rcode-core = { workspace = true }
+rcode-storage = { workspace = true }
+rcode-auth = { workspace = true }
+rcode-provider = { workspace = true }
+rcode-agent = { workspace = true }
+rcode-tools = { workspace = true }
+rcode-mcp = { workspace = true }
+rcode-studio = { workspace = true }
+rcode-server = { workspace = true }
+serde_json = { workspace = true }
+rcode-plugin = { workspace = true }
+reqwest = { workspace = true }
+rpassword = "7"
+open = "5"
+chrono = { workspace = true }
+rand = "0.8"
+ulid = { workspace = true }
+subtle = "2"

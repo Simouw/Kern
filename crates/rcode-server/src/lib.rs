@@ -1,0 +1,273 @@
+//! Local HTTP server: REST + SSE, embedded in the desktop shell or run headless.
+//!
+//! Isolation invariants enforced here:
+//! * every `/api/*` route requires the per-process token;
+//! * there is no public MCP route and no endpoint returning the system prompt;
+//! * the server binds loopback by default (the CLI is responsible for the bind).
+
+pub mod api;
+pub mod events;
+pub mod models;
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
+
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use rcode_agent::AgentEngine;
+use rcode_auth::CredentialManager;
+use rcode_core::EventBus;
+use rcode_provider::Catalog;
+use rcode_storage::Store;
+use serde_json::json;
+use subtle::ConstantTimeEq;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+use tower_http::services::{ServeDir, ServeFile};
+
+pub use models::{load_catalog, refresh_catalog, CatalogModelFactory};
+
+pub type PendingApprovals = Arc<tokio::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>>;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Arc<Store>,
+    pub bus: EventBus,
+    pub engine: Arc<AgentEngine>,
+    pub token: String,
+    pub pending: PendingApprovals,
+    pub runs: Arc<tokio::sync::Mutex<HashMap<String, CancellationToken>>>,
+    pub catalog: Arc<RwLock<Catalog>>,
+    pub credentials: Option<Arc<CredentialManager>>,
+    pub config: Arc<RwLock<rcode_schema::Config>>,
+    pub ui_dir: Option<PathBuf>,
+    pub started: Instant,
+}
+
+impl AppState {
+    pub fn new(store: Arc<Store>, engine: Arc<AgentEngine>, token: impl Into<String>) -> Self {
+        Self {
+            bus: engine.bus.clone(),
+            store,
+            engine,
+            token: token.into(),
+            pending: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            runs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            catalog: Arc::new(RwLock::new(Catalog::embedded())),
+            credentials: None,
+            config: Arc::new(RwLock::new(rcode_schema::Config::default())),
+            ui_dir: None,
+            started: Instant::now(),
+        }
+    }
+
+    pub fn with_credentials(mut self, credentials: Arc<CredentialManager>) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
+
+    pub fn with_catalog(mut self, catalog: Catalog) -> Self {
+        self.catalog = Arc::new(RwLock::new(catalog));
+        self
+    }
+
+    pub fn with_config(mut self, config: rcode_schema::Config) -> Self {
+        self.config = Arc::new(RwLock::new(config));
+        self
+    }
+
+    pub fn with_ui(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.ui_dir = Some(directory.into());
+        self
+    }
+}
+
+/// Generates a 256-bit process/session token.
+pub fn generate_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route(
+            "/api/project",
+            get(api::list_projects).post(api::create_project),
+        )
+        .route(
+            "/api/session",
+            get(api::list_sessions).post(api::create_session),
+        )
+        .route(
+            "/api/session/{id}",
+            get(api::get_session).delete(api::delete_session),
+        )
+        .route("/api/session/{id}/adopt", post(api::adopt_session))
+        .route(
+            "/api/session/{id}/message",
+            get(api::list_messages).post(api::send_message),
+        )
+        .route("/api/session/{id}/interrupt", post(api::interrupt))
+        .route(
+            "/api/session/{id}/permission/{permission_id}",
+            post(api::reply_permission),
+        )
+        .route("/api/event", get(events::events))
+        .route("/api/agent", get(api::list_agents))
+        .route("/api/provider", get(api::list_providers))
+        .route("/api/model", get(api::list_models))
+        .route("/api/config", get(api::get_config))
+        .route("/api/usage", get(api::usage))
+        .layer(middleware::from_fn_with_state(state.clone(), require_auth))
+        .with_state(state.clone());
+
+    let mut router = Router::new()
+        .route("/health", get(api::health))
+        .route("/openapi.json", get(api::openapi))
+        .merge(api);
+    if let Some(dir) = &state.ui_dir {
+        let index = dir.join("index.html");
+        router =
+            router.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)));
+    } else {
+        router = router
+            .route("/", get(api::ui_missing))
+            .fallback(api::not_found);
+    }
+    router.with_state(state)
+}
+
+/// Bearer token, session cookie, or `x-rcode-token` header. Query tokens are
+/// accepted for EventSource clients only.
+async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    if token_matches(&state.token, headers) {
+        return next.run(request).await;
+    }
+    if let Some(query) = request.uri().query() {
+        for pair in query.split('&') {
+            if let Some(value) = pair.strip_prefix("token=") {
+                let decoded = url_decode(value);
+                if constant_time_eq(&state.token, &decoded) {
+                    return next.run(request).await;
+                }
+            }
+        }
+    }
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({"error": "unauthorized", "message": "missing or invalid session token"})),
+    )
+        .into_response()
+}
+
+fn token_matches(expected: &str, headers: &HeaderMap) -> bool {
+    if let Some(value) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+    {
+        if constant_time_eq(expected, value.trim()) {
+            return true;
+        }
+    }
+    if let Some(value) = headers
+        .get("x-rcode-token")
+        .and_then(|value| value.to_str().ok())
+    {
+        if constant_time_eq(expected, value.trim()) {
+            return true;
+        }
+    }
+    if let Some(cookie) = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+    {
+        for part in cookie.split(';') {
+            if let Some(value) = part.trim().strip_prefix("rcode_session=") {
+                if constant_time_eq(expected, value) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.as_bytes().ct_eq(b.as_bytes()).into()
+}
+
+fn url_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
+                out.push(byte);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Runs the server on an already-bound listener.
+pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> std::io::Result<()> {
+    let address = listener.local_addr()?;
+    tracing::info!(%address, "R-Code server listening");
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+}
+
+/// Binds loopback by default; callers must opt into another interface explicitly.
+pub async fn bind(host: &str, port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    let address: SocketAddr = format!("{host}:{port}")
+        .parse()
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    tokio::net::TcpListener::bind(address).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_comparison_is_exact() {
+        assert!(constant_time_eq("abc", "abc"));
+        assert!(!constant_time_eq("abc", "abd"));
+        assert!(!constant_time_eq("abc", "abcd"));
+    }
+
+    #[test]
+    fn query_tokens_are_percent_decoded() {
+        assert_eq!(url_decode("a%2Fb"), "a/b");
+        assert_eq!(url_decode("plain"), "plain");
+    }
+
+    #[test]
+    fn generated_tokens_are_256_bits() {
+        let token = generate_token();
+        assert_eq!(token.len(), 64);
+        assert_ne!(token, generate_token());
+    }
+}

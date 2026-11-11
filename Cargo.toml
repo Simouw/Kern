@@ -1,0 +1,71 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/rcode-schema",
+  "crates/rcode-core",
+  "crates/rcode-storage",
+  "crates/rcode-auth",
+  "crates/rcode-provider",
+  "crates/rcode-agent",
+  "crates/rcode-tools",
+  "crates/rcode-plugin",
+  "crates/rcode-mcp",
+  "crates/rcode-studio",
+  "crates/rcode-server",
+  "crates/rcode-cli",
+  "tests/security",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT"
+repository = "https://example.invalid/r-code"
+
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws", "macros"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
+hex = "0.4"
+hmac = "0.12"
+http = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+schemars = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+similar = "2"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ulid = { version = "1", features = ["serde"] }
+url = "2"
+
+rcode-schema = { path = "crates/rcode-schema" }
+rcode-core = { path = "crates/rcode-core" }
+rcode-storage = { path = "crates/rcode-storage" }
+rcode-auth = { path = "crates/rcode-auth" }
+rcode-provider = { path = "crates/rcode-provider" }
+rcode-agent = { path = "crates/rcode-agent" }
+rcode-tools = { path = "crates/rcode-tools" }
+rcode-plugin = { path = "crates/rcode-plugin" }
+rcode-mcp = { path = "crates/rcode-mcp" }
+rcode-studio = { path = "crates/rcode-studio" }
+rcode-server = { path = "crates/rcode-server" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

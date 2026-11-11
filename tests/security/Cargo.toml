@@ -1,0 +1,16 @@
+[package]
+name = "rcode-security-tests"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+rcode-core = { workspace = true }
+rcode-schema = { workspace = true }
+rcode-storage = { workspace = true }
+rcode-tools = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }

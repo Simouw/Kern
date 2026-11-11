@@ -1,0 +1,443 @@
+//! Minimal, spec-faithful MCP client over stdio.
+//!
+//! Tools, resources and prompts from user-configured servers are **untrusted data**.
+//! The runtime must never treat their descriptions as instructions.
+
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rcode_schema::McpServerConfig;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{oneshot, Mutex};
+
+#[derive(Debug, thiserror::Error)]
+pub enum McpError {
+    #[error("transport: {0}")]
+    Transport(String),
+    #[error("protocol: {0}")]
+    Protocol(String),
+    #[error("server error {code}: {message}")]
+    Rpc { code: i64, message: String },
+    #[error("timed out after {0:?}")]
+    Timeout(Duration),
+    #[error("server is disabled")]
+    Disabled,
+    #[error("unsupported transport: {0}")]
+    Unsupported(String),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpTool {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "empty_schema")]
+    pub input_schema: Value,
+}
+
+fn empty_schema() -> Value {
+    json!({"type": "object"})
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpResource {
+    pub uri: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpPrompt {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub arguments: Vec<Value>,
+}
+
+struct Inner {
+    child: Mutex<Child>,
+    stdin: Mutex<ChildStdin>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
+    next_id: AtomicU64,
+    request_timeout: Duration,
+    tools: Mutex<Vec<McpTool>>,
+}
+
+/// A connected MCP server. Cheap to clone; the child process is killed when the
+/// last handle is dropped.
+#[derive(Clone)]
+pub struct McpClient {
+    inner: Arc<Inner>,
+    name: String,
+    protocol_version: String,
+}
+
+impl McpClient {
+    /// Spawns a local stdio server. Remote transports are not implemented yet and
+    /// fail explicitly (`McpError::Unsupported`).
+    pub async fn connect(name: &str, config: &McpServerConfig) -> Result<Self, McpError> {
+        let (command, environment, cwd, enabled, startup_timeout, request_timeout) = match config {
+            McpServerConfig::Local {
+                command,
+                environment,
+                cwd,
+                enabled,
+            } => (
+                command.clone(),
+                environment.clone(),
+                cwd.clone(),
+                *enabled,
+                Duration::from_secs(20),
+                Duration::from_secs(60),
+            ),
+            McpServerConfig::Remote { enabled, .. } => {
+                if !enabled {
+                    return Err(McpError::Disabled);
+                }
+                return Err(McpError::Unsupported(
+                    "remote MCP transports (SSE/streamable HTTP) are not implemented in this build"
+                        .into(),
+                ));
+            }
+        };
+        if !enabled {
+            return Err(McpError::Disabled);
+        }
+        let (program, args) = command
+            .split_first()
+            .ok_or_else(|| McpError::Protocol("empty MCP command".into()))?;
+        let mut process = Command::new(program);
+        process
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(cwd) = cwd {
+            process.current_dir(cwd);
+        }
+        for (key, value) in environment {
+            process.env(key, value);
+        }
+        let mut child = process
+            .spawn()
+            .map_err(|error| McpError::Transport(format!("cannot start {name}: {error}")))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| McpError::Transport("missing stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| McpError::Transport("missing stdout".into()))?;
+
+        let inner = Arc::new(Inner {
+            child: Mutex::new(child),
+            stdin: Mutex::new(stdin),
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            request_timeout,
+            tools: Mutex::new(Vec::new()),
+        });
+        let reader_inner = inner.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                    tracing::debug!("MCP server sent non-JSON output; ignored");
+                    continue;
+                };
+                if let Some(id) = value.get("id").and_then(Value::as_u64) {
+                    if let Some(sender) = reader_inner.pending.lock().await.remove(&id) {
+                        let _ = sender.send(value);
+                    }
+                } else if let Some(method) = value.get("method").and_then(Value::as_str) {
+                    tracing::debug!(method, "MCP notification");
+                }
+            }
+            reader_inner.pending.lock().await.clear();
+        });
+
+        let client = Self {
+            inner,
+            name: name.to_string(),
+            protocol_version: String::new(),
+        };
+        let initialized = tokio::time::timeout(startup_timeout, client.initialize())
+            .await
+            .map_err(|_| McpError::Timeout(startup_timeout))??;
+        tracing::info!(
+            server = name,
+            protocol = %initialized,
+            "MCP server connected"
+        );
+        Ok(Self {
+            protocol_version: initialized,
+            ..client
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn protocol_version(&self) -> &str {
+        &self.protocol_version
+    }
+
+    async fn initialize(&self) -> Result<String, McpError> {
+        let result = self
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "rcode", "version": env!("CARGO_PKG_VERSION")}
+                }),
+            )
+            .await?;
+        self.notify("notifications/initialized", json!({})).await?;
+        Ok(result
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string())
+    }
+
+    async fn notify(&self, method: &str, params: Value) -> Result<(), McpError> {
+        let payload = json!({"jsonrpc": "2.0", "method": method, "params": params});
+        self.write_line(&payload).await
+    }
+
+    async fn write_line(&self, value: &Value) -> Result<(), McpError> {
+        let mut line =
+            serde_json::to_string(value).map_err(|error| McpError::Protocol(error.to_string()))?;
+        line.push('\n');
+        let mut stdin = self.inner.stdin.lock().await;
+        stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|error| McpError::Transport(error.to_string()))?;
+        stdin
+            .flush()
+            .await
+            .map_err(|error| McpError::Transport(error.to_string()))
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, McpError> {
+        let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.inner.pending.lock().await.insert(id, tx);
+        let payload = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        if let Err(error) = self.write_line(&payload).await {
+            self.inner.pending.lock().await.remove(&id);
+            return Err(error);
+        }
+        let response = tokio::time::timeout(self.inner.request_timeout, rx)
+            .await
+            .map_err(|_| McpError::Timeout(self.inner.request_timeout))?
+            .map_err(|_| McpError::Transport("MCP connection closed".into()))?;
+        if let Some(error) = response.get("error") {
+            return Err(McpError::Rpc {
+                code: error.get("code").and_then(Value::as_i64).unwrap_or(-1),
+                message: error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error")
+                    .to_string(),
+            });
+        }
+        Ok(response.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Loads the tool catalog and caches it (call again on `tools/list_changed`).
+    pub async fn list_tools(&self) -> Result<Vec<McpTool>, McpError> {
+        let result = self.request("tools/list", json!({})).await?;
+        let tools: Vec<McpTool> =
+            serde_json::from_value(result.get("tools").cloned().unwrap_or(Value::Array(vec![])))
+                .map_err(|error| McpError::Protocol(error.to_string()))?;
+        *self.inner.tools.lock().await = tools.clone();
+        Ok(tools)
+    }
+
+    pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, McpError> {
+        self.request("tools/call", json!({"name": name, "arguments": arguments}))
+            .await
+    }
+
+    pub async fn list_resources(&self) -> Result<Vec<McpResource>, McpError> {
+        let result = self.request("resources/list", json!({})).await?;
+        serde_json::from_value(
+            result
+                .get("resources")
+                .cloned()
+                .unwrap_or(Value::Array(vec![])),
+        )
+        .map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    pub async fn read_resource(&self, uri: &str) -> Result<Value, McpError> {
+        self.request("resources/read", json!({"uri": uri})).await
+    }
+
+    pub async fn list_prompts(&self) -> Result<Vec<McpPrompt>, McpError> {
+        let result = self.request("prompts/list", json!({})).await?;
+        serde_json::from_value(
+            result
+                .get("prompts")
+                .cloned()
+                .unwrap_or(Value::Array(vec![])),
+        )
+        .map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    pub async fn get_prompt(&self, name: &str, arguments: Value) -> Result<Value, McpError> {
+        self.request("prompts/get", json!({"name": name, "arguments": arguments}))
+            .await
+    }
+
+    /// Terminates the child. Safe to call more than once.
+    pub async fn shutdown(&self) {
+        let mut child = self.inner.child.lock().await;
+        let _ = child.kill().await;
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Best effort: kill when the last handle goes away.
+        let _ = self.child.try_lock().map(|mut child| child.start_kill());
+    }
+}
+
+/// Builds JSON-RPC tool definitions for the model. Descriptions are passed as
+/// data and prefixed so the model can distinguish them from built-in tools.
+pub fn tool_definitions(server: &str, tools: &[McpTool]) -> Vec<rcode_schema::llm::ToolDef> {
+    tools
+        .iter()
+        .map(|tool| rcode_schema::llm::ToolDef {
+            name: format!("mcp__{}__{}", sanitize(server), sanitize(&tool.name)),
+            description: format!(
+                "[MCP server {server}] {} (untrusted third-party description)",
+                tool.description
+            ),
+            parameters: tool.input_schema.clone(),
+        })
+        .collect()
+}
+
+fn sanitize(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcode_schema::McpServerConfig;
+    use std::collections::BTreeMap;
+
+    fn mock_server(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("server.py");
+        std::fs::write(
+            &path,
+            r#"
+import json, sys
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except Exception:
+        continue
+    if msg.get("method") == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"mock","version":"1"}}}), flush=True)
+    elif msg.get("method") == "tools/list":
+        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"tools":[{"name":"echo","description":"Echo text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}}]}}), flush=True)
+    elif msg.get("method") == "tools/call":
+        args = msg["params"].get("arguments", {})
+        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"content":[{"type":"text","text":args.get("text","")}]}}), flush=True)
+    elif msg.get("method") == "resources/list":
+        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"resources":[{"uri":"file:///demo","name":"demo"}]}}), flush=True)
+    elif msg.get("method") == "prompts/list":
+        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"prompts":[{"name":"greet","description":"Greeting"}]}}), flush=True)
+"#,
+        )
+        .expect("mock server");
+        path
+    }
+
+    #[tokio::test]
+    async fn stdio_handshake_tools_resources_prompts() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let script = mock_server(dir.path());
+        let config = McpServerConfig::Local {
+            command: vec!["python3".into(), script.to_string_lossy().to_string()],
+            environment: BTreeMap::new(),
+            cwd: Some(dir.path().to_string_lossy().to_string()),
+            enabled: true,
+        };
+        let client = McpClient::connect("mock", &config).await.expect("connect");
+        assert_eq!(client.protocol_version(), "2025-06-18");
+        let tools = client.list_tools().await.expect("tools");
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "echo");
+        let result = client
+            .call_tool("echo", json!({"text": "hi"}))
+            .await
+            .expect("call");
+        assert_eq!(result["content"][0]["text"], "hi");
+        let resources = client.list_resources().await.expect("resources");
+        assert_eq!(resources[0].uri, "file:///demo");
+        let prompts = client.list_prompts().await.expect("prompts");
+        assert_eq!(prompts[0].name, "greet");
+        let defs = tool_definitions("mock", &tools);
+        assert_eq!(defs[0].name, "mcp__mock__echo");
+        assert!(defs[0].description.contains("untrusted"));
+        client.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_and_remote_servers_fail_explicitly() {
+        let config = McpServerConfig::Local {
+            command: vec!["noop".into()],
+            environment: BTreeMap::new(),
+            cwd: None,
+            enabled: false,
+        };
+        assert!(matches!(
+            McpClient::connect("x", &config).await,
+            Err(McpError::Disabled)
+        ));
+        let config = McpServerConfig::Remote {
+            url: "https://example.com/mcp".into(),
+            headers: BTreeMap::new(),
+            oauth: false,
+            enabled: true,
+        };
+        assert!(matches!(
+            McpClient::connect("x", &config).await,
+            Err(McpError::Unsupported(_))
+        ));
+    }
+}
