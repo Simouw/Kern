@@ -48,6 +48,9 @@ cd ui && npm install && npm run build
 
 ### OpenCode Console login
 
+From the UI: **Réglages → Connexion → Connecter** (device code shown, polled by the
+server; the device code never reaches the browser). Or from the CLI:
+
 ```bash
 cargo run -p rcode-cli -- auth login opencode
 cargo run -p rcode-cli -- auth list

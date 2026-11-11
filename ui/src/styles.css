@@ -1462,3 +1462,37 @@ pre,
   border-color: color-mix(in srgb, var(--danger) 45%, var(--border-soft));
   background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
+
+.auth-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.auth-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+}
+
+.device {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.device-code {
+  margin: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 22px;
+  letter-spacing: 0.12em;
+  color: var(--cover-rap);
+}
+
+.device a.btn {
+  text-decoration: none;
+  width: fit-content;
+}

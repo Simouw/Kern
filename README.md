@@ -75,6 +75,9 @@ rcode models | grep opencode-go
 rcode usage
 ```
 
+La connexion est aussi disponible dans **Réglages → Connexion** (device flow ou clé
+API) ; le code d'appareil ne quitte pas le serveur.
+
 Le flux utilise `POST {server}/auth/device/code`, le polling `…/token`, le refresh avec
 rotation, `GET /api/user`, `/api/orgs`, la config workspace, les instructions/skills,
 la recherche web, les budgets et les mètres Go (`/zen/go/v1/usage`).

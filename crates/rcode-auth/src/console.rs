@@ -579,6 +579,27 @@ pub fn pick_org(orgs: &[Org], requested: Option<&str>) -> Option<Org> {
     sorted.into_iter().next()
 }
 
+/// Completes a device login: reads the profile, picks the organization and builds
+/// the secret bundle to store.
+pub async fn finish_login(
+    client: &ConsoleClient,
+    token: TokenSet,
+    server: &str,
+) -> (Option<String>, Option<String>, Secret) {
+    let orgs = client.orgs(&token.access_token).await.unwrap_or_default();
+    let org = pick_org(&orgs, token.org_id.as_deref());
+    let email = client
+        .user(&token.access_token)
+        .await
+        .ok()
+        .map(|user| user.email);
+    let mut secret = secret_from_token(token, server, org.as_ref().map(|org| org.name.clone()));
+    if secret.org_id.is_none() {
+        secret.org_id = org.as_ref().map(|org| org.id.clone());
+    }
+    (email, org.map(|org| org.name), secret)
+}
+
 /// Non-secret credential metadata persisted alongside the keyring reference.
 pub fn metadata(secret: &Secret, email: Option<&str>) -> BTreeMap<String, Value> {
     let mut metadata = BTreeMap::new();

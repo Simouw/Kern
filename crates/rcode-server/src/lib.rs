@@ -7,6 +7,7 @@
 
 pub mod api;
 pub mod assets;
+pub mod auth_api;
 pub mod events;
 pub mod models;
 pub mod studio;
@@ -64,6 +65,7 @@ pub struct AppState {
     pub credentials: Option<Arc<CredentialManager>>,
     pub config: Arc<RwLock<rcode_schema::Config>>,
     pub studio: Arc<StudioManager>,
+    pub device_flows: auth_api::DeviceFlows,
     pub ui_dir: Option<PathBuf>,
     pub started: Instant,
 }
@@ -84,6 +86,7 @@ impl AppState {
             studio: Arc::new(StudioManager::new(
                 rcode_core::Paths::discover().workspaces(),
             )),
+            device_flows: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             ui_dir: None,
             started: Instant::now(),
         }
@@ -158,6 +161,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/model", get(api::list_models))
         .route("/api/config", get(api::get_config))
         .route("/api/usage", get(api::usage))
+        .route("/api/auth", get(auth_api::list))
+        .route(
+            "/api/auth/opencode/device/start",
+            post(auth_api::start_device),
+        )
+        .route(
+            "/api/auth/opencode/device/poll/{id}",
+            post(auth_api::poll_device),
+        )
+        .route("/api/auth/key", post(auth_api::store_key))
+        .route("/api/auth/{integration}/logout", post(auth_api::logout))
         .route("/api/studio/{id}/start", post(api::studio_start))
         .route(
             "/api/studio/{id}",

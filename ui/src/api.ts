@@ -228,3 +228,47 @@ export const studioApi = {
       body: JSON.stringify({ confirm }),
     }),
 };
+
+export type AuthCredential = {
+  id: string;
+  integrationID: string;
+  label: string;
+  method?: string | null;
+  active: boolean;
+  org?: string | null;
+};
+
+export type AuthState = { connected: boolean; credentials: AuthCredential[] };
+
+export type DeviceStart = {
+  id: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+  server: string;
+};
+
+export type DevicePoll = {
+  status: "pending" | "connected";
+  interval?: number;
+  label?: string;
+  org?: string | null;
+};
+
+export const authApi = {
+  list: () => request<AuthState>("/api/auth"),
+  start: () => request<DeviceStart>("/api/auth/opencode/device/start", {
+    method: "POST",
+    body: JSON.stringify({}),
+  }),
+  poll: (id: string) =>
+    request<DevicePoll>(`/api/auth/opencode/device/poll/${id}`, { method: "POST" }),
+  storeKey: (key: string, label: string) =>
+    request<{ stored: boolean }>("/api/auth/key", {
+      method: "POST",
+      body: JSON.stringify({ key, label }),
+    }),
+  logout: (integration: string) =>
+    request<{ removed: number }>(`/api/auth/${integration}/logout`, { method: "POST" }),
+};

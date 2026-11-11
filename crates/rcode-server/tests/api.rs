@@ -6,6 +6,7 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use rcode_agent::{AgentEngine, ModelFactory};
+use rcode_auth::{CredentialManager, MemoryBackend};
 use rcode_core::AgentRegistry;
 use rcode_provider::{LanguageModel, LlmStream};
 use rcode_schema::llm::{FinishReason, LlmEvent, LlmRequest, ProviderError};
@@ -108,7 +109,12 @@ fn fixture_with_delay(delay_ms: u64) -> Fixture {
     ));
     let token = "test-token".to_string();
     let studio_dir = tempfile::tempdir().expect("studio dir");
+    let credentials = Arc::new(CredentialManager::new(
+        store.clone(),
+        Arc::new(MemoryBackend::default()),
+    ));
     let state = AppState::new(store, engine, token.clone())
+        .with_credentials(credentials)
         .with_studio(StudioManager::new(studio_dir.path().to_path_buf()));
     let app = router(state.clone());
     let _ = project;
@@ -564,4 +570,55 @@ async fn messages_received_while_busy_are_queued_and_drained() {
         .expect("session")
         .expect("some");
     assert_eq!(session.title.as_deref(), Some("first"));
+}
+
+#[tokio::test]
+async fn api_keys_can_be_stored_and_listed_without_exposing_secrets() {
+    let fixture = fixture();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request("GET", "/api/auth", Some(&fixture.token), None))
+        .await
+        .expect("list");
+    let list = body_json(response).await;
+    assert_eq!(list["connected"], false);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/auth/key",
+            Some(&fixture.token),
+            Some(json!({"key": "sk-test-secret", "label": "service account"})),
+        ))
+        .await
+        .expect("store");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request("GET", "/api/auth", Some(&fixture.token), None))
+        .await
+        .expect("list");
+    let list = body_json(response).await;
+    assert_eq!(list["connected"], true);
+    assert_eq!(list["credentials"][0]["label"], "service account");
+    assert!(!list.to_string().contains("sk-test-secret"));
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/auth/opencode/logout",
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("logout");
+    let result = body_json(response).await;
+    assert_eq!(result["removed"], 1);
 }

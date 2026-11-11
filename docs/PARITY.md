@@ -44,6 +44,7 @@ applicable to this increment.
 | Console device flow + refresh | `plugin/provider/opencode.ts` | `rcode-auth` | Done | parse tests | live login not exercised in CI |
 | Console orgs / SSO / config / instructions / skills | `plugin/provider/opencode.ts` | `rcode-auth` | Done | parse tests | config not applied to runtime yet |
 | Console budgets + Go usage | `usage-limits.ts` | `rcode-auth` | Done | parse tests | UI meters |
+| Console login from the UI (device flow + API key) | `plugin/provider/opencode.ts` | `rcode-server/src/auth_api.rs`, `ui/` | Done | API key round-trip test | device code stays server-side; UI shows code/URL |
 | OS keyring + encrypted vault | `credential.ts` | `rcode-auth` | Done | vault tests | Argon2id + XChaCha20 |
 | MCP stdio client | `mcp/client.ts`, `stdio.ts` | `rcode-mcp` | Done | mock server test | initialize/list/call/resources/prompts |
 | MCP tools exposed to the agent | `tool/mcp.ts` | `rcode-mcp` | Done | adapter test | registered as `mcp__server__tool`, permission `ask` |

@@ -61,6 +61,20 @@ impl From<rcode_auth::credential::CredentialError> for ApiError {
     }
 }
 
+impl From<rcode_auth::ConsoleError> for ApiError {
+    fn from(error: rcode_auth::ConsoleError) -> Self {
+        match error {
+            rcode_auth::ConsoleError::SignedOut => {
+                Self::new(StatusCode::UNAUTHORIZED, "signed out; reconnect")
+            }
+            rcode_auth::ConsoleError::SsoRequired { url, .. } => {
+                Self::new(StatusCode::FORBIDDEN, format!("SSO required: {url}"))
+            }
+            other => Self::new(StatusCode::BAD_GATEWAY, other.to_string()),
+        }
+    }
+}
+
 impl From<crate::studio::StudioError> for ApiError {
     fn from(error: crate::studio::StudioError) -> Self {
         match error {
