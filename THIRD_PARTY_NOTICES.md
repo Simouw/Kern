@@ -43,3 +43,22 @@ The Rust dependency tree is pinned in `Cargo.lock`; JavaScript build dependencie
 pinned in `ui/package-lock.json`. Licenses for both are reported by
 `cargo deny check licenses` and `npx license-checker` respectively. All dependencies
 are used as libraries; none are vendored or modified.
+
+## GPUI desktop interface
+
+The native interface (`crates/rcode-app`) uses:
+
+- **GPUI 0.2.2**, Apache-2.0, Copyright Zed Industries, Inc.
+  <https://github.com/zed-industries/zed> (commit studied: `0a514d7`).
+  The multiline text editor adapts the structure of GPUI's `examples/input.rs`
+  (Apache-2.0); the extension is original. No code from Zed's GPL-3.0 `crates/ui`
+  is copied — only measurements and behaviour were studied.
+- **Inter** and **JetBrains Mono**, SIL Open Font License 1.1. Licence texts are
+  embedded at `crates/rcode-app/assets/fonts/`.
+- **xattr 0.2.3**, MIT, vendored at `third_party/xattr` with a one-line Linux
+  compatibility fix (`ENOATTR` → `ENODATA`).
+
+Onlook (`721de14`, Apache-2.0) and Cline (`85d1815`, Apache-2.0) were used as
+behavioural references; their components were re-implemented in GPUI and no code,
+icons or brand assets are copied. GitButler (`df200e8`, FSL-1.1-MIT) and Zed's UI
+crate were treated as read-only specifications. See `docs/GPUI_MIGRATION.md`.

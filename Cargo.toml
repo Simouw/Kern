@@ -11,16 +11,18 @@ members = [
   "crates/rcode-plugin",
   "crates/rcode-mcp",
   "crates/rcode-studio",
+  "crates/rcode-git",
   "crates/rcode-server",
   "crates/rcode-cli",
   "crates/rcode-desktop",
+  "crates/rcode-app",
   "tests/security",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.88"
 license = "MIT"
 repository = "https://example.invalid/r-code"
 
@@ -64,7 +66,14 @@ rcode-tools = { path = "crates/rcode-tools" }
 rcode-plugin = { path = "crates/rcode-plugin" }
 rcode-mcp = { path = "crates/rcode-mcp" }
 rcode-studio = { path = "crates/rcode-studio" }
+rcode-git = { path = "crates/rcode-git" }
 rcode-server = { path = "crates/rcode-server" }
+
+# `xattr 0.2.3` (pulled in by `zed-async-tar` → `gpui_http_client`) references the
+# macOS-only `libc::ENOATTR` on Linux. The vendored copy maps it to `ENODATA`
+# instead; no behavioural change on any other platform.
+[patch.crates-io]
+xattr = { path = "third_party/xattr" }
 
 [profile.release]
 lto = "thin"
