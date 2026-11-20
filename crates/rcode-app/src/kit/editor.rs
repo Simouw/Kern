@@ -553,6 +553,22 @@ impl Editor {
         self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
     }
 
+    fn clamp_range(&self, range: Range<usize>) -> Range<usize> {
+        let len = self.content.len();
+        let mut start = range.start.min(len);
+        let mut end = range.end.min(len);
+        while start > 0 && !self.content.is_char_boundary(start) {
+            start -= 1;
+        }
+        while end > 0 && end < len && !self.content.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end < start {
+            end = start;
+        }
+        start..end
+    }
+
     fn refresh_paragraphs(&mut self) {
         self.paragraph_starts.clear();
         self.paragraph_starts.push(0);

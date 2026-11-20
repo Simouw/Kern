@@ -267,7 +267,6 @@ pub struct Root {
     pub reload_timeline: bool,
     pub last_inbox: Instant,
     pub pending_focus: Option<FocusHandle>,
-    pending_repaint: bool,
     restore_target: Option<String>,
 
     palette_subscription: Option<gpui::Subscription>,
@@ -352,7 +351,6 @@ impl Root {
             reload_timeline: false,
             last_inbox: Instant::now() - Duration::from_secs(10),
             pending_focus: None,
-            pending_repaint: false,
             restore_target: None,
             palette_subscription: None,
             dialog_subscription: None,
@@ -825,7 +823,6 @@ impl Root {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.timeline_scroll.scroll_to_bottom();
-                this.pending_repaint = true;
                 cx.notify();
             });
         })
@@ -1114,6 +1111,7 @@ impl Root {
     }
 
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.pending_focus = None;
         if self.palette.is_some() {
             self.palette = None;
             self.palette_subscription = None;
@@ -2322,10 +2320,6 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(handle) = self.pending_focus.take() {
             window.focus(&handle);
-        }
-        if std::mem::take(&mut self.pending_repaint) {
-            self.timeline_scroll.scroll_to_bottom();
-            window.refresh();
         }
         let overlays = self.render_overlays(cx);
         let titlebar = views::chrome::titlebar(self, cx);

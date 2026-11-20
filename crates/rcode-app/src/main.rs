@@ -12,7 +12,24 @@ use gpui::{px, size, App, AppContext, Application, Bounds, WindowBounds, WindowO
 
 use crate::assets::Assets;
 
+fn install_crash_log() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let mut report = String::new();
+        report.push_str(&format!("R-Code GPUI panic\n{info}\n\n"));
+        report.push_str(&format!("{}\n", std::backtrace::Backtrace::force_capture()));
+        let path = rcode_core::Paths::discover().cache.join("gpui-crash.log");
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, &report);
+        eprintln!("{report}\n(crash log: {})", path.display());
+        default_hook(info);
+    }));
+}
+
 fn main() {
+    install_crash_log();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -49,7 +66,7 @@ fn run(backend: backend::Backend) -> Result<()> {
             cx.bind_keys(kit::editor::key_bindings());
             cx.bind_keys(views::key_bindings());
 
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            let bounds = Bounds::centered(None, size(px(1600.), px(1000.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
