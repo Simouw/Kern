@@ -1,9 +1,12 @@
-# R-Code
+# Kern
 
-Agent de codage **écrit en Rust**, compatible avec les contrats d'OpenCode v2, avec une
-interface locale au skin Doveki (carbone, blanc chaud, moutarde).
+**Version 0.1.0 — local developer preview.** Voir le
+[`CHANGELOG.md`](CHANGELOG.md) pour le périmètre exact et les limites connues.
 
-R-Code lit, modifie et vérifie du code dans un workspace réel. Le moteur, les providers,
+Agent de codage **écrit en Rust**, compatible avec les contrats d'OpenCode v2, avec
+l'interface locale Kern : carbone, blanc chaud, verre liquide et mode sombre uniquement.
+
+Kern lit, modifie et vérifie du code dans un workspace réel. Le moteur, les providers,
 le stockage, les outils, le client MCP et le serveur HTTP sont en Rust. L'interface est
 une webview SolidJS construite à la compilation ; elle ne contient aucune logique
 d'agent et aucun secret.
@@ -12,12 +15,10 @@ d'agent et aucun secret.
 > Anthropic Messages), outils, auth Console/Go, client MCP stdio + streamable HTTP, Studio complet
 > (Design Live, attachments de chat, Recrafter), une vue Git complète
 > (gix + git, commit IA, GitHub PR/issues/releases),
-> file d'attente des messages, UI web, **shell desktop Tauri** et un **client desktop
-> GPUI natif** (`crates/rcode-app`) sont implémentés et testés. Le binaire `rcode`
-> embarque l'UI web ; `rcode-app` embarque le moteur et une interface native.
+> file d'attente des messages, l'interface Kern et le **shell desktop Tauri** sont
+> implémentés et testés. Le binaire `rcode` embarque l'UI Kern.
 > Les runtimes de plugins, le MCP OAuth, les missions Studio et les installeurs desktop
-> restent à faire. Voir [`docs/PARITY.md`](docs/PARITY.md) et
-> [`docs/GPUI_MIGRATION.md`](docs/GPUI_MIGRATION.md).
+> restent à faire. Voir [`docs/PARITY.md`](docs/PARITY.md).
 
 ## Sommaire
 
@@ -27,10 +28,10 @@ d'agent et aucun secret.
 - [Studio](#studio)
 - [Git](#git)
 - [Migration depuis OpenCode](#migration-depuis-opencode)
-- [Interface GPUI native](#build-gpui-interface-native)
 - [Sécurité et limites](#sécurité-et-limites)
 - [Structure du dépôt](#structure-du-dépôt)
 - [Licence](#licence)
+- [Changelog](CHANGELOG.md)
 
 ## Démarrage
 
@@ -38,7 +39,7 @@ Prérequis : Rust stable récent, Node LTS **uniquement pour construire l'UI**, 
 fourni par `rusqlite` (bundled). Le mode headless ne nécessite pas webkit.
 
 ```bash
-git clone <repo> R-Code && cd R-Code
+git clone https://gitlab.com/simolorotor/R-Code && cd R-Code
 
 # UI (build-time only)
 cd ui && npm install && npm run build && cd ..
@@ -68,22 +69,6 @@ la webview. Un seul processus, aucun Node/Electron. Les installeurs
 
 L'UI est embarquée dans le binaire au build : `ui/dist` est intégré par
 `rcode-server`. Un `rcode` compilé sans UI construite affiche la page minimale.
-
-### Build GPUI (interface native)
-
-```bash
-cargo build -p rcode-app
-./target/debug/rcode-app
-```
-
-`rcode-app` démarre le moteur et le serveur embarqué sur un port loopback aléatoire,
-puis affiche l'interface GPUI (inbox, sessions, revue, Git, réglages, palette). Aucun
-Node ni webview n'est requis. Les polices Inter / JetBrains Mono et les icônes sont
-embarquées dans le binaire. `RCODE_DB` et `RCODE_OPEN_SESSION` sont respectés.
-
-La migration, l'inventaire des composants repris (Zed, Onlook, GitButler, Cline,
-Linear), les licences et les limites connues sont documentés dans
-[`docs/GPUI_MIGRATION.md`](docs/GPUI_MIGRATION.md).
 
 ## Providers et OpenCode Console / Go
 

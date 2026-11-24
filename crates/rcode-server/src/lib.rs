@@ -9,6 +9,8 @@ pub mod api;
 pub mod assets;
 pub mod auth_api;
 pub mod events;
+pub mod git_api;
+pub mod git_tools;
 pub mod models;
 pub mod studio;
 pub mod studio_tools;
@@ -23,7 +25,7 @@ use axum::extract::{OriginalUri, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rcode_agent::AgentEngine;
 use rcode_auth::CredentialManager;
@@ -39,14 +41,26 @@ use tower_http::services::ServeDir;
 pub use models::{load_catalog, refresh_catalog, CatalogModelFactory};
 pub use studio::{StartStudio, StudioError, StudioInfo, StudioManager};
 
-pub type PendingApprovals = Arc<tokio::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>>;
+/// A sensitive action waiting for the UI's answer.
+pub struct PendingPermission {
+    pub session_id: String,
+    pub permission: String,
+    pub pattern: String,
+    pub title: String,
+    pub sender: oneshot::Sender<bool>,
+}
+
+pub type PendingApprovals = Arc<tokio::sync::Mutex<HashMap<String, PendingPermission>>>;
 /// A prompt accepted while a session is busy. It is persisted only when its run
 /// starts, so message `seq` stays causally ordered.
 #[derive(Clone, Debug)]
 pub struct QueuedPrompt {
+    pub id: String,
     pub texts: Vec<String>,
     pub model: Option<rcode_schema::session::ModelRef>,
     pub agent: Option<String>,
+    /// When true, the prompt asks the run to steer at the next safe boundary.
+    pub steer: bool,
 }
 
 /// Follow-up runs accepted while a session is busy (the inbox).
@@ -102,6 +116,11 @@ impl AppState {
         self
     }
 
+    pub fn with_catalog_arc(mut self, catalog: Arc<RwLock<Catalog>>) -> Self {
+        self.catalog = catalog;
+        self
+    }
+
     pub fn with_config(mut self, config: rcode_schema::Config) -> Self {
         self.config = Arc::new(RwLock::new(config));
         self
@@ -143,9 +162,28 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/session/{id}",
-            get(api::get_session).delete(api::delete_session),
+            get(api::get_session)
+                .delete(api::delete_session)
+                .patch(api::update_session),
         )
         .route("/api/session/{id}/adopt", post(api::adopt_session))
+        .route("/api/session/{id}/event-cursor", get(api::event_cursor))
+        .route("/api/session/{id}/state", get(api::session_state))
+        .route("/api/inbox", get(api::list_inbox))
+        .route("/api/session/{id}/read", post(api::mark_session_read))
+        .route(
+            "/api/session/{id}/reviewed",
+            post(api::mark_session_reviewed),
+        )
+        .route("/api/session/{id}/queue", get(api::list_queue))
+        .route(
+            "/api/session/{id}/queue/{queueID}",
+            delete(api::delete_queue),
+        )
+        .route(
+            "/api/session/{id}/queue/{queueID}/resume",
+            post(api::resume_queue),
+        )
         .route(
             "/api/session/{id}/message",
             get(api::list_messages).post(api::send_message),
@@ -158,8 +196,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/event", get(events::events))
         .route("/api/agent", get(api::list_agents))
         .route("/api/provider", get(api::list_providers))
+        .route("/api/provider/custom", post(api::add_provider))
+        .route("/api/provider/{id}", delete(api::delete_provider))
         .route("/api/model", get(api::list_models))
-        .route("/api/config", get(api::get_config))
+        .route("/api/model/refresh", post(api::refresh_models))
+        .route(
+            "/api/config",
+            get(api::get_config).patch(api::update_config),
+        )
         .route("/api/usage", get(api::usage))
         .route("/api/auth", get(auth_api::list))
         .route(
@@ -172,17 +216,63 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/auth/key", post(auth_api::store_key))
         .route("/api/auth/{integration}/logout", post(auth_api::logout))
+        .route("/api/git/status", get(git_api::status))
+        .route("/api/git/discover", post(git_api::discover))
+        .route("/api/git/log", get(git_api::log))
+        .route("/api/git/branches", get(git_api::branches))
+        .route("/api/git/diff", get(git_api::diff))
+        .route("/api/git/stage", post(git_api::stage))
+        .route("/api/git/stage-all", post(git_api::stage_all))
+        .route("/api/git/unstage", post(git_api::unstage))
+        .route("/api/git/unstage-all", post(git_api::unstage_all))
+        .route("/api/git/discard", post(git_api::discard))
+        .route("/api/git/commit", post(git_api::commit))
+        .route("/api/git/ai-message", post(git_api::ai_message))
+        .route("/api/git/fetch", post(git_api::fetch))
+        .route("/api/git/pull", post(git_api::pull))
+        .route("/api/git/push", post(git_api::push))
+        .route("/api/git/checkout", post(git_api::checkout))
+        .route("/api/git/branch/create", post(git_api::branch_create))
+        .route("/api/git/branch/delete", post(git_api::branch_delete))
+        .route("/api/git/merge", post(git_api::merge))
+        .route("/api/git/rebase", post(git_api::rebase))
+        .route("/api/git/stash", post(git_api::stash))
+        .route("/api/git/tags", post(git_api::tags))
+        .route("/api/git/abort", post(git_api::abort))
+        .route("/api/git/resolve", post(git_api::resolve))
+        .route("/api/git/projects", get(git_api::projects))
+        .route("/api/github/status", get(git_api::github_status))
+        .route("/api/github/pulls", get(git_api::github_pulls))
+        .route("/api/github/issues", get(git_api::github_issues))
+        .route("/api/github/releases", get(git_api::github_releases))
+        .route("/api/github/pull", post(git_api::github_create_pull))
+        .route(
+            "/api/github/pull/{number}/action",
+            post(git_api::github_pull_action),
+        )
+        .route("/api/github/token", post(git_api::github_token))
         .route("/api/studio/{id}/start", post(api::studio_start))
         .route(
             "/api/studio/{id}",
             get(api::studio_info).delete(api::studio_stop),
         )
         .route("/api/studio/{id}/stop", post(api::studio_stop))
+        .route(
+            "/api/studio/{id}/preview-status",
+            get(api::studio_preview_status),
+        )
         .route("/api/studio/{id}/selection", post(api::studio_selection))
         .route("/api/studio/{id}/annotation", post(api::studio_annotation))
         .route("/api/studio/{id}/annotations", get(api::studio_annotations))
-        .route("/api/studio/{id}/diff", get(api::studio_diff))
-        .route("/api/studio/{id}/merge", post(api::studio_merge))
+        .route(
+            "/api/studio/{id}/attachments",
+            get(api::studio_attachments).post(api::studio_attach),
+        )
+        .route(
+            "/api/studio/{id}/attachment/{attachmentId}",
+            delete(api::studio_delete_attachment).patch(api::studio_update_attachment),
+        )
+        .route("/api/studio/{id}/recrafter", get(api::studio_recrafter))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
 
@@ -211,12 +301,17 @@ async fn require_auth(State(state): State<AppState>, request: Request, next: Nex
     if token_matches(&state.token, headers) {
         return next.run(request).await;
     }
-    if let Some(query) = request.uri().query() {
-        for pair in query.split('&') {
-            if let Some(value) = pair.strip_prefix("token=") {
-                let decoded = url_decode(value);
-                if constant_time_eq(&state.token, &decoded) {
-                    return next.run(request).await;
+    // EventSource cannot set headers, so the token is accepted in the query
+    // string for the SSE route only. Every other route must use a header or
+    // cookie, which keeps the token out of URLs, logs and referrers.
+    if request.uri().path() == "/api/event" {
+        if let Some(query) = request.uri().query() {
+            for pair in query.split('&') {
+                if let Some(value) = pair.strip_prefix("token=") {
+                    let decoded = url_decode(value);
+                    if constant_time_eq(&state.token, &decoded) {
+                        return next.run(request).await;
+                    }
                 }
             }
         }

@@ -14,8 +14,9 @@ an ADR update and a new test.
 4. **No writes to another agent's configuration.** R-Code only writes under its own
    XDG directories. OpenCode files are read exclusively by `rcode migrate`, read-only.
 5. **Workspace confinement.** Tools canonicalize paths, reject `..`, reject symlinks
-   that resolve outside the workspace, and protect `.env`, keys, `.ssh`, `.config`,
-   `.rcode` and `.git/config`.
+   that resolve outside the workspace, and protect `.env` and `.env.*`, API-token
+   files (`.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`), credentials, private
+   keys, `.ssh`, `.config`, `.rcode` and `.git/config`.
 6. **No shell interpolation.** Only the `shell` tool invokes a shell, with the user's
    command as a single argument string. Every other tool uses structured arguments.
 7. **Untrusted output is data.** Files, web pages, tool results and MCP content are

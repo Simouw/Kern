@@ -10,8 +10,18 @@ cargo nextest run --workspace      # optional
 cargo deny check                   # optional, needs cargo-deny
 cargo audit                        # optional, needs cargo-audit
 
-cd ui && npm install && npm run build
+cd ui && npm install && npm run typecheck && npm run build
 ```
+
+Browser smoke (needs a running server and a Chromium binary):
+
+```bash
+./target/debug/rcode serve --port 4096 --token smoke --offline &
+cd ui && npm run smoke
+```
+
+Set `KERN_URL` or `CHROMIUM_PATH` to override the defaults. The smoke test checks
+the shell, Settings, model picker, Spotlight, Git and page errors.
 
 ## Coverage map
 
@@ -65,9 +75,10 @@ cargo run -p rcode-cli -- serve --port 4096 --offline
 # open the printed URL (contains ?token=...)
 ```
 
-Expected: home renders in French by default; sidebar lists sessions; a new session
-shows the timeline; sending a prompt streams parts, tool cards and inline permission
-requests; settings shows models and Console usage.
+Expected: the Kern shell renders in English, dark only; the sidebar lists sessions;
+a new session shows the timeline; sending a prompt streams parts, tool cards and
+inline permission requests; Settings shows models and Console usage; Git and Studio
+open as full-screen tools; the mobile tab bar works below 820 px.
 
 ### Import against a real OpenCode install
 
@@ -81,6 +92,9 @@ The source database is opened read-only. Verify with
 
 ## Test hygiene
 
+- Run Rust tests and the UI build sequentially. `rcode-server` embeds `ui/dist` at
+  compile time, so rebuilding the UI while `cargo test` runs can invalidate a
+  hashed asset that a doctest is linking.
 - No test hits the network.
 - No test writes to the real home directory; `tests/security` redirects XDG paths.
 - No test reads the user's OpenCode database except the manual migration command.

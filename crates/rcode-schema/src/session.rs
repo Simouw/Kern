@@ -41,6 +41,43 @@ pub struct Session {
     pub share_url: Option<String>,
 }
 
+/// Durable, user-facing state of a session. `state` is the attention state
+/// (`needs_approval`, `working`, `done`, ...); `attention` is a coarse bucket
+/// used for sorting and badges.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionState {
+    pub session_id: SessionId,
+    pub state: String,
+    pub attention: String,
+    pub since: i64,
+    #[serde(default)]
+    pub current_action: Option<String>,
+    #[serde(default)]
+    pub last_outcome: Option<String>,
+    #[serde(default)]
+    pub unread: bool,
+    #[serde(default)]
+    pub reviewed_at: Option<i64>,
+    pub updated: i64,
+}
+
+impl SessionState {
+    pub fn idle(session_id: SessionId, now: i64) -> Self {
+        Self {
+            session_id,
+            state: "idle".into(),
+            attention: "none".into(),
+            since: now,
+            current_action: None,
+            last_outcome: None,
+            unread: false,
+            reviewed_at: None,
+            updated: now,
+        }
+    }
+}
+
 /// Provider + model pair selected for a session.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]

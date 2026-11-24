@@ -1,18 +1,23 @@
-//! Studio: isolated workspace copies, preview proxy, diffs and confirmed merges.
+//! Studio: the tool surface attached to a coding session.
 //!
-//! The agent always edits a copy. Nothing is written back to the real project
-//! without an explicit confirmation and a local backup.
+//! `live` serves the real project (no copy) with an inspector that turns
+//! selections and comments into chat attachments. `recrafter` is a read-only
+//! inventory of the project.
 
-use std::path::{Component, Path, PathBuf};
+pub mod recrafter;
 
+pub use recrafter::{scan as recrafter_scan, RecrafterReport};
+
+use std::path::{Path, PathBuf};
+
+use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::Method;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use axum::Router;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use similar::TextDiff;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StudioError {
@@ -28,218 +33,6 @@ pub enum StudioError {
 
 pub type Result<T> = std::result::Result<T, StudioError>;
 
-const EXCLUDED: &[&str] = &[
-    ".git",
-    "node_modules",
-    "target",
-    "dist",
-    ".next",
-    ".turbo",
-    ".cache",
-    ".rcode-workspace",
-    ".rcode",
-    ".env",
-    ".env.local",
-    "id_rsa",
-    "id_ed25519",
-];
-
-fn excluded(path: &Path) -> bool {
-    path.components().any(|component| match component {
-        Component::Normal(name) => {
-            let name = name.to_string_lossy();
-            EXCLUDED.contains(&name.as_ref()) || name.ends_with(".pem") || name.ends_with(".key")
-        }
-        _ => false,
-    })
-}
-
-/// Creates an isolated copy under `<cache>/<hash-of-source>/<mission>`.
-pub fn create_workspace(source: &Path, cache: &Path, mission: &str) -> Result<PathBuf> {
-    let source = source.canonicalize().map_err(|_| StudioError::Missing)?;
-    let digest = hex::encode(&Sha256::digest(source.to_string_lossy().as_bytes())[..8]);
-    let target = cache.join(digest).join(mission);
-    if target.exists() {
-        std::fs::remove_dir_all(&target)?;
-    }
-    std::fs::create_dir_all(&target)?;
-    copy_tree(&source, &target)?;
-    Ok(target)
-}
-
-fn copy_tree(source: &Path, target: &Path) -> Result<()> {
-    for entry in std::fs::read_dir(source)? {
-        let entry = entry?;
-        let path = entry.path();
-        if excluded(&path) {
-            continue;
-        }
-        let file_type = entry.file_type()?;
-        // Symlinks are never followed: they are the classic workspace escape.
-        if file_type.is_symlink() {
-            continue;
-        }
-        let destination = target.join(entry.file_name());
-        if file_type.is_dir() {
-            std::fs::create_dir_all(&destination)?;
-            copy_tree(&path, &destination)?;
-        } else if file_type.is_file() {
-            std::fs::copy(&path, &destination)?;
-        }
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileChange {
-    pub path: String,
-    pub kind: String,
-    pub diff: String,
-    pub binary: bool,
-}
-
-/// Compares the isolated copy against its source.
-pub fn diff_workspace(source: &Path, workspace: &Path) -> Result<Vec<FileChange>> {
-    let mut source_files = Vec::new();
-    let mut workspace_files = Vec::new();
-    walk_files(source, source, &mut source_files)?;
-    walk_files(workspace, workspace, &mut workspace_files)?;
-    let mut paths: Vec<String> = source_files
-        .iter()
-        .chain(workspace_files.iter())
-        .cloned()
-        .collect();
-    paths.sort();
-    paths.dedup();
-    let mut changes = Vec::new();
-    for relative in paths {
-        let in_source = source_files.binary_search(&relative).is_ok();
-        let in_workspace = workspace_files.binary_search(&relative).is_ok();
-        match (in_source, in_workspace) {
-            (true, false) => changes.push(FileChange {
-                path: relative,
-                kind: "deleted".into(),
-                diff: String::new(),
-                binary: false,
-            }),
-            (false, true) => changes.push(FileChange {
-                path: relative,
-                kind: "added".into(),
-                diff: String::new(),
-                binary: false,
-            }),
-            (true, true) => {
-                let before = std::fs::read(source.join(&relative))?;
-                let after = std::fs::read(workspace.join(&relative))?;
-                if before == after {
-                    continue;
-                }
-                if before.contains(&0) || after.contains(&0) {
-                    changes.push(FileChange {
-                        path: relative,
-                        kind: "modified".into(),
-                        diff: String::new(),
-                        binary: true,
-                    });
-                    continue;
-                }
-                let before = String::from_utf8_lossy(&before);
-                let after = String::from_utf8_lossy(&after);
-                let diff = TextDiff::from_lines(before.as_ref(), after.as_ref())
-                    .unified_diff()
-                    .header("source", "studio")
-                    .to_string();
-                changes.push(FileChange {
-                    path: relative,
-                    kind: "modified".into(),
-                    diff,
-                    binary: false,
-                });
-            }
-            (false, false) => {}
-        }
-    }
-    Ok(changes)
-}
-
-fn walk_files(root: &Path, base: &Path, out: &mut Vec<String>) -> Result<()> {
-    if !root.exists() {
-        return Ok(());
-    }
-    let mut entries: Vec<_> = std::fs::read_dir(root)?.flatten().collect();
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let path = entry.path();
-        if excluded(&path) {
-            continue;
-        }
-        let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
-            continue;
-        }
-        if file_type.is_dir() {
-            walk_files(&path, base, out)?;
-        } else if file_type.is_file() {
-            let relative = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .to_string();
-            out.push(relative);
-        }
-    }
-    out.sort();
-    Ok(())
-}
-
-/// Applies the copy back to the source. Requires `confirm = true`; backs up every
-/// touched file under `.rcode-backup/<timestamp>/` first. Never automatic.
-pub fn merge_workspace(source: &Path, workspace: &Path, confirm: bool) -> Result<Vec<FileChange>> {
-    if !confirm {
-        return Err(StudioError::ConfirmationRequired);
-    }
-    let changes = diff_workspace(source, workspace)?;
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3f").to_string();
-    let backup = source
-        .join(".rcode-backup")
-        .join(stamp.replace([':', '.'], "-"));
-    for change in &changes {
-        let relative = Path::new(&change.path);
-        if relative
-            .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::RootDir))
-        {
-            return Err(StudioError::Escape(change.path.clone()));
-        }
-        let target = source.join(relative);
-        if target.exists() {
-            std::fs::create_dir_all(&backup)?;
-            let backup_target = backup.join(relative);
-            if let Some(parent) = backup_target.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::copy(&target, &backup_target)?;
-        }
-        match change.kind.as_str() {
-            "deleted" => {
-                if target.exists() {
-                    std::fs::remove_file(&target)?;
-                }
-            }
-            _ => {
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::copy(workspace.join(relative), &target)?;
-            }
-        }
-    }
-    Ok(changes)
-}
-
-// ------------------------------------------------------------------- preview
-
 /// Element selection posted by the preview inspector bridge.
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -250,6 +43,12 @@ pub struct Selection {
     pub viewport: serde_json::Value,
     #[serde(default)]
     pub element: serde_json::Value,
+    /// CSS selector generated by the inspector, used to anchor annotations.
+    #[serde(default)]
+    pub selector: Option<String>,
+    /// Page-relative box of the selected element.
+    #[serde(default)]
+    pub rect: Option<serde_json::Value>,
     /// Minimal one-line context kept for the model.
     #[serde(default)]
     pub summary: String,
@@ -257,23 +56,15 @@ pub struct Selection {
     pub time: i64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Annotation {
-    pub id: String,
-    pub note: String,
-    #[serde(default)]
-    pub priority: String,
-    #[serde(default)]
-    pub selection: Option<Selection>,
-    pub time_created: i64,
-}
-
 #[derive(Clone)]
 pub struct PreviewState {
     pub root: PathBuf,
     pub token: String,
     pub upstream: Option<String>,
+    /// Loopback origin of the main R-Code server, used only when previewing
+    /// R-Code itself so the nested UI can reach its own API.
+    pub api_origin: Option<String>,
+    pub api_token: Option<String>,
     pub http: reqwest::Client,
 }
 
@@ -288,30 +79,128 @@ struct PreviewQuery {
 pub fn preview_router(state: PreviewState) -> Router {
     Router::new()
         .route("/", get(root_handler))
-        .route("/{*path}", get(handler))
+        .route("/{*path}", any(handler))
         .with_state(state)
 }
 
 async fn root_handler(
     State(state): State<PreviewState>,
     Query(query): Query<PreviewQuery>,
+    headers: HeaderMap,
 ) -> Response {
-    if query.token.as_deref() != Some(state.token.as_str()) {
+    if !preview_authorized(&state, &query, &headers) {
         return (StatusCode::UNAUTHORIZED, "missing preview token").into_response();
     }
-    preview_response(&state, "").await
+    with_preview_cookie(preview_response(&state, "").await, &state.token)
 }
 
 async fn handler(
     State(state): State<PreviewState>,
     AxumPath(path): AxumPath<String>,
     Query(query): Query<PreviewQuery>,
-    _headers: axum::http::HeaderMap,
+    headers: HeaderMap,
+    method: Method,
+    body: Bytes,
 ) -> Response {
-    if query.token.as_deref() != Some(state.token.as_str()) {
+    if !preview_authorized(&state, &query, &headers) {
         return (StatusCode::UNAUTHORIZED, "missing preview token").into_response();
     }
-    preview_response(&state, &path).await
+    let path = path.trim_start_matches('/');
+    if let (Some(origin), Some(token)) = (&state.api_origin, &state.api_token) {
+        if path == "health" || path == "api" || path.starts_with("api/") {
+            if path == "api/event" {
+                // SSE is not proxied: the preview is a snapshot, not a second client.
+                return StatusCode::NO_CONTENT.into_response();
+            }
+            return proxy_api(&state, origin, token, method, path, &headers, body).await;
+        }
+    }
+    with_preview_cookie(preview_response(&state, path).await, &state.token)
+}
+
+async fn proxy_api(
+    state: &PreviewState,
+    origin: &str,
+    token: &str,
+    method: Method,
+    path: &str,
+    headers: &HeaderMap,
+    body: Bytes,
+) -> Response {
+    let url = format!("{}/{}", origin.trim_end_matches('/'), path);
+    let mut request = state.http.request(method, url);
+    for (name, value) in headers {
+        if name == header::HOST
+            || name == header::AUTHORIZATION
+            || name == header::COOKIE
+            || name == header::CONTENT_LENGTH
+        {
+            continue;
+        }
+        request = request.header(name, value);
+    }
+    let response = match request.bearer_auth(token).body(body).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                format!("preview api upstream: {error}"),
+            )
+                .into_response()
+        }
+    };
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
+    let bytes = response.bytes().await.unwrap_or_default();
+    (status, [(header::CONTENT_TYPE, content_type)], bytes).into_response()
+}
+
+fn preview_authorized(state: &PreviewState, query: &PreviewQuery, headers: &HeaderMap) -> bool {
+    if query.token.as_deref() == Some(state.token.as_str()) {
+        return true;
+    }
+    let referer_ok = headers
+        .get(header::REFERER)
+        .and_then(|value| value.to_str().ok())
+        .map(|referer| referer.contains(&format!("token={}", state.token)))
+        .unwrap_or(false);
+    if referer_ok {
+        return true;
+    }
+    headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .map(|cookies| {
+            cookies.split(';').any(|cookie| {
+                cookie
+                    .trim()
+                    .strip_prefix("rcode_preview_token=")
+                    .is_some_and(|value| value == state.token)
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn with_preview_cookie(mut response: Response, token: &str) -> Response {
+    let is_html = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.contains("text/html"))
+        .unwrap_or(false);
+    if is_html {
+        if let Ok(value) = HeaderValue::from_str(&format!(
+            "rcode_preview_token={token}; Path=/; HttpOnly; SameSite=Lax"
+        )) {
+            response.headers_mut().insert(header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 /// Renders a preview path. The caller is responsible for checking the token.
@@ -401,10 +290,24 @@ fn inject_inspector(html: &str, token: &str) -> String {
 /// Chooses the directory a static preview should serve: `dist/` when a build
 /// exists, else the workspace root.
 pub fn detect_preview_root(workspace: &Path) -> PathBuf {
-    let dist = workspace.join("dist");
-    if dist.join("index.html").exists() {
-        return dist;
+    for candidate in [
+        "dist",
+        "build",
+        "out",
+        "ui/dist",
+        ".output/public",
+        "public/build",
+    ] {
+        let directory = workspace.join(candidate);
+        if directory.join("index.html").exists() {
+            return directory;
+        }
     }
+    if workspace.join("index.html").exists() {
+        return workspace.to_path_buf();
+    }
+    // Nothing built yet: return the root and let the caller explain how to start
+    // a dev server instead of serving an empty page.
     workspace.to_path_buf()
 }
 
@@ -425,87 +328,316 @@ fn content_type(path: &Path) -> &'static str {
 
 /// The inspector bridge is data collection only: it can read the preview DOM and
 /// post a minimal selection message. It cannot call Tauri or the keyring.
-pub const INSPECTOR_JS: &str = r#"(() => {
+pub const INSPECTOR_JS: &str = r##"(() => {
   const token = window.__RCODE_PREVIEW_TOKEN__ || "";
+  const MAX_Z = "2147483000";
+  let enabled = false;
   let hovered = null;
+  let annotations = [];
+  let selected = null;
+  let activeId = null;
+  let ui = null;
+  let pins = null;
+  let popover = null;
+
   const outline = (el) => {
     if (!el) return;
-    el.style.outline = "1px solid #4da3ff";
-    el.style.outlineOffset = "-1px";
+    el.style.outline = "2px solid #ddb867";
+    el.style.outlineOffset = "-2px";
   };
   const clear = (el) => { if (el) { el.style.outline = ""; el.style.outlineOffset = ""; } };
-  document.addEventListener("mousemove", (event) => {
-    const el = event.target;
-    if (!(el instanceof Element) || el === document.documentElement) return;
-    if (hovered !== el) { clear(hovered); hovered = el; outline(el); }
-  }, { passive: true });
-  document.addEventListener("mouseleave", () => { clear(hovered); hovered = null; }, { passive: true });
-  document.addEventListener("click", (event) => {
-    const el = event.target;
-    if (!(el instanceof Element)) return;
-    event.preventDefault();
-    event.stopPropagation();
+  const visible = (el) => {
+    const style = getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0;
+  };
+  const cssPath = (el) => {
+    if (el.id) return "#" + CSS.escape(el.id);
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1 && node !== document.body && parts.length < 6) {
+      let part = node.tagName.toLowerCase();
+      const parent = node.parentElement;
+      if (parent) {
+        const index = Array.from(parent.children).indexOf(node) + 1;
+        part += ":nth-child(" + index + ")";
+      }
+      parts.unshift(part);
+      node = parent;
+    }
+    return parts.join(" > ");
+  };
+  const describe = (el) => {
     const rect = el.getBoundingClientRect();
-    const payload = {
+    if (rect.width < 1 || rect.height < 1 || !visible(el)) return null;
+    const attr = (name) => {
+      const value = el.getAttribute(name);
+      if (value === null) return null;
+      const trimmed = value.trim().slice(0, 160);
+      return trimmed || null;
+    };
+    const direct = Array.from(el.childNodes)
+      .filter((node) => node.nodeType === 3)
+      .map((node) => (node.textContent || "").trim())
+      .filter(Boolean)
+      .join(" ")
+      .slice(0, 200);
+    const text = direct || (el.innerText || "").trim().slice(0, 160);
+    return {
+      tag: el.tagName.toLowerCase(),
+      id: el.id || null,
+      classes: Array.from(el.classList).slice(0, 8),
+      role: attr("role"),
+      name: attr("name"),
+      testId: attr("data-testid") || attr("data-test"),
+      ariaLabel: attr("aria-label"),
+      type: attr("type"),
+      selector: cssPath(el),
+      rect: { x: rect.x + scrollX, y: rect.y + scrollY, width: rect.width, height: rect.height },
+      text
+    };
+  };
+  const describeSelection = (data) => {
+    const suffix = data.testId ? " [data-testid=\"" + data.testId + "\"]" : "";
+    const label = data.text ? " · \"" + data.text.slice(0, 80) + "\"" : "";
+    return {
+      url: location.href,
+      viewport: { width: innerWidth, height: innerHeight },
+      selector: data.selector,
+      rect: data.rect,
+      summary: data.tag + (data.id ? "#" + data.id : "") + suffix + label,
+      element: {
+        tag: data.tag,
+        id: data.id,
+        classes: data.classes,
+        role: data.role,
+        name: data.name,
+        testId: data.testId,
+        ariaLabel: data.ariaLabel,
+        type: data.type,
+        text: data.text,
+        box: data.rect
+      }
+    };
+  };
+
+  const isUi = (target) => target instanceof Element && Boolean(target.closest("#rcode-inspect-ui"));
+
+  function ensureUi() {
+    if (ui) return;
+    ui = document.createElement("div");
+    ui.id = "rcode-inspect-ui";
+    ui.style.cssText = "position:fixed;inset:0;z-index:" + MAX_Z + ";pointer-events:none;";
+    pins = document.createElement("div");
+    pins.id = "rcode-inspect-pins";
+    pins.style.cssText = "position:absolute;inset:0;pointer-events:none;";
+    popover = document.createElement("div");
+    popover.id = "rcode-inspect-popover";
+    popover.style.cssText =
+      "position:fixed;display:none;pointer-events:auto;width:280px;max-width:calc(100vw - 24px);" +
+      "background:#16181a;color:#e9e7e2;border:1px solid #3a3d40;border-radius:10px;" +
+      "box-shadow:0 18px 50px rgba(0,0,0,.65);padding:10px;z-index:" + MAX_Z + ";font:12px/1.45 Inter,system-ui,sans-serif;";
+    ui.appendChild(pins);
+    ui.appendChild(popover);
+    document.documentElement.appendChild(ui);
+  }
+
+  function renderPins() {
+    if (!pins) return;
+    pins.innerHTML = "";
+    annotations.forEach((annotation, index) => {
+      if (!annotation.rect) return;
+      const pin = document.createElement("button");
+      pin.type = "button";
+      pin.textContent = String(index + 1);
+      pin.title = annotation.body || "Annotation";
+      const x = annotation.rect.x - scrollX;
+      const y = annotation.rect.y - scrollY;
+      pin.style.cssText =
+        "position:absolute;left:" + Math.max(4, x - 10) + "px;top:" + Math.max(4, y - 10) + "px;" +
+        "width:22px;height:22px;border-radius:50%;border:1px solid #ddb867;background:#1b1d1f;" +
+        "color:#ddb867;font:600 11px/1 Inter,system-ui,sans-serif;cursor:pointer;pointer-events:auto;" +
+        "box-shadow:0 4px 12px rgba(0,0,0,.5);";
+      pin.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPopover(annotation.rect, annotation.body, annotation.id, annotation.selection);
+      });
+      pins.appendChild(pin);
+    });
+  }
+
+  function closePopover() {
+    if (popover) popover.style.display = "none";
+    activeId = null;
+    selected = null;
+  }
+
+  function openPopover(rect, body, id, selection) {
+    ensureUi();
+    activeId = id || null;
+    selected = selection || null;
+    const pageX = rect.x !== undefined ? rect.x - scrollX : 80;
+    const pageY = rect.y !== undefined ? rect.y - scrollY : 80;
+    popover.innerHTML = "";
+    const label = document.createElement("div");
+    label.textContent = id ? "ANNOTATION" : "NOUVEAU COMMENTAIRE";
+    label.style.cssText = "letter-spacing:.08em;font-size:10px;color:#9a978f;margin-bottom:6px;";
+    const area = document.createElement("textarea");
+    area.value = body || "";
+    area.placeholder = "Décrivez la modification…";
+    area.rows = 3;
+    area.style.cssText =
+      "width:100%;box-sizing:border-box;resize:vertical;background:#0f1112;color:#e9e7e2;" +
+      "border:1px solid #3a3d40;border-radius:6px;padding:7px;font:inherit;outline:none;";
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:6px;justify-content:flex-end;margin-top:8px;";
+    const button = (text, primary) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.style.cssText =
+        "border:1px solid " + (primary ? "#ddb867" : "#3a3d40") + ";background:" +
+        (primary ? "#2a2416" : "transparent") + ";color:" + (primary ? "#ddb867" : "#b9b6ae") +
+        ";border-radius:6px;padding:5px 9px;font:inherit;cursor:pointer;";
+      return b;
+    };
+    const cancel = button("Annuler", false);
+    cancel.addEventListener("click", (event) => { event.stopPropagation(); closePopover(); });
+    row.appendChild(cancel);
+    if (id) {
+      const remove = button("Supprimer", false);
+      remove.addEventListener("click", (event) => {
+        event.stopPropagation();
+        parent.postMessage({ type: "rcode-comment-delete", token, id }, "*");
+        closePopover();
+      });
+      row.appendChild(remove);
+    }
+    const save = button(id ? "Enregistrer" : "Ajouter", true);
+    save.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const value = area.value.trim();
+      if (!value) { area.focus(); return; }
+      parent.postMessage({
+        type: "rcode-comment-save",
+        token,
+        id: activeId,
+        body: value,
+        selection: selected
+      }, "*");
+      closePopover();
+    });
+    row.appendChild(save);
+    popover.appendChild(label);
+    popover.appendChild(area);
+    popover.appendChild(row);
+    const maxX = Math.max(10, innerWidth - 290);
+    const maxY = Math.max(10, innerHeight - 190);
+    popover.style.left = Math.min(Math.max(10, pageX), maxX) + "px";
+    popover.style.top = Math.min(Math.max(10, pageY + 18), maxY) + "px";
+    popover.style.display = "block";
+    area.focus();
+  }
+
+  function selectAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el || el === ui || isUi(el)) return;
+    const data = describe(el);
+    if (!data) return;
+    clear(hovered);
+    hovered = el;
+    outline(el);
+    const selection = describeSelection(data);
+    parent.postMessage({
       type: "rcode-selection",
       token,
       url: location.href,
       viewport: { width: innerWidth, height: innerHeight },
-      element: {
-        tag: el.tagName.toLowerCase(),
-        id: el.id || null,
-        classes: Array.from(el.classList).slice(0, 12),
-        text: (el.textContent || "").trim().slice(0, 200),
-        box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+      selector: data.selector,
+      rect: data.rect,
+      element: { ...selection.element, text: (el.textContent || "").trim().slice(0, 200) }
+    }, "*");
+    const existing = annotations.find((item) => item.selector === data.selector);
+    openPopover(data.rect, existing?.body || "", existing?.id || null, selection);
+  }
+
+  const block = (event) => {
+    if (!enabled) return;
+    if (isUi(event.target)) return;
+    if (event.type === "keydown") {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "i") {
+        event.preventDefault();
+        parent.postMessage({ type: "rcode-inspect-toggle", token }, "*");
+        return;
       }
-    };
-    parent.postMessage(payload, "*");
-  }, true);
-})();"#;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        parent.postMessage({ type: "rcode-inspect-toggle", token }, "*");
+        return;
+      }
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+  };
+
+  const events = ["mousedown", "pointerup", "mouseup", "click", "dblclick", "auxclick",
+    "contextmenu", "touchstart", "touchend", "touchmove", "wheel", "keydown", "focusin", "submit"];
+  const move = (event) => {
+    if (!enabled || isUi(event.target)) return;
+    const el = document.elementFromPoint(event.clientX, event.clientY);
+    if (!el || el === ui) return;
+    if (hovered !== el) { clear(hovered); hovered = el; outline(el); }
+  };
+  const down = (event) => {
+    if (!enabled) return;
+    if (isUi(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    selectAt(event.clientX, event.clientY);
+  };
+
+  function enable(value) {
+    enabled = Boolean(value);
+    document.documentElement.style.cursor = enabled ? "crosshair" : "";
+    if (enabled) {
+      ensureUi();
+      renderPins();
+      events.forEach((type) => document.addEventListener(type, block, { capture: true, passive: false }));
+      document.addEventListener("pointermove", move, true);
+      document.addEventListener("mousemove", move, true);
+      document.addEventListener("pointerdown", down, true);
+    } else {
+      events.forEach((type) => document.removeEventListener(type, block, true));
+      document.removeEventListener("pointermove", move, true);
+      document.removeEventListener("mousemove", move, true);
+      document.removeEventListener("pointerdown", down, true);
+      clear(hovered); hovered = null;
+      closePopover();
+      renderPins();
+    }
+  }
+
+  window.addEventListener("message", (event) => {
+    if (!event.data) return;
+    if (event.data.type === "rcode-inspect") {
+      enable(event.data.enabled);
+      return;
+    }
+    if (event.data.type === "rcode-annotations") {
+      annotations = Array.isArray(event.data.annotations) ? event.data.annotations : [];
+      if (annotations.length > 0) ensureUi();
+      renderPins();
+    }
+  });
+  window.addEventListener("resize", () => renderPins());
+  window.addEventListener("scroll", () => renderPins(), { passive: true });
+})();"##;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn workspace_copy_excludes_heavy_and_secret_directories() {
-        let source = tempfile::tempdir().expect("source");
-        std::fs::create_dir_all(source.path().join("src")).expect("src");
-        std::fs::write(source.path().join("src/main.rs"), "fn main() {}").expect("file");
-        std::fs::create_dir_all(source.path().join("node_modules/pkg")).expect("node");
-        std::fs::write(source.path().join("node_modules/pkg/index.js"), "x").expect("node file");
-        std::fs::create_dir_all(source.path().join(".git")).expect("git");
-        std::fs::write(source.path().join(".git/config"), "secret").expect("git config");
-        std::fs::write(source.path().join(".env"), "TOKEN=1").expect("env");
-        let cache = tempfile::tempdir().expect("cache");
-        let workspace = create_workspace(source.path(), cache.path(), "m1").expect("copy");
-        assert!(workspace.join("src/main.rs").exists());
-        assert!(!workspace.join("node_modules").exists());
-        assert!(!workspace.join(".git").exists());
-        assert!(!workspace.join(".env").exists());
-    }
-
-    #[test]
-    fn diff_and_merge_require_confirmation() {
-        let source = tempfile::tempdir().expect("source");
-        std::fs::write(source.path().join("a.txt"), "one\n").expect("file");
-        let cache = tempfile::tempdir().expect("cache");
-        let workspace = create_workspace(source.path(), cache.path(), "m1").expect("copy");
-        std::fs::write(workspace.join("a.txt"), "two\n").expect("edit");
-        std::fs::write(workspace.join("new.txt"), "new\n").expect("new");
-        let changes = diff_workspace(source.path(), &workspace).expect("diff");
-        assert_eq!(changes.len(), 2);
-        assert!(changes.iter().any(|change| change.kind == "added"));
-        assert!(merge_workspace(source.path(), &workspace, false).is_err());
-        merge_workspace(source.path(), &workspace, true).expect("merge");
-        assert_eq!(
-            std::fs::read_to_string(source.path().join("a.txt")).expect("read"),
-            "two\n"
-        );
-        assert!(source.path().join("new.txt").exists());
-        let backups = std::fs::read_dir(source.path().join(".rcode-backup")).expect("backup");
-        assert!(backups.count() >= 1);
-    }
 
     #[test]
     fn inspector_is_injected_before_body_end() {

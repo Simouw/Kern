@@ -1,0 +1,216 @@
+import { For, Show, createSignal } from "solid-js";
+import { basename } from "../lib";
+import ApprovalCard from "./ApprovalCard";
+import Composer from "./Composer";
+import { BrandIcon, BRAND_COLORS, Icon } from "./icons";
+import { StatusAvatar } from "./StatusAvatar";
+import Timeline from "./Timeline";
+import { ChatGroups, SortSwitch } from "./Sidebar";
+import {
+  blockingEntries,
+  busy,
+  closeTab,
+  current,
+  currentModel,
+  modelBrand,
+  openGit,
+  openSession,
+  openSettings,
+  openStudio,
+  projectSessions,
+  projectTabs,
+  setFullAccessConfirm,
+  setInfoOpen,
+  setNotificationsOpen,
+  setOnboarding,
+  setProjectPickerOpen,
+  spaceId,
+  studioOpen,
+  view,
+  permission,
+  reply,
+  denyWithNote,
+  timeline,
+} from "./store";
+
+export default function ChatStage() {
+  const [moreOpen, setMoreOpen] = createSignal(false);
+  const session = () => current();
+  const tabs = () => projectTabs(spaceId());
+
+  const openGitForSession = () => {
+    if (session()) openGit(session()!.directory);
+  };
+
+  return (
+    <>
+      <Show when={tabs().length > 0}>
+        <div class="tabbar" role="tablist" aria-label="Open chats">
+          <For each={tabs()}>
+            {(tab) => (
+              <button
+                class="tab"
+                classList={{ active: tab.id === session()?.id }}
+                role="tab"
+                aria-selected={tab.id === session()?.id}
+                onClick={() => void openSession(tab)}
+              >
+                <StatusAvatar session={tab} size={20} compact />
+                <span class="tab-title">{tab.title || "Untitled chat"}</span>
+                <span
+                  class="tab-close"
+                  role="button"
+                  aria-label="Close tab"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    closeTab(tab.id);
+                  }}
+                >
+                  <Icon name="x" size={10} />
+                </span>
+              </button>
+            )}
+          </For>
+          <button class="tab-new" onClick={() => setProjectPickerOpen(true)} aria-label="New chat">
+            <Icon name="plus" size={14} />
+          </button>
+        </div>
+      </Show>
+
+      <header class="stage-header">
+        <Show when={window.innerWidth <= 819}>
+          <button class="icon-btn" onClick={() => window.dispatchEvent(new Event("kern:mobile-chats"))} aria-label="Back">
+            <Icon name="arrow-left" size={17} />
+          </button>
+        </Show>
+        <div class="header-copy">
+          <div class="header-title">{session()?.title || "Chats"}</div>
+          <div class="header-space">
+            <Icon name="folder" size={11} />
+            <b>{session() ? basename(session()!.directory) : "All projects"}</b>
+            {session() ? ` · ${session()!.agent ?? "build"}` : ""}
+          </div>
+        </div>
+        <div class="header-actions">
+          <button
+            class="icon-btn bell"
+            aria-label={`Notifications${blockingEntries().length ? `, ${blockingEntries().length} need you` : ""}`}
+            onClick={() => setNotificationsOpen((value) => !value)}
+          >
+            <Icon name="bell" size={17} />
+            <Show when={blockingEntries().length > 0}>
+              <span class="dot-badge" />
+            </Show>
+          </button>
+          <Show when={window.innerWidth > 819}>
+            <button
+              class="icon-btn"
+              classList={{ active: studioOpen() }}
+              aria-label="Studio"
+              title="Studio"
+              onClick={() => openStudio()}
+            >
+              <Icon name="columns" size={18} />
+            </button>
+            <button class="icon-btn" aria-label="Git" title="Git" onClick={openGitForSession}>
+              <Icon name="git-branch" size={18} />
+            </button>
+            <button class="icon-btn" aria-label="Info" title="Info" onClick={() => setInfoOpen(true)}>
+              <Icon name="info" size={18} />
+            </button>
+            <span class="header-sep" aria-hidden="true" />
+            <button
+              class="icon-btn"
+              aria-label="More"
+              title="More"
+              onClick={() => setMoreOpen((value) => !value)}
+            >
+              <Icon name="grid-2x2" size={18} />
+            </button>
+            <button class="icon-btn" aria-label="New chat" title="New chat" onClick={() => setProjectPickerOpen(true)}>
+              <Icon name="plus" size={18} />
+            </button>
+            <button class="icon-btn" aria-label="Settings" title="Settings" onClick={() => openSettings("general")}>
+              <Icon name="settings" size={18} />
+            </button>
+          </Show>
+          <Show when={window.innerWidth <= 819}>
+            <button class="icon-btn" aria-label="New chat" onClick={() => setProjectPickerOpen(true)}>
+              <Icon name="plus" size={18} />
+            </button>
+          </Show>
+        </div>
+      </header>
+
+      <Show when={session()} fallback={<ChatListStage />}>
+        <Show when={session()!.readOnly}>
+          <div class="rc-readonly-banner">
+            <Icon name="lock" size={13} />
+            <span>Imported session — adopt it to continue.</span>
+          </div>
+        </Show>
+        <Show
+          when={timeline().length > 0}
+          fallback={
+            <div class="empty-stage">
+              <div class="empty-stage-composer">
+                <Composer />
+              </div>
+            </div>
+          }
+        >
+          <Timeline
+            items={timeline()}
+            busy={busy()}
+            onOpenGit={openGitForSession}
+          />
+          <Show when={permission()}>
+            {(request) => (
+              <ApprovalCard
+                request={request()}
+                session={session()!}
+                onReply={(allow) => void reply(allow)}
+                onDenyWithNote={(note) => void denyWithNote(note)}
+              />
+            )}
+          </Show>
+          <Composer />
+        </Show>
+      </Show>
+
+      <Show when={moreOpen()}>
+        <div class="menu-scrim" onClick={() => setMoreOpen(false)} />
+        <div class="menu-popover tool-menu" role="menu" aria-label="More">
+          <div class="menu-head">More</div>
+          <button class="menu-row" onClick={() => { setMoreOpen(false); setFullAccessConfirm(true); }}>
+            <Icon name="shield" size={16} />
+            <span class="menu-row-copy"><b>Full Access</b><span>Permissions</span></span>
+          </button>
+          <div class="menu-sep" />
+          <button class="menu-row" onClick={() => { setMoreOpen(false); openSettings("shortcuts"); }}>
+            <Icon name="keyboard" size={16} />
+            <span class="menu-row-copy"><b>Keyboard shortcuts</b></span>
+          </button>
+          <button class="menu-row" onClick={() => { setMoreOpen(false); setOnboarding(true); }}>
+            <Icon name="sparkles" size={16} />
+            <span class="menu-row-copy"><b>Onboarding</b><span>Guided setup</span></span>
+          </button>
+        </div>
+      </Show>
+    </>
+  );
+}
+
+function ChatListStage() {
+  return (
+    <div class="chat-list-view">
+      <div class="chat-list-inner">
+        <div class="chat-list-hero">
+          <h1>Pick up where you left off.</h1>
+          <p>{projectSessions(spaceId()).length} chats in this project. Everything stays local.</p>
+        </div>
+        <ChatGroups onMenu={() => undefined} />
+      </div>
+    </div>
+  );
+}

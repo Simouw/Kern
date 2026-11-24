@@ -9,6 +9,8 @@ pub const EMBEDDED_MODELS: &str = include_str!("../data/models.json");
 
 /// Default catalog endpoint (models.dev v2 snapshot served by OpenCode).
 pub const CATALOG_URL: &str = "https://models.opencode.ai";
+/// Public fallback catalog (models.dev).
+pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 
 /// Console endpoints, kept in one place so they are auditable.
 pub mod console {
@@ -83,6 +85,13 @@ impl Catalog {
             }
         };
         if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+            if let Some((_, body)) = cached {
+                if let Ok(models) = Self::parse(body) {
+                    if !models.providers.is_empty() {
+                        self.models = models;
+                    }
+                }
+            }
             return self.etag.clone();
         }
         if !response.status().is_success() {
@@ -109,6 +118,67 @@ impl Catalog {
         }
     }
 
+    /// Merges a remote catalog into this one, preserving the embedded base URLs,
+    /// env names and console integration when the remote entry omits them.
+    pub fn merge(&mut self, incoming: ModelCatalog) {
+        for (id, mut provider) in incoming.providers {
+            if let Some(existing) = self.models.providers.get(&id) {
+                if provider.api.is_none() {
+                    provider.api = existing.api.clone();
+                }
+                if provider.env.is_empty() {
+                    provider.env = existing.env.clone();
+                }
+                if provider.integration_id.is_none() {
+                    provider.integration_id = existing.integration_id.clone();
+                }
+                for (model_id, model) in provider.models.iter_mut() {
+                    if let Some(old) = existing.models.get(model_id) {
+                        if model.api.is_none() {
+                            model.api = old.api.clone();
+                        }
+                        if model.name.is_empty() {
+                            model.name = old.name.clone();
+                        }
+                    }
+                }
+                for (model_id, old) in &existing.models {
+                    provider
+                        .models
+                        .entry(model_id.clone())
+                        .or_insert_with(|| old.clone());
+                }
+            }
+            self.models.providers.insert(id, provider);
+        }
+        self.models.fetched_at = Some(chrono::Utc::now().to_rfc3339());
+    }
+
+    /// Overlays providers declared in `rcode.json`. Their models and endpoints
+    /// become selectable exactly like catalog models.
+    pub fn merge_config(&mut self, config: &rcode_schema::Config) {
+        for (id, provider) in &config.providers {
+            let entry = self.models.providers.entry(id.clone()).or_insert_with(|| {
+                rcode_schema::ProviderInfo {
+                    id: id.clone(),
+                    ..Default::default()
+                }
+            });
+            if let Some(name) = &provider.name {
+                entry.name = name.clone();
+            }
+            if let Some(base_url) = &provider.base_url {
+                entry.api = Some(base_url.clone());
+            }
+            if let Some(env) = &provider.api_key_env {
+                entry.env = vec![env.clone()];
+            }
+            for (model_id, model) in &provider.models {
+                entry.models.insert(model_id.clone(), model.clone());
+            }
+        }
+    }
+
     pub fn flat_models(&self) -> Vec<(String, String, ModelInfo)> {
         let mut out = Vec::new();
         for (provider_id, provider) in &self.models.providers {
@@ -128,10 +198,12 @@ pub fn resolve_endpoint(provider: &ProviderInfo, model: &ModelInfo) -> (String, 
         }
     }
     if let Some(api) = &provider.api {
-        return (
-            api.trim_end_matches('/').to_string(),
-            Protocol::ChatCompletions,
-        );
+        let protocol = match provider.id.as_str() {
+            "anthropic" => Protocol::Messages,
+            "google" => Protocol::Gemini,
+            _ => Protocol::ChatCompletions,
+        };
+        return (api.trim_end_matches('/').to_string(), protocol);
     }
     (String::new(), Protocol::ChatCompletions)
 }
@@ -200,6 +272,26 @@ mod tests {
             console::GO_ANTHROPIC_BASE
         );
         assert_eq!(resolve_endpoint(provider, model).1, Protocol::Messages);
+    }
+
+    #[test]
+    fn known_providers_keep_their_wire_protocol() {
+        let model = ModelInfo::default();
+        let anthropic = ProviderInfo {
+            id: "anthropic".into(),
+            api: Some("https://api.anthropic.com/v1".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_endpoint(&anthropic, &model),
+            ("https://api.anthropic.com/v1".into(), Protocol::Messages)
+        );
+        let google = ProviderInfo {
+            id: "google".into(),
+            api: Some("https://generativelanguage.googleapis.com/v1beta".into()),
+            ..Default::default()
+        };
+        assert_eq!(resolve_endpoint(&google, &model).1, Protocol::Gemini);
     }
 
     #[test]

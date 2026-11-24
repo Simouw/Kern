@@ -1,9 +1,10 @@
 use crate::{Error, Result, Store};
 
 /// Ordered migrations. Adding a migration is append-only: never edit a shipped one.
-const MIGRATIONS: &[(&str, &str)] = &[(
-    "0001_init",
-    r#"
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "0001_init",
+        r#"
     CREATE TABLE IF NOT EXISTS kv (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
@@ -207,7 +208,39 @@ const MIGRATIONS: &[(&str, &str)] = &[(
     CREATE INDEX IF NOT EXISTS session_v2_project_idx ON session_v2 (project_id);
     CREATE INDEX IF NOT EXISTS session_v2_parent_idx ON session_v2 (parent_id);
     "#,
-)];
+    ),
+    (
+        "0002_session_state",
+        r#"
+    CREATE TABLE IF NOT EXISTS session_state (
+      session_id TEXT PRIMARY KEY,
+      state TEXT NOT NULL,
+      attention TEXT NOT NULL,
+      since INTEGER NOT NULL,
+      current_action TEXT,
+      last_outcome TEXT,
+      unread INTEGER NOT NULL DEFAULT 0,
+      reviewed_at INTEGER,
+      updated INTEGER NOT NULL,
+      FOREIGN KEY (session_id) REFERENCES session_v2(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS session_state_attention_idx
+      ON session_state (attention, since);
+    INSERT OR IGNORE INTO session_state
+      (session_id, state, attention, since, current_action, last_outcome, unread, reviewed_at, updated)
+    SELECT id,
+      CASE WHEN read_only = 1 THEN 'read_only' ELSE 'idle' END,
+      'none',
+      time_updated,
+      NULL,
+      NULL,
+      0,
+      NULL,
+      time_updated
+    FROM session_v2;
+    "#,
+    ),
+];
 
 pub(crate) fn migrate(store: &Store) -> Result<()> {
     let db = store.db()?;

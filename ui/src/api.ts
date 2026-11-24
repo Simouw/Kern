@@ -17,6 +17,37 @@ export type Session = {
   timeArchived?: number | null;
 };
 
+export type SessionState = {
+  sessionId: string;
+  state: string;
+  attention: "needs_you" | "working" | "done" | "none" | string;
+  since: number;
+  currentAction?: string | null;
+  lastOutcome?: string | null;
+  unread: boolean;
+  reviewedAt?: number | null;
+  updated: number;
+};
+
+export type InboxEntry = {
+  session: Session;
+  project?: { id: string; name?: string | null; worktree: string } | null;
+  state: SessionState;
+  pending?: { id: string; sessionID: string; permission: string; pattern: string; title: string } | null;
+  queued: number;
+  now: number;
+};
+
+export type QueueEntry = {
+  id: string;
+  texts: string[];
+  model?: ModelRef | null;
+  agent?: string | null;
+  steer: boolean;
+  status?: string;
+  timeCreated: number;
+};
+
 export type Project = {
   id: string;
   worktree: string;
@@ -27,6 +58,7 @@ export type Project = {
 };
 
 export type Part = {
+  id?: string;
   type: string;
   text?: string;
   callId?: string;
@@ -41,6 +73,10 @@ export type Part = {
   tokens?: { input: number; output: number };
   hash?: string;
   path?: string;
+  timeStart?: number;
+  timeEnd?: number;
+  timeCreated?: number;
+  timeUpdated?: number;
 };
 
 export type Message = {
@@ -49,6 +85,7 @@ export type Message = {
   role: "user" | "assistant" | "system";
   seq: number;
   timeCreated: number;
+  timeUpdated?: number;
   model?: string | null;
   agent?: string | null;
 };
@@ -59,10 +96,25 @@ export type ModelInfo = {
   providerID: string;
   modelID: string;
   name: string;
+  family?: string | null;
   reasoning: boolean;
   toolCall: boolean;
+  attachment?: boolean;
   context: number;
   output: number;
+  cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number } | null;
+  status?: string | null;
+};
+
+export type ProviderInfo = {
+  id: string;
+  name: string;
+  env?: string[];
+  api?: string | null;
+  integrationId?: string | null;
+  modelCount: number;
+  configured?: boolean;
+  envReady?: boolean;
 };
 
 export type AgentInfo = { name: string; description: string; mode: "primary" | "subagent"; steps: number };
@@ -120,17 +172,61 @@ export const api = {
   projects: () => request<Project[]>("/api/project"),
   createProject: (directory: string) =>
     request<Project>("/api/project", { method: "POST", body: JSON.stringify({ directory }) }),
-  sessions: (projectId?: string) =>
-    request<Session[]>(
-      `/api/session${projectId ? `?projectID=${encodeURIComponent(projectId)}` : ""}`,
-    ),
+  sessions: (projectId?: string, options?: { archived?: boolean; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (projectId) params.set("projectID", projectId);
+    if (options?.archived) params.set("archived", "true");
+    params.set("limit", String(options?.limit ?? 500));
+    const suffix = params.toString();
+    return request<Session[]>(`/api/session${suffix ? `?${suffix}` : ""}`);
+  },
   session: (id: string) => request<Session>(`/api/session/${id}`),
+  eventCursor: (id: string) =>
+    request<{ seq: number }>(`/api/session/${id}/event-cursor`),
+  sessionState: (id: string) =>
+    request<{
+      busy: boolean;
+      permission: PermissionRequest | null;
+      queued: number;
+      state?: SessionState;
+    }>(`/api/session/${id}/state`),
+  inbox: (options?: { archived?: boolean; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (options?.archived) params.set("archived", "true");
+    if (options?.limit) params.set("limit", String(options.limit));
+    return request<InboxEntry[]>(`/api/inbox${params.toString() ? `?${params}` : ""}`);
+  },
+  markRead: (id: string) =>
+    request<SessionState>(`/api/session/${id}/read`, { method: "POST", body: JSON.stringify({}) }),
+  markReviewed: (id: string, turnId?: string) =>
+    request<SessionState>(`/api/session/${id}/reviewed`, {
+      method: "POST",
+      body: JSON.stringify({ turnId }),
+    }),
+  queue: (id: string) => request<QueueEntry[]>(`/api/session/${id}/queue`),
+  deleteQueue: (id: string, queueId: string) =>
+    request<{ deleted: boolean }>(`/api/session/${id}/queue/${queueId}`, { method: "DELETE" }),
+  resumeQueue: (id: string, queueId: string) =>
+    request<{ accepted: boolean }>(`/api/session/${id}/queue/${queueId}/resume`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  updateSession: (id: string, body: { title?: string; archived?: boolean }) =>
+    request<Session>(`/api/session/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   createSession: (body: { projectId?: string; directory?: string; title?: string; model?: string; agent?: string }) =>
     request<Session>("/api/session", { method: "POST", body: JSON.stringify(body) }),
   deleteSession: (id: string) => request<{ deleted: boolean }>(`/api/session/${id}`, { method: "DELETE" }),
   adopt: (id: string) => request<Session>(`/api/session/${id}/adopt`, { method: "POST" }),
   timeline: (id: string) => request<TimelineItem[]>(`/api/session/${id}/message`),
-  send: (id: string, body: { parts: { type: string; text: string }[]; model?: string; agent?: string }) =>
+  send: (
+    id: string,
+    body: {
+      parts: { type: string; text: string }[];
+      model?: string;
+      agent?: string;
+      attachmentIds?: string[];
+    },
+  ) =>
     request<{ accepted: boolean; queued: boolean }>(`/api/session/${id}/message`, {
       method: "POST",
       body: JSON.stringify(body),
@@ -143,9 +239,24 @@ export const api = {
       body: JSON.stringify({ reply }),
     }),
   agents: () => request<AgentInfo[]>("/api/agent"),
-  models: () => request<ModelInfo[]>("/api/model"),
-  providers: () => request<Record<string, { id: string; name: string; models: Record<string, unknown> }>>("/api/provider"),
-  config: () => request<Record<string, unknown>>("/api/config"),
+  models: (query?: { q?: string; provider?: string; limit?: number; toolCall?: boolean }) => {
+    const params = new URLSearchParams();
+    if (query?.q) params.set("q", query.q);
+    if (query?.provider) params.set("provider", query.provider);
+    if (query?.limit) params.set("limit", String(query.limit));
+    if (query?.toolCall) params.set("toolCall", "true");
+    const suffix = params.toString();
+    return request<ModelInfo[]>(`/api/model${suffix ? `?${suffix}` : ""}`);
+  },
+  refreshModels: () =>
+    request<{ providers: number }>("/api/model/refresh", { method: "POST" }),
+  providers: () => request<Record<string, ProviderInfo>>("/api/provider"),
+  config: () => request<{ neverAskPermissions?: boolean } & Record<string, unknown>>("/api/config"),
+  setNeverAskPermissions: (enabled: boolean) =>
+    request<{ ok: boolean; neverAskPermissions: boolean }>("/api/config", {
+      method: "PATCH",
+      body: JSON.stringify({ neverAskPermissions: enabled }),
+    }),
   usage: () =>
     request<{
       connected: boolean;
@@ -174,15 +285,40 @@ export type Selection = {
   url?: string;
   viewport?: { width: number; height: number };
   element?: { tag?: string; id?: string | null; classes?: string[]; text?: string; box?: unknown };
+  selector?: string | null;
+  rect?: unknown;
   summary?: string;
   time?: number;
 };
 
-export type StudioAnnotation = {
+export type StudioAttachment = {
   id: string;
-  note: string;
-  priority: string;
+  kind: "comment" | "selection" | string;
+  title: string;
+  body: string;
+  target?: string | null;
+  url?: string | null;
+  docId?: string | null;
+  nodeIds: string[];
   selection?: Selection | null;
+  timeCreated: number;
+};
+
+export type RecrafterReport = {
+  root: string;
+  name?: string | null;
+  frameworks: string[];
+  packageManager: string;
+  scripts: Record<string, string>;
+  dependencies: string[];
+  entryPoints: string[];
+  routes: string[];
+  components: string[];
+  assets: number;
+  sourceFiles: number;
+  hasElectron: boolean;
+  hasTauri: boolean;
+  notes: string[];
   timeCreated: number;
 };
 
@@ -193,20 +329,25 @@ export type StudioInfo = {
   previewUrl: string;
   token: string;
   upstream?: string | null;
-  annotations: StudioAnnotation[];
+  attachments: StudioAttachment[];
   selection?: Selection | null;
   timeCreated: number;
 };
 
-export type FileChange = { path: string; kind: string; diff: string; binary: boolean };
-
 export const studioApi = {
-  start: (sessionId: string, body: { command?: string; port?: number } = {}) =>
+  start: (
+    sessionId: string,
+    body: { command?: string; port?: number; upstream?: string } = {},
+  ) =>
     request<StudioInfo>(`/api/studio/${sessionId}/start`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
   get: (sessionId: string) => request<StudioInfo>(`/api/studio/${sessionId}`),
+  previewStatus: (sessionId: string) =>
+    request<{ ok: boolean; status: number; message: string }>(
+      `/api/studio/${sessionId}/preview-status`,
+    ),
   stop: (sessionId: string) =>
     request<{ stopped: boolean }>(`/api/studio/${sessionId}/stop`, { method: "POST" }),
   selection: (sessionId: string, selection: Selection) =>
@@ -214,19 +355,36 @@ export const studioApi = {
       method: "POST",
       body: JSON.stringify(selection),
     }),
-  annotate: (sessionId: string, note: string, priority = "normal") =>
-    request<StudioAnnotation>(`/api/studio/${sessionId}/annotation`, {
+  attachments: (sessionId: string) =>
+    request<StudioAttachment[]>(`/api/studio/${sessionId}/attachments`),
+  attach: (
+    sessionId: string,
+    body: {
+      kind?: string;
+      title?: string;
+      body: string;
+      url?: string;
+      docId?: string;
+      nodeIds?: string[];
+      selection?: Selection;
+    },
+  ) =>
+    request<StudioAttachment>(`/api/studio/${sessionId}/attachments`, {
       method: "POST",
-      body: JSON.stringify({ note, priority }),
+      body: JSON.stringify(body),
     }),
-  annotations: (sessionId: string) =>
-    request<StudioAnnotation[]>(`/api/studio/${sessionId}/annotations`),
-  diff: (sessionId: string) => request<FileChange[]>(`/api/studio/${sessionId}/diff`),
-  merge: (sessionId: string, confirm: boolean) =>
-    request<{ merged: boolean; changes: FileChange[] }>(`/api/studio/${sessionId}/merge`, {
-      method: "POST",
-      body: JSON.stringify({ confirm }),
+  updateAttachment: (sessionId: string, attachmentId: string, body: string) =>
+    request<StudioAttachment>(`/api/studio/${sessionId}/attachment/${attachmentId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ body }),
     }),
+  removeAttachment: (sessionId: string, attachmentId: string) =>
+    request<{ deleted: boolean }>(
+      `/api/studio/${sessionId}/attachment/${attachmentId}`,
+      { method: "DELETE" },
+    ),
+  recrafter: (sessionId: string) =>
+    request<RecrafterReport>(`/api/studio/${sessionId}/recrafter`),
 };
 
 export type AuthCredential = {
@@ -256,6 +414,24 @@ export type DevicePoll = {
   org?: string | null;
 };
 
+export const providerApi = {
+  add: (body: {
+    id: string;
+    name?: string;
+    baseUrl: string;
+    protocol?: string;
+    apiKeyEnv?: string;
+    apiKey?: string;
+    models: string[];
+  }) =>
+    request<{ ok: boolean; provider: string }>("/api/provider/custom", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  remove: (id: string) =>
+    request<{ removed: boolean }>(`/api/provider/${id}`, { method: "DELETE" }),
+};
+
 export const authApi = {
   list: () => request<AuthState>("/api/auth"),
   start: () => request<DeviceStart>("/api/auth/opencode/device/start", {
@@ -264,11 +440,266 @@ export const authApi = {
   }),
   poll: (id: string) =>
     request<DevicePoll>(`/api/auth/opencode/device/poll/${id}`, { method: "POST" }),
-  storeKey: (key: string, label: string) =>
+  storeKey: (key: string, label: string, integrationId?: string) =>
     request<{ stored: boolean }>("/api/auth/key", {
       method: "POST",
-      body: JSON.stringify({ key, label }),
+      body: JSON.stringify({ key, label, integrationId }),
     }),
   logout: (integration: string) =>
     request<{ removed: number }>(`/api/auth/${integration}/logout`, { method: "POST" }),
+};
+
+export type GitFile = {
+  path: string;
+  index: string;
+  worktree: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflict: boolean;
+};
+
+export type GitCounts = {
+  staged: number;
+  unstaged: number;
+  untracked: number;
+  conflicts: number;
+  changed: number;
+};
+
+export type GitStatus = {
+  path: string;
+  name: string;
+  branch?: string | null;
+  detached: boolean;
+  oid?: string | null;
+  upstream?: string | null;
+  ahead: number;
+  behind: number;
+  operation?: { kind: string; conflicted: boolean } | null;
+  remoteUrl?: string | null;
+  github?: string | null;
+  files: GitFile[];
+  counts: GitCounts;
+  lastCommit?: GitCommit | null;
+  dirty: boolean;
+  state: string;
+};
+
+export type GitCommit = {
+  id: string;
+  short: string;
+  subject: string;
+  author: string;
+  email: string;
+  time: number;
+  parents: string[];
+  body?: string;
+};
+
+export type GitBranch = {
+  name: string;
+  current: boolean;
+  remote: boolean;
+  upstream?: string | null;
+  target?: string | null;
+  ahead: number;
+  behind: number;
+};
+
+export type GitDiff = { path: string; patch: string; staged: boolean; binary: boolean };
+
+export type GithubStatus = {
+  available: boolean;
+  authenticated: boolean;
+  source: string;
+  login?: string | null;
+  error?: string | null;
+};
+
+export type PullRequest = {
+  number: number;
+  title: string;
+  state: string;
+  draft: boolean;
+  author: string;
+  head: string;
+  base: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type GithubIssue = {
+  number: number;
+  title: string;
+  state: string;
+  author: string;
+  labels: string[];
+  url: string;
+  updatedAt: string;
+};
+
+export type GithubRelease = {
+  tag: string;
+  name: string;
+  draft: boolean;
+  prerelease: boolean;
+  url: string;
+  publishedAt?: string | null;
+};
+
+const query = (params: Record<string, string | number | boolean | undefined>) => {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") search.set(key, String(value));
+  }
+  const value = search.toString();
+  return value ? `?${value}` : "";
+};
+
+export type GitProject = {
+  projectId: string;
+  name?: string | null;
+  path: string;
+  branch?: string | null;
+  ahead: number;
+  behind: number;
+  state: string;
+  dirty: boolean;
+  github?: string | null;
+};
+
+export const gitApi = {
+  projects: () => request<GitProject[]>("/api/git/projects"),
+  status: (path: string) => request<GitStatus>(`/api/git/status${query({ path })}`),
+  discover: (root: string, depth = 4) =>
+    request<unknown[]>("/api/git/discover", {
+      method: "POST",
+      body: JSON.stringify({ root, depth }),
+    }),
+  log: (path: string, limit = 60) =>
+    request<GitCommit[]>(`/api/git/log${query({ path, limit })}`),
+  branches: (path: string) => request<GitBranch[]>(`/api/git/branches${query({ path })}`),
+  diff: (path: string, staged = false, file?: string) =>
+    request<GitDiff>(`/api/git/diff${query({ path, staged, file })}`),
+  stage: (path: string, files: string[]) =>
+    request<{ ok: boolean }>("/api/git/stage", {
+      method: "POST",
+      body: JSON.stringify({ path, files }),
+    }),
+  stageAll: (path: string) =>
+    request<{ ok: boolean }>("/api/git/stage-all", {
+      method: "POST",
+      body: JSON.stringify({ path, files: [] }),
+    }),
+  unstage: (path: string, files: string[]) =>
+    request<{ ok: boolean }>("/api/git/unstage", {
+      method: "POST",
+      body: JSON.stringify({ path, files }),
+    }),
+  unstageAll: (path: string) =>
+    request<{ ok: boolean }>("/api/git/unstage-all", {
+      method: "POST",
+      body: JSON.stringify({ path, files: [] }),
+    }),
+  discard: (path: string, files: string[], untracked: boolean) =>
+    request<{ ok: boolean }>("/api/git/discard", {
+      method: "POST",
+      body: JSON.stringify({ path, files, untracked, confirm: true }),
+    }),
+  commit: (path: string, message: string, amend = false) =>
+    request<{ ok: boolean; branch: string }>("/api/git/commit", {
+      method: "POST",
+      body: JSON.stringify({ path, message, amend }),
+    }),
+  aiMessage: (path: string, sessionId?: string, model?: string) =>
+    request<{ message: string }>("/api/git/ai-message", {
+      method: "POST",
+      body: JSON.stringify({ path, sessionId, model }),
+    }),
+  fetch: (path: string) =>
+    request<{ output: string }>("/api/git/fetch", {
+      method: "POST",
+      body: JSON.stringify({ path, files: [] }),
+    }),
+  pull: (path: string, mode: "ff-only" | "merge" | "rebase" = "ff-only") =>
+    request<{ output: string }>("/api/git/pull", {
+      method: "POST",
+      body: JSON.stringify({ path, mode }),
+    }),
+  push: (path: string, branch?: string, forceWithLease = false) =>
+    request<{ output: string }>("/api/git/push", {
+      method: "POST",
+      body: JSON.stringify({ path, branch, forceWithLease, confirm: forceWithLease }),
+    }),
+  checkout: (path: string, branch: string) =>
+    request<{ output: string }>("/api/git/checkout", {
+      method: "POST",
+      body: JSON.stringify({ path, branch }),
+    }),
+  branchCreate: (path: string, name: string, start?: string, checkout = true) =>
+    request<{ output: string }>("/api/git/branch/create", {
+      method: "POST",
+      body: JSON.stringify({ path, name, start, checkout }),
+    }),
+  branchDelete: (path: string, name: string, force = false) =>
+    request<{ output: string }>("/api/git/branch/delete", {
+      method: "POST",
+      body: JSON.stringify({ path, name, force }),
+    }),
+  merge: (path: string, name: string, noFf = false) =>
+    request<{ output: string }>("/api/git/merge", {
+      method: "POST",
+      body: JSON.stringify({ path, name, noFf }),
+    }),
+  rebase: (path: string, name: string) =>
+    request<{ output: string }>("/api/git/rebase", {
+      method: "POST",
+      body: JSON.stringify({ path, name }),
+    }),
+  stash: (path: string, action: string, reference?: string) =>
+    request<{ output?: string; stashes?: string[] }>("/api/git/stash", {
+      method: "POST",
+      body: JSON.stringify({ path, action, reference }),
+    }),
+  abort: (path: string, kind: string) =>
+    request<{ output: string }>("/api/git/abort", {
+      method: "POST",
+      body: JSON.stringify({ path, kind, files: [] }),
+    }),
+  tags: (path: string) =>
+    request<{ tags: string[] }>("/api/git/tags", {
+      method: "POST",
+      body: JSON.stringify({ path, action: "list" }),
+    }),
+  githubStatus: () => request<GithubStatus>("/api/github/status"),
+  pulls: (repo: string, state = "open") =>
+    request<PullRequest[]>(`/api/github/pulls${query({ repo, state })}`),
+  issues: (repo: string, state = "open") =>
+    request<GithubIssue[]>(`/api/github/issues${query({ repo, state })}`),
+  releases: (repo: string) =>
+    request<GithubRelease[]>(`/api/github/releases${query({ repo })}`),
+  createPull: (repo: string, title: string, body: string, head: string, base: string) =>
+    request<PullRequest>("/api/github/pull", {
+      method: "POST",
+      body: JSON.stringify({ repo, title, body, head, base }),
+    }),
+  githubToken: (token: string) =>
+    request<{ ok: boolean }>("/api/github/token", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+  pullAction: (
+    repo: string,
+    number: number,
+    action: "comment" | "review" | "merge",
+    body = "",
+    event?: string,
+    method?: string,
+  ) =>
+    request<{ ok: boolean }>(`/api/github/pull/${number}/action`, {
+      method: "POST",
+      body: JSON.stringify({ repo, action, body, event, method }),
+    }),
 };

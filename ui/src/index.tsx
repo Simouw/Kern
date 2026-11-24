@@ -1,5 +1,8 @@
 import { render } from "solid-js/web";
-import App from "./App";
+import KernApp from "./kern/KernApp";
 import "./styles.css";
+import "./revamp.css";
+import "./control.css";
+import "./kern/kern.css";
 
-render(() => <App />, document.getElementById("root")!);
+render(() => <KernApp />, document.getElementById("root")!);

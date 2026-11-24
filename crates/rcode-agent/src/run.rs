@@ -94,6 +94,8 @@ pub struct RunOptions {
     pub instructions: Option<String>,
     /// Overrides the session directory (used by Studio to run in an isolated copy).
     pub workspace: Option<std::path::PathBuf>,
+    /// Allow tools whose policy is `Ask` without a prompt. `Deny` still wins.
+    pub never_ask: bool,
 }
 
 impl RunOptions {
@@ -107,6 +109,7 @@ impl RunOptions {
             max_steps: None,
             instructions: None,
             workspace: None,
+            never_ask: false,
         }
     }
 
@@ -503,6 +506,7 @@ impl AgentEngine {
                         });
                         continue;
                     }
+                    rcode_core::Decision::Ask if options.never_ask => true,
                     rcode_core::Decision::Ask => {
                         let request = ApprovalRequest {
                             id: ulid::Ulid::new().to_string(),
@@ -627,12 +631,29 @@ impl AgentEngine {
         session.time_updated = rcode_schema::now_ms();
         session.model = Some(model_ref);
         session.agent = Some(agent_name);
-        self.store.update_session(&session)?;
+        let model_json = session
+            .model
+            .as_ref()
+            .and_then(|model| serde_json::to_string(model).ok());
+        self.store.finish_session_run(
+            &session.id,
+            &session.tokens,
+            session.cost,
+            model_json.as_deref(),
+            session.agent.as_deref(),
+            session.time_updated,
+        )?;
+        // Re-read presentation fields (title/archive) that another UI action
+        // may have changed while this run was streaming.
+        let published = self
+            .store
+            .get_session(&session.id)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| session.clone());
         self.bus.publish(
             session.id.as_str(),
-            EventPayload::SessionUpdated {
-                session: session.clone(),
-            },
+            EventPayload::SessionUpdated { session: published },
         )?;
         self.bus.publish(
             session.id.as_str(),
@@ -961,6 +982,46 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| matches!(&event.payload, EventPayload::SessionIdle { .. })));
+    }
+
+    #[tokio::test]
+    async fn never_ask_allows_ask_tools_without_a_prompt() {
+        let steps = vec![
+            vec![
+                LlmEvent::ToolCall {
+                    id: "call_1".into(),
+                    name: "write".into(),
+                    arguments: json!({"path": "no-prompt.txt", "content": "ok"}),
+                },
+                LlmEvent::Finish {
+                    reason: FinishReason::ToolCalls,
+                },
+            ],
+            vec![LlmEvent::Finish {
+                reason: FinishReason::Stop,
+            }],
+        ];
+        let (engine, session, dir) = fixture(steps);
+        let mut options = RunOptions::new(session.id.clone())
+            .with_approver(Arc::new(DenyAll))
+            .with_model(rcode_schema::session::ModelRef {
+                provider_id: "fake".into(),
+                model_id: "fake".into(),
+                variant: None,
+            });
+        options.never_ask = true;
+        engine.run(options).await.expect("run");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("no-prompt.txt")).expect("file"),
+            "ok"
+        );
+        let events = engine
+            .store
+            .list_events(session.id.as_str(), 0, 500)
+            .expect("events");
+        assert!(!events
+            .iter()
+            .any(|event| matches!(&event.payload, EventPayload::PermissionAsked { .. })));
     }
 
     #[tokio::test]

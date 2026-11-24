@@ -29,6 +29,25 @@ pub struct PendingDevice {
 
 pub type DeviceFlows = Arc<Mutex<HashMap<String, PendingDevice>>>;
 
+/// The console returns an absolute path (`/console/device?...`) that must be
+/// resolved against the console origin, never against the local R-Code server.
+fn absolute_verification(server: &str, uri: &str) -> String {
+    if uri.starts_with("http://") || uri.starts_with("https://") {
+        return uri.to_string();
+    }
+    if uri.starts_with('/') {
+        if let Some((scheme, rest)) = server.split_once("://") {
+            let host = rest.split('/').next().unwrap_or(rest);
+            return format!("{scheme}://{host}{uri}");
+        }
+    }
+    format!(
+        "{}/{}",
+        server.trim_end_matches('/'),
+        uri.trim_start_matches('/')
+    )
+}
+
 fn manager(state: &AppState) -> Result<&Arc<CredentialManager>, ApiError> {
     state.credentials.as_ref().ok_or_else(|| {
         ApiError::new(
@@ -92,7 +111,7 @@ pub async fn start_device(
     Ok(Json(json!({
         "id": id,
         "userCode": code.user_code,
-        "verificationUri": code.verification_uri_complete,
+        "verificationUri": absolute_verification(&server, &code.verification_uri_complete),
         "expiresIn": code.expires_in,
         "interval": code.interval.max(1),
         "server": server,

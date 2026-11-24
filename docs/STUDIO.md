@@ -1,76 +1,92 @@
 # Studio
 
-Studio lets you change a web application by talking about its interface. It is a
-library (`rcode-studio`), a set of HTTP endpoints and a panel in the webview. The agent
-never edits the real project while Studio is active.
+Studio is the tool surface attached to a coding session. It never owns the chat:
+the agent stays the centre of R-Code.
 
-## Workflow
+- **Design (Live)** — points at the running project and turns selections and
+  comments into chat attachments.
+- **Recrafter** — a read-only inventory of the project.
 
-1. Open a session and press **Studio**.
-2. R-Code copies the workspace to
-   `$XDG_CACHE_HOME/rcode/workspaces/<hash>/studio-<id>/`, excluding `.git`,
-   `node_modules`, `target`, `.env`, keys, caches and symlinks.
-3. A dedicated preview server starts on a random loopback port with its own 256-bit
-   token. Static files are served from `dist/` when present, else the workspace root.
-   If the project needs a dev server, provide an explicit command and port before
-   starting; Studio runs it in the copy and proxies it.
-4. Click an element in the preview. The injected inspector posts a minimal selection
-   (`tag`, `id`, `classes`, text, box, viewport, URL) to the shell, which stores it.
-5. Add annotations. They are data, not instructions.
-6. Send a prompt. The server injects a short Studio context (workspace, one-line
-   selection, recent annotations) into the system prompt and runs the agent with the
-   isolated copy as its workspace.
-7. Review the diff. **Merger** requires a second click; the server requires
-   `confirm: true` and a permission approval from the agent side. Touched files are
-   backed up under `.rcode-backup/<timestamp>/`.
-8. **Fermer** stops the preview and the dev server, and removes the studio state.
+There is **no isolated copy and no merge**: both tools work on the real project
+directory.
+
+## Design (Live)
+
+1. Start Studio: R-Code serves the project directory (or an explicit dev server
+   command + port) on a random loopback port with its own token. The static root
+   is auto-detected in this order: `dist/`, `build/`, `out/`, `ui/dist/`,
+   `.output/public/`, `public/build/`, then the project root. When none has an
+   `index.html`, Studio asks for a dev-server command and port instead of showing
+   a blank iframe.
+2. Enable **selection mode** with the **Sélectionner** button in the Studio
+   toolbar or `Ctrl+I`. The inspector is disabled by default. While it is on, a
+   capture overlay blocks every page interaction (clicks, links, inputs, scroll,
+   keyboard) so elements can be targeted precisely.
+3. Clicking an element opens a **floating comment popover next to it**. Save,
+   edit or delete the note there; numbered pins stay anchored to the element.
+4. The annotation becomes a Studio attachment, visible as a chip in the composer
+   and consumed on send.
+5. The agent edits the real files. The preview reflects the next build/reload.
+
+Attachments are the only Studio data that reaches the model. The DOM, CSS and
+screenshots are not sent by default.
+
+## Recrafter
+
+Scans the project without executing it: package manifest, lockfile, scripts,
+framework detection, entry points, routes, components, assets. Every note carries
+its limitation (no build, no install, no native IPC).
 
 ## HTTP API
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/studio/{sessionId}/start` | copy project, start preview (`{command?, port?}`) |
-| GET | `/api/studio/{sessionId}` | state, preview URL, annotations, selection |
-| POST | `/api/studio/{sessionId}/stop` | stop preview/dev server |
-| POST | `/api/studio/{sessionId}/selection` | store inspector selection |
-| POST | `/api/studio/{sessionId}/annotation` | add `{note, priority, selection?}` |
-| GET | `/api/studio/{sessionId}/annotations` | list annotations |
-| GET | `/api/studio/{sessionId}/diff` | diff isolated copy vs source |
-| POST | `/api/studio/{sessionId}/merge` | `{confirm: true}` required |
+| POST | `/api/studio/{id}/start` | serve the project (`{command?, port?}`) |
+| GET | `/api/studio/{id}` | state, preview URL, attachments, selection |
+| POST | `/api/studio/{id}/stop` | stop preview/dev server |
+| POST | `/api/studio/{id}/selection` | store inspector selection |
+| GET/POST | `/api/studio/{id}/attachments` | list / create attachments |
+| PATCH | `/api/studio/{id}/attachment/{attachmentId}` | edit an attachment |
+| DELETE | `/api/studio/{id}/attachment/{attachmentId}` | remove an attachment |
+| GET | `/api/studio/{id}/recrafter` | project inventory |
 
-All routes require the R-Code session token. The preview port additionally requires
-its own per-studio token.
+All routes require the R-Code session token. The preview port requires its own
+per-studio token.
 
 ## Agent tools
 
-Available only when the session has an active Studio state:
+Available only when a Studio state exists:
 
-- `studio_context` — workspace, selection, annotations (read-only);
-- `studio_diff` — changes vs source (read-only);
+- `studio_context` — project directory, selection, pending attachments;
+- `studio_attachments` — list pending attachments;
 - `studio_preview` — preview URL and upstream;
-- `studio_annotate` — attach a note;
-- `studio_merge` — requires `confirm: true` **and** a permission approval.
+- `studio_annotate` — create an attachment (shown to the user, not applied);
+- `recrafter_scan` — project inventory.
 
-`studio_inspect`, `studio_screenshot`, `studio_apply` and `studio_missions` are not
-implemented yet; screenshots would require a browser automation dependency and are
-deliberately absent rather than mocked.
+## Focus mode
+
+The Studio header exposes focus (full-window preview), chat (drawer over the
+preview), selection mode, refresh and close. `Ctrl+Shift+D` toggles Studio,
+`Ctrl+Shift+E` toggles focus, `Ctrl+Shift+C` toggles the chat drawer and `Ctrl+I`
+toggles selection mode.
 
 ## Security
 
-- The preview is served in a sandboxed iframe (no top navigation) and has no Tauri
-  IPC access.
-- HTML is token-checked; the inspector script is injected inline, not fetched from a
-  public path.
-- The agent is confined to the isolated copy by `RunOptions.workspace`; path
-  confinement still applies.
-- Merge is never automatic and always leaves a local backup.
-- Selection data is capped to a one-line summary plus a small element descriptor; the
-  DOM, CSS and screenshots never enter the prompt by default.
+- Preview is served in a sandboxed iframe, without Tauri IPC access.
+- HTML is token-checked; subresources (CSS/JS) are authorized by a
+  per-preview cookie or the page referer so the iframe can actually render.
+- When previewing R-Code itself, `/api` requests are proxied back to the main
+  server with the session token (SSE excluded); other projects keep their own
+  origin.
+- Attachments are user data, not system instructions.
+- `webfetch` still blocks loopback, private and link-local networks.
 
 ## Limitations
 
-- Dev-server startup is explicit (`command` + `port`). Automatic package-manager
-  detection and port scanning are not implemented.
-- No HMR websocket proxy yet.
-- Missions (objective + snapshots + tests) are stored as a table but not exposed.
-- The preview proxy is HTTP only.
+- v1 targets web renderers (HTML/CSS/JS, React/Vue/Svelte, Electron/Tauri
+  renderers). Native UI (Qt, GTK, egui, JavaFX, games) is out of scope.
+- No HMR websocket proxy yet. You can also point Studio at an already-running
+  URL from the start panel (`http://localhost:5173`).
+- Dev-server startup is explicit (`command` + `port`).
+- A Rust/Tauri project with no web build shows a clear preview error; the native
+  UI itself is not rendered in the Studio iframe.

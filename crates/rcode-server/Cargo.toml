@@ -24,6 +24,7 @@ async-trait = { workspace = true }
 rcode-provider = { workspace = true }
 rcode-auth = { workspace = true }
 rcode-studio = { workspace = true }
+rcode-git = { workspace = true }
 ulid = { workspace = true }
 reqwest = { workspace = true }
 rand = "0.8"

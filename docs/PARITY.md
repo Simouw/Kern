@@ -54,15 +54,22 @@ applicable to this increment.
 | Internal MCP gateway (Unix socket) | `mcp/pool.ts` | — | Planned | — | no listener by default |
 | Plugin triage gate | `plugin/*` | `rcode-plugin` | Done | plugin tests | no runtime yet |
 | Plugin runtimes T0/T1/T2/T3 | `tool/plugin/*` | — | Planned | — | |
-| Studio isolated copy | — | `rcode-studio` | Done | studio + server tests | excludes secrets/heavy dirs |
-| Studio tools (`studio_context`, `studio_diff`, `studio_preview`, `studio_annotate`, `studio_merge`) | `tool/*` | `rcode-server/src/studio_tools.rs` | Done | studio tool test | merge requires `confirm` + permission approval |
-| Studio diff / confirmed merge | — | `rcode-studio` | Done | studio + server tests | backup + explicit confirm; UI two-step merge |
-| Preview proxy + inspector injection | — | `rcode-studio`, `rcode-server` | Done | server studio flow | dedicated loopback port per session, token, inline inspector |
-| Studio UI: preview, selection, annotations, diff, merge | `packages/app` | `ui/src/components/StudioPanel.tsx` | Done | manual Playwright check | dev server optional via explicit command+port |
+| Git repository discovery and status (`gix`) | — | `rcode-git` | Done | `rcode-git` tests + server API test | branch, upstream, ahead/behind, staged/unstaged/untracked/conflicts |
+| Git operations (stage, commit, push, branches, stash, tags) | — | `rcode-git` | Done | server API test | history/network operations use the `git` executable |
+| Git view (toggle, back, project shortcut) | — | `ui/src/components/GitView.tsx` | Done | build + manual check | outside Studio |
+| AI commit message | — | `rcode-server/src/git_api.rs` | Done | manual provider run | diff → Conventional Commits, secrets filtered |
+| GitHub PR / issues / releases | — | `rcode-git/src/github.rs` | Done (v1) | manual with gh/token | gh first, then R-Code PAT; OAuth device flow not exposed |
+| Git agent tools (`git_status`, `git_diff`, `git_commit`, `git_push`, `git_branch`) | — | `rcode-server/src/git_tools.rs` | Done | build | mutations need permission approval |
+| Studio Live: real project preview | — | `rcode-server/src/studio.rs` | Done | server studio flow | no copy, no merge; loopback + per-session token |
+| Studio attachments (selection + comment) | — | `rcode-server/src/studio.rs` | Done | studio + server tests | chips in composer, editable/deletable, consumed on send |
+| Studio tools (`studio_context`, `studio_attachments`, `studio_preview`, `studio_annotate`, `recrafter_scan`) | `tool/*` | `rcode-server/src/studio_tools.rs` | Done | studio tool test | attachment text is user data, not instructions |
+| Recrafter inventory | — | `rcode-studio/src/recrafter.rs` | Done (v1) | recrafter test | files only, no execution |
+| Preview proxy + inspector injection | — | `rcode-studio`, `rcode-server` | Done | server studio flow | inline inspector, selection messages |
+| Studio UI: Design / Recrafter | `packages/app` | `ui/src/components/StudioPanel.tsx` | Done | build + manual check | dev server optional via explicit command+port |
 | Studio missions | — | — | Planned | — | `mission` table exists |
 | Desktop Tauri shell | `packages/desktop` | `rcode-desktop` | Partial | `cargo build -p rcode-desktop` | single process + embedded server + webview; installers not produced |
 | Single binary embeds the UI | — | `rcode-server/src/assets.rs` | Done | manual | `ui/dist` embedded at build time |
-| UI: home, sidebar, session, composer, timeline, tool cards, permissions, settings | `packages/app`, `packages/session-ui` | `ui/` | Done | build + visual check | Doveki skin; deep links; delete with confirmation; queued badge |
+| UI: Kern shell, sidebar, session, composer, timeline, tool cards, permissions, settings | `packages/app`, `packages/session-ui` | `ui/` | Done | build + visual check | Kern dark skin; tabs; inbox; Spotlight; mobile layout |
 | UI: command palette, files, VCS, terminal tabs | `packages/app` | — | Planned | — | |
 | Migration CLI | `cli/` | `rcode-cli` | Done | real DB dry run + apply | read-only source |
 | Headless `run` | `cli/` | `rcode-cli` | Done | agent tests | interactive/`--yes` approvals |
@@ -76,7 +83,11 @@ applicable to this increment.
    and scripted streams; a real model call requires user credentials.
 2. **Console config is fetched by the client but not yet applied** as a provider/MCP
    integration layer.
-3. **Studio is a library, not a UI mode.** No annotation panel or mission workflow
-   in the webview yet.
-4. **Desktop binary is not built.** `rcode` headless is the supported path.
-5. **Remote MCP and OAuth** are not implemented; local stdio servers work.
+3. **Studio has no design-document editor.** Live annotation and Recrafter are the
+   supported tools; native UI targets (Qt, GTK, egui, JavaFX, games) are out of scope.
+4. **Desktop installers are not produced.** The Tauri shell builds and runs from
+   source; AppImage/deb/dmg/msi packaging and signing are still to do.
+5. **MCP OAuth is not implemented.** Remote streamable HTTP works with static
+   headers; OAuth discovery remains planned.
+6. **No automated browser test.** The Kern UI is checked with `tsc`, a production
+   build and manual Playwright passes; there is no committed E2E suite yet.

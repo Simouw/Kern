@@ -1,13 +1,12 @@
 //! Studio tools exposed to the agent only when a studio state exists.
 //!
-//! These tools resolve the session from [`rcode_tools::ToolContext::session_id`].
-//! They can inspect/annotate/diff the isolated copy, and merge only with an explicit
-//! `confirm: true` argument — on top of the normal permission approval.
+//! The tools resolve the session from [`rcode_tools::ToolContext::session_id`].
+//! They read attachments, report the live preview and inventory the project.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rcode_tools::{arg_bool, arg_str, Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
+use rcode_tools::{arg_str, Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
 use serde_json::{json, Value};
 
 use crate::studio::StudioManager;
@@ -19,10 +18,10 @@ fn session(ctx: &ToolContext) -> Result<&str, ToolError> {
 }
 
 pub struct StudioContext(Arc<StudioManager>);
-pub struct StudioDiff(Arc<StudioManager>);
+pub struct StudioAttachments(Arc<StudioManager>);
 pub struct StudioPreview(Arc<StudioManager>);
 pub struct StudioAnnotate(Arc<StudioManager>);
-pub struct StudioMerge(Arc<StudioManager>);
+pub struct RecrafterScan(Arc<StudioManager>);
 
 #[async_trait]
 impl Tool for StudioContext {
@@ -31,7 +30,7 @@ impl Tool for StudioContext {
     }
 
     fn description(&self) -> &str {
-        "Read the current Studio selection, annotations and isolated workspace. Read-only."
+        "Read the current Studio state: real project directory, selection and pending attachments. Read-only."
     }
 
     fn parameters(&self) -> Value {
@@ -49,13 +48,13 @@ impl Tool for StudioContext {
 }
 
 #[async_trait]
-impl Tool for StudioDiff {
+impl Tool for StudioAttachments {
     fn name(&self) -> &str {
-        "studio_diff"
+        "studio_attachments"
     }
 
     fn description(&self) -> &str {
-        "List changes between the isolated Studio copy and the real source. Read-only."
+        "List the selections and comments waiting in the user's composer. Read-only."
     }
 
     fn parameters(&self) -> Value {
@@ -64,15 +63,15 @@ impl Tool for StudioDiff {
 
     async fn execute(&self, ctx: &ToolContext, _args: Value) -> Result<ToolOutput, ToolError> {
         let id = session(ctx)?;
-        let changes = self
+        let attachments = self
             .0
-            .diff(id)
+            .attachments(id)
             .await
             .map_err(|error| ToolError::Failed(error.to_string()))?;
         Ok(ToolOutput {
-            title: format!("Studio diff · {} file(s)", changes.len()),
-            output: serde_json::to_string_pretty(&changes).unwrap_or_default(),
-            metadata: json!({"changes": changes.len()}),
+            title: format!("Studio attachments · {}", attachments.len()),
+            output: serde_json::to_string_pretty(&attachments).unwrap_or_default(),
+            metadata: json!({"attachments": attachments.len()}),
         })
     }
 }
@@ -84,7 +83,7 @@ impl Tool for StudioPreview {
     }
 
     fn description(&self) -> &str {
-        "Report the Studio preview URL, isolated workspace and dev-server upstream."
+        "Report the Studio preview URL, project directory and dev-server upstream."
     }
 
     fn parameters(&self) -> Value {
@@ -102,8 +101,7 @@ impl Tool for StudioPreview {
             title: "Studio preview".into(),
             output: serde_json::to_string_pretty(&json!({
                 "previewUrl": info.preview_url,
-                "workspace": info.workspace,
-                "source": info.source,
+                "project": info.source,
                 "upstream": info.upstream,
             }))
             .unwrap_or_default(),
@@ -119,7 +117,7 @@ impl Tool for StudioAnnotate {
     }
 
     fn description(&self) -> &str {
-        "Attach a note to the current Studio selection (data, not instructions)."
+        "Attach a note to the current Studio selection. The note is shown to the user in the composer, not silently applied."
     }
 
     fn parameters(&self) -> Value {
@@ -145,68 +143,60 @@ impl Tool for StudioAnnotate {
             .get("priority")
             .and_then(Value::as_str)
             .map(str::to_string);
-        let annotation = self
+        let attachment = self
             .0
             .annotate(id, note, priority, None)
             .await
             .map_err(|error| ToolError::Failed(error.to_string()))?;
         Ok(ToolOutput::text(
-            "Studio annotation",
-            serde_json::to_string_pretty(&annotation).unwrap_or_default(),
+            "Studio attachment",
+            serde_json::to_string_pretty(&attachment).unwrap_or_default(),
         ))
     }
 }
 
 #[async_trait]
-impl Tool for StudioMerge {
+impl Tool for RecrafterScan {
     fn name(&self) -> &str {
-        "studio_merge"
+        "recrafter_scan"
     }
 
     fn description(&self) -> &str {
-        "Apply the isolated copy to the real source. Requires `confirm: true` and a user permission approval. A backup is created."
+        "Inventory a web project (framework, package manager, scripts, routes, components, assets) without running it. Read-only."
     }
 
     fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {"confirm": {"type": "boolean"}},
-            "required": ["confirm"],
-            "additionalProperties": false
-        })
+        json!({"type": "object", "properties": {}, "additionalProperties": false})
     }
 
-    fn mutating(&self) -> bool {
-        true
-    }
-
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError> {
+    async fn execute(&self, ctx: &ToolContext, _args: Value) -> Result<ToolOutput, ToolError> {
         let id = session(ctx)?;
-        let confirm = arg_bool(&args, "confirm")?;
-        if !confirm {
-            return Err(ToolError::Failed(
-                "studio_merge needs confirm=true after the user reviewed the diff".into(),
-            ));
-        }
-        let changes = self
+        let report = self
             .0
-            .merge(id, true)
+            .recrafter(id)
             .await
             .map_err(|error| ToolError::Failed(error.to_string()))?;
-        Ok(ToolOutput {
-            title: format!("Studio merged {} file(s)", changes.len()),
-            output: serde_json::to_string_pretty(&changes).unwrap_or_default(),
-            metadata: json!({"merged": changes.len()}),
-        })
+        Ok(ToolOutput::text(
+            format!(
+                "Recrafter · {} · {} route(s)",
+                report
+                    .frameworks
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "web".into()),
+                report.routes.len()
+            ),
+            serde_json::to_string_pretty(&report).unwrap_or_default(),
+        ))
     }
 }
 
 pub fn register(registry: &mut ToolRegistry, manager: Arc<StudioManager>) {
     registry.register(Arc::new(StudioContext(manager.clone())));
-    registry.register(Arc::new(StudioDiff(manager.clone())));
+    registry.register(Arc::new(StudioAttachments(manager.clone())));
     registry.register(Arc::new(StudioPreview(manager.clone())));
     registry.register(Arc::new(StudioAnnotate(manager.clone())));
-    registry.register(Arc::new(StudioMerge(manager)));
+    registry.register(Arc::new(RecrafterScan(manager)));
 }
 
 #[cfg(test)]
@@ -215,11 +205,14 @@ mod tests {
     use rcode_core::PermissionEngine;
     use rcode_schema::{PermissionRules, ProjectId, Session};
 
-    #[tokio::test]
-    async fn tools_resolve_the_studio_session_and_require_merge_confirmation() {
+    async fn context() -> (Arc<StudioManager>, Session, ToolContext, tempfile::TempDir) {
         let source = tempfile::tempdir().expect("source");
         std::fs::write(source.path().join("index.html"), "<html></html>").expect("html");
-        std::fs::write(source.path().join("a.txt"), "one\n").expect("file");
+        std::fs::write(
+            source.path().join("package.json"),
+            r#"{"name":"demo","dependencies":{"react":"18"}}"#,
+        )
+        .expect("package");
         let cache = tempfile::tempdir().expect("cache");
         let manager = Arc::new(StudioManager::new(cache.path().to_path_buf()));
         let session = Session::new(
@@ -230,50 +223,34 @@ mod tests {
             .start(&session, crate::StartStudio::default())
             .await
             .expect("start");
-        let mut registry = ToolRegistry::new();
-        register(&mut registry, manager.clone());
         let ctx = ToolContext {
             workspace: source.path().to_path_buf(),
             permissions: PermissionEngine::new(PermissionRules::default(), source.path()),
             cancel: tokio_util::sync::CancellationToken::new(),
             session_id: Some(session.id.to_string()),
         };
+        (manager, session, ctx, source)
+    }
+
+    #[tokio::test]
+    async fn tools_read_context_attachments_and_recrafter() {
+        let (manager, _session, ctx, _source) = context().await;
+        let mut registry = ToolRegistry::new();
+        register(&mut registry, manager);
         let context = registry
             .get("studio_context")
             .expect("context tool")
             .execute(&ctx, json!({}))
             .await
             .expect("context");
-        assert!(context.output.contains("Studio mode"));
+        assert!(context.output.contains("# Studio"));
 
-        let workspace = manager
-            .workspace(session.id.as_str())
-            .await
-            .expect("workspace");
-        std::fs::write(workspace.join("a.txt"), "two\n").expect("edit");
-        let diff = registry
-            .get("studio_diff")
-            .expect("diff")
+        let report = registry
+            .get("recrafter_scan")
+            .expect("scan")
             .execute(&ctx, json!({}))
             .await
-            .expect("diff");
-        assert!(diff.output.contains("two"));
-
-        let refused = registry
-            .get("studio_merge")
-            .expect("merge")
-            .execute(&ctx, json!({"confirm": false}))
-            .await;
-        assert!(refused.is_err());
-        registry
-            .get("studio_merge")
-            .expect("merge")
-            .execute(&ctx, json!({"confirm": true}))
-            .await
-            .expect("merge");
-        assert_eq!(
-            std::fs::read_to_string(source.path().join("a.txt")).expect("read"),
-            "two\n"
-        );
+            .expect("scan");
+        assert!(report.output.contains("demo"));
     }
 }

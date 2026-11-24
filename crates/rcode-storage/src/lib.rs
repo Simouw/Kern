@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use rcode_schema::{
     Event, EventId, EventPayload, Message, MessageId, Part, PartData, PartId, Project, ProjectId,
-    Role, Session, SessionId, Tokens,
+    Role, Session, SessionId, SessionState, Tokens,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::Value;
@@ -227,13 +227,27 @@ impl Store {
     }
 
     pub fn list_sessions(&self, project: Option<&ProjectId>, limit: u32) -> Result<Vec<Session>> {
+        self.list_sessions_filtered(project, limit, false)
+    }
+
+    /// Lists active sessions, or archived sessions when `archived` is true.
+    pub fn list_sessions_filtered(
+        &self,
+        project: Option<&ProjectId>,
+        limit: u32,
+        archived: bool,
+    ) -> Result<Vec<Session>> {
         let db = self.db()?;
         let mut stmt = db.prepare(&format!(
             "SELECT {SESSION_COLUMNS} FROM session_v2
-             WHERE (?1 IS NULL OR project_id = ?1) AND time_archived IS NULL
+             WHERE (?1 IS NULL OR project_id = ?1)
+               AND ((?3 = 1 AND time_archived IS NOT NULL) OR (?3 = 0 AND time_archived IS NULL))
              ORDER BY time_updated DESC LIMIT ?2"
         ))?;
-        let rows = stmt.query_map(params![project.map(|p| p.as_str()), limit], row_to_session)?;
+        let rows = stmt.query_map(
+            params![project.map(|p| p.as_str()), limit, archived as i64],
+            row_to_session,
+        )?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -270,6 +284,238 @@ impl Store {
         )?;
         if changed == 0 {
             return Err(Error::NotFound(session.id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Updates presentation metadata without touching counters that an active
+    /// run owns. Used by rename/archive so streaming token updates are never
+    /// overwritten by a stale full-row write.
+    pub fn update_session_title(
+        &self,
+        id: &SessionId,
+        title: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        let db = self.db()?;
+        let changed = db.execute(
+            "UPDATE session_v2 SET title=?2, time_updated=?3 WHERE id=?1",
+            params![id.as_str(), title, now],
+        )?;
+        if changed == 0 {
+            return Err(Error::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn update_session_archive(
+        &self,
+        id: &SessionId,
+        time_archived: Option<i64>,
+        now: i64,
+    ) -> Result<()> {
+        let db = self.db()?;
+        let changed = db.execute(
+            "UPDATE session_v2 SET time_archived=?2, time_updated=?3 WHERE id=?1",
+            params![id.as_str(), time_archived, now],
+        )?;
+        if changed == 0 {
+            return Err(Error::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------- session state
+
+    pub fn get_session_state(&self, id: &SessionId) -> Result<Option<SessionState>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT session_id, state, attention, since, current_action, last_outcome,
+                    unread, reviewed_at, updated
+             FROM session_state WHERE session_id = ?1",
+        )?;
+        Ok(stmt
+            .query_row(params![id.as_str()], row_to_session_state)
+            .optional()?)
+    }
+
+    pub fn upsert_session_state(&self, state: &SessionState) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "INSERT INTO session_state
+               (session_id, state, attention, since, current_action, last_outcome, unread, reviewed_at, updated)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(session_id) DO UPDATE SET
+               state=excluded.state, attention=excluded.attention, since=excluded.since,
+               current_action=excluded.current_action, last_outcome=excluded.last_outcome,
+               unread=excluded.unread, reviewed_at=excluded.reviewed_at, updated=excluded.updated",
+            params![
+                state.session_id.as_str(),
+                state.state,
+                state.attention,
+                state.since,
+                state.current_action,
+                state.last_outcome,
+                state.unread as i64,
+                state.reviewed_at,
+                state.updated,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Applies the presentation fields of a state without requiring a full row
+    /// read; used by the run coordinator and permission path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_session_state(
+        &self,
+        id: &SessionId,
+        state: &str,
+        attention: &str,
+        since: i64,
+        current_action: Option<&str>,
+        last_outcome: Option<&str>,
+        unread: bool,
+        reviewed_at: Option<i64>,
+        now: i64,
+    ) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "INSERT INTO session_state
+               (session_id, state, attention, since, current_action, last_outcome, unread, reviewed_at, updated)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(session_id) DO UPDATE SET
+               state=excluded.state, attention=excluded.attention, since=excluded.since,
+               current_action=excluded.current_action, last_outcome=excluded.last_outcome,
+               unread=excluded.unread, reviewed_at=excluded.reviewed_at, updated=excluded.updated",
+            params![
+                id.as_str(),
+                state,
+                attention,
+                since,
+                current_action,
+                last_outcome,
+                unread as i64,
+                reviewed_at,
+                now,
+            ],
+        )?;
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- run queue
+
+    pub fn put_queue_entry(
+        &self,
+        id: &str,
+        session: &SessionId,
+        data: &Value,
+        now: i64,
+    ) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "INSERT OR REPLACE INTO session_inbox (id, session_id, data, time_created)
+             VALUES (?1,?2,?3,?4)",
+            params![id, session.as_str(), data.to_string(), now],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_queue_entries(&self, session: &SessionId) -> Result<Vec<(String, Value, i64)>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, data, time_created FROM session_inbox
+             WHERE session_id = ?1 ORDER BY time_created ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![session.as_str()], |row| {
+            let data: String = row.get(1)?;
+            let value: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+            Ok((row.get(0)?, value, row.get(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn get_queue_entry(&self, id: &str) -> Result<Option<(String, Value, i64)>> {
+        let db = self.db()?;
+        let mut stmt =
+            db.prepare("SELECT session_id, data, time_created FROM session_inbox WHERE id = ?1")?;
+        Ok(stmt
+            .query_row(params![id], |row| {
+                let data: String = row.get(1)?;
+                let value: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+                Ok((row.get(0)?, value, row.get(2)?))
+            })
+            .optional()?)
+    }
+
+    pub fn delete_queue_entry(&self, id: &str) -> Result<()> {
+        let db = self.db()?;
+        db.execute("DELETE FROM session_inbox WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn count_queue_entries(&self, session: &SessionId) -> Result<u32> {
+        let db = self.db()?;
+        let count: i64 = db.query_row(
+            "SELECT COUNT(*) FROM session_inbox WHERE session_id = ?1",
+            params![session.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(count as u32)
+    }
+
+    /// Updates the model/agent selection without touching streaming counters.
+    pub fn update_session_selection(
+        &self,
+        id: &SessionId,
+        model: Option<&str>,
+        agent: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        let db = self.db()?;
+        let changed = db.execute(
+            "UPDATE session_v2 SET model=?2, agent=?3, time_updated=?4 WHERE id=?1",
+            params![id.as_str(), model, agent, now],
+        )?;
+        if changed == 0 {
+            return Err(Error::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Commits counters and the selection used by a run. Presentation fields
+    /// (title, archive state) are intentionally left untouched so a rename or
+    /// archive performed during a run is not reverted.
+    pub fn finish_session_run(
+        &self,
+        id: &SessionId,
+        tokens: &Tokens,
+        cost: f64,
+        model: Option<&str>,
+        agent: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        let db = self.db()?;
+        let changed = db.execute(
+            "UPDATE session_v2 SET cost=?2, tokens_input=?3, tokens_output=?4,
+               tokens_reasoning=?5, tokens_cache_read=?6, tokens_cache_write=?7,
+               model=?8, agent=?9, time_updated=?10
+             WHERE id=?1",
+            params![
+                id.as_str(),
+                cost,
+                tokens.input as i64,
+                tokens.output as i64,
+                tokens.reasoning as i64,
+                tokens.cache_read as i64,
+                tokens.cache_write as i64,
+                model,
+                agent,
+                now,
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::NotFound(id.to_string()));
         }
         Ok(())
     }
@@ -500,6 +746,18 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Latest durable sequence for an aggregate, used by clients that only
+    /// want future events (no historical replay) when opening a session.
+    pub fn last_event_seq(&self, aggregate: &str) -> Result<u64> {
+        let db = self.db()?;
+        let seq: i64 = db.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM event WHERE aggregate_id = ?1",
+            params![aggregate],
+            |row| row.get(0),
+        )?;
+        Ok(seq as u64)
+    }
+
     // ---------------------------------------------------------------------- kv
 
     pub fn kv_get(&self, key: &str) -> Result<Option<Value>> {
@@ -677,6 +935,20 @@ const SESSION_COLUMNS: &str =
     "id, project_id, parent_id, slug, directory, title, version, share_url, cost,
     tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write,
     revert, agent, model, read_only, time_created, time_updated, time_archived";
+
+fn row_to_session_state(row: &Row<'_>) -> rusqlite::Result<SessionState> {
+    Ok(SessionState {
+        session_id: SessionId(row.get(0)?),
+        state: row.get(1)?,
+        attention: row.get(2)?,
+        since: row.get(3)?,
+        current_action: row.get(4)?,
+        last_outcome: row.get(5)?,
+        unread: row.get::<_, i64>(6)? != 0,
+        reviewed_at: row.get(7)?,
+        updated: row.get(8)?,
+    })
+}
 
 fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
     let model: Option<String> = row.get(16)?;

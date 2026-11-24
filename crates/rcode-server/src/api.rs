@@ -5,19 +5,22 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
+use futures::StreamExt;
 use rcode_agent::{ApprovalRequest, Approver, RunOptions};
 use rcode_auth::ConsoleClient;
+use rcode_schema::llm::{LlmEvent, LlmMessage, LlmRequest};
 use rcode_schema::{
     EventPayload, Message, MessageId, Part, PartData, PartId, Role, Session, SessionId,
-    RCODE_VERSION,
+    SessionState, RCODE_VERSION,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
-use crate::{AppState, PendingApprovals};
+use crate::{AppState, PendingApprovals, PendingPermission};
 
 pub struct ApiError {
     pub status: StatusCode,
@@ -80,9 +83,6 @@ impl From<crate::studio::StudioError> for ApiError {
         match error {
             crate::studio::StudioError::NotFound => Self::not_found(error.to_string()),
             crate::studio::StudioError::Invalid(message) => Self::bad_request(message),
-            crate::studio::StudioError::Studio(rcode_studio::StudioError::ConfirmationRequired) => {
-                Self::conflict("merge requires explicit confirmation")
-            }
             other => {
                 tracing::error!(%other, "studio error");
                 Self::new(StatusCode::INTERNAL_SERVER_ERROR, "studio error")
@@ -139,8 +139,10 @@ pub async fn openapi() -> Json<Value> {
             "/health": {"get": {"summary": "Health and version"}},
             "/api/project": {"get": {}, "post": {}},
             "/api/session": {"get": {}, "post": {}},
-            "/api/session/{id}": {"get": {}, "delete": {}},
+            "/api/session/{id}": {"get": {}, "delete": {}, "patch": {}},
             "/api/session/{id}/adopt": {"post": {}},
+            "/api/session/{id}/event-cursor": {"get": {}},
+            "/api/session/{id}/state": {"get": {}},
             "/api/session/{id}/message": {"get": {}, "post": {}},
             "/api/session/{id}/interrupt": {"post": {}},
             "/api/session/{id}/permission/{permissionID}": {"post": {}},
@@ -232,6 +234,22 @@ pub async fn create_session(
         );
     }
     state.store.create_session(&session)?;
+    let now = rcode_schema::now_ms();
+    state.store.set_session_state(
+        &session.id,
+        if session.read_only {
+            "read_only"
+        } else {
+            "idle"
+        },
+        "none",
+        now,
+        None,
+        None,
+        false,
+        None,
+        now,
+    )?;
     state.bus.publish(
         session.id.as_str(),
         EventPayload::SessionCreated {
@@ -246,6 +264,8 @@ pub async fn create_session(
 pub struct ListQuery {
     pub project_id: Option<String>,
     pub limit: Option<u32>,
+    /// `true` lists archived sessions instead of active ones.
+    pub archived: Option<bool>,
 }
 
 pub async fn list_sessions(
@@ -259,9 +279,11 @@ pub async fn list_sessions(
         ),
         None => None,
     };
-    let sessions = state
-        .store
-        .list_sessions(project.as_ref(), query.limit.unwrap_or(100).min(500))?;
+    let sessions = state.store.list_sessions_filtered(
+        project.as_ref(),
+        query.limit.unwrap_or(100).min(500),
+        query.archived.unwrap_or(false),
+    )?;
     Ok(Json(json!(sessions)))
 }
 
@@ -279,6 +301,309 @@ pub async fn get_session(
         .get_session(&id)?
         .ok_or_else(|| ApiError::not_found("session not found"))?;
     Ok(Json(json!(session)))
+}
+
+/// Current durable event sequence for a session. The UI opens the SSE stream
+/// with `after=<seq>` so historical permission/archive events are not replayed
+/// into a fresh view.
+pub async fn event_cursor(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let seq = state.store.last_event_seq(id.as_str())?;
+    Ok(Json(json!({ "seq": seq })))
+}
+
+/// Snapshot of live run state. Used when opening a session so a pending
+/// permission or an in-flight turn is visible immediately, without replaying
+/// unrelated historical events.
+pub async fn session_state(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let busy = state.runs.lock().await.contains_key(id.as_str());
+    let permission = {
+        let pending = state.pending.lock().await;
+        pending
+            .iter()
+            .find(|(_, request)| request.session_id == id.as_str())
+            .map(|(permission_id, request)| {
+                json!({
+                    "id": permission_id,
+                    "sessionID": request.session_id,
+                    "permission": request.permission,
+                    "pattern": request.pattern,
+                    "title": request.title,
+                })
+            })
+    };
+    let queued = state
+        .queue
+        .lock()
+        .await
+        .get(id.as_str())
+        .map(|queue| queue.len())
+        .unwrap_or(0);
+    let state = state
+        .store
+        .get_session_state(&id)?
+        .unwrap_or_else(|| SessionState::idle(id.clone(), rcode_schema::now_ms()));
+    Ok(Json(json!({
+        "busy": busy,
+        "permission": permission,
+        "queued": queued,
+        "state": state,
+    })))
+}
+
+fn publish_state_hint(state: &AppState, id: &str) {
+    let _ = state.bus.publish(
+        id,
+        EventPayload::SessionStatus {
+            session_id: SessionId(id.to_string()),
+            status: "idle".into(),
+        },
+    );
+}
+
+/// Cross-session attention queue. States are durable; live run/permission/queue
+/// information is overlaid so the inbox is correct even before the next write.
+pub async fn list_inbox(
+    State(state): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Json<Value>> {
+    let sessions = state.store.list_sessions_filtered(
+        None,
+        query.limit.unwrap_or(200).min(500),
+        query.archived.unwrap_or(false),
+    )?;
+    let pending = {
+        let guard = state.pending.lock().await;
+        guard
+            .iter()
+            .map(|(id, request)| {
+                (
+                    request.session_id.clone(),
+                    json!({
+                        "id": id,
+                        "sessionID": request.session_id,
+                        "permission": request.permission,
+                        "pattern": request.pattern,
+                        "title": request.title,
+                    }),
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let runs = state.runs.lock().await.clone();
+    let queues = state.queue.lock().await.clone();
+    let now = rcode_schema::now_ms();
+    let mut entries = Vec::with_capacity(sessions.len());
+    for session in sessions {
+        let mut state_row = state
+            .store
+            .get_session_state(&session.id)?
+            .unwrap_or_else(|| SessionState::idle(session.id.clone(), session.time_updated));
+        if session.read_only {
+            state_row.state = "read_only".into();
+            state_row.attention = "none".into();
+        } else if pending.contains_key(session.id.as_str()) {
+            state_row.state = "needs_approval".into();
+            state_row.attention = "needs_you".into();
+            if state_row.since == 0 {
+                state_row.since = session.time_updated;
+            }
+        } else if runs.contains_key(session.id.as_str())
+            && !matches!(state_row.state.as_str(), "needs_approval" | "needs_answer")
+        {
+            state_row.state = "working".into();
+            state_row.attention = "working".into();
+        }
+        let queued = queues
+            .get(session.id.as_str())
+            .map(|queue| queue.len() as u32)
+            .unwrap_or_else(|| state.store.count_queue_entries(&session.id).unwrap_or(0));
+        let project = state.store.get_project(&session.project_id)?;
+        entries.push(json!({
+            "session": session,
+            "project": project.map(|project| json!({
+                "id": project.id,
+                "name": project.name,
+                "worktree": project.worktree,
+            })),
+            "state": state_row,
+            "pending": pending.get(session.id.as_str()),
+            "queued": queued,
+            "now": now,
+        }));
+    }
+    entries.sort_by(|left, right| {
+        let rank = |value: &Value| match value["state"]["state"].as_str().unwrap_or("idle") {
+            "needs_approval" => 0,
+            "needs_answer" => 1,
+            "failed" => 2,
+            "working" => 3,
+            "done" => 4,
+            "reviewed" => 5,
+            "read_only" => 6,
+            "archived" => 8,
+            _ => 7,
+        };
+        let by_state = rank(left).cmp(&rank(right));
+        if by_state != std::cmp::Ordering::Equal {
+            return by_state;
+        }
+        let left_since = left["state"]["since"].as_i64().unwrap_or(0);
+        let right_since = right["state"]["since"].as_i64().unwrap_or(0);
+        match left["state"]["state"].as_str().unwrap_or("idle") {
+            "needs_approval" | "needs_answer" => left_since.cmp(&right_since),
+            _ => right_since.cmp(&left_since),
+        }
+    });
+    Ok(Json(Value::Array(entries)))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewBody {
+    #[serde(default)]
+    pub turn_id: Option<String>,
+}
+
+pub async fn mark_session_read(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let now = rcode_schema::now_ms();
+    let mut row = state
+        .store
+        .get_session_state(&id)?
+        .unwrap_or_else(|| SessionState::idle(id.clone(), now));
+    row.unread = false;
+    row.updated = now;
+    state.store.upsert_session_state(&row)?;
+    Ok(Json(json!(row)))
+}
+
+pub async fn mark_session_reviewed(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ReviewBody>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let now = rcode_schema::now_ms();
+    let mut row = state
+        .store
+        .get_session_state(&id)?
+        .unwrap_or_else(|| SessionState::idle(id.clone(), now));
+    row.state = "reviewed".into();
+    row.attention = "none".into();
+    row.unread = false;
+    row.reviewed_at = Some(now);
+    row.updated = now;
+    if body.turn_id.is_some() {
+        row.last_outcome = Some("reviewed".into());
+    }
+    state.store.upsert_session_state(&row)?;
+    Ok(Json(json!(row)))
+}
+
+fn prompt_json(prompt: &crate::QueuedPrompt) -> Value {
+    json!({
+        "id": prompt.id,
+        "texts": prompt.texts,
+        "model": prompt.model,
+        "agent": prompt.agent,
+        "steer": prompt.steer,
+        "status": "queued",
+    })
+}
+
+fn prompt_from_value(id: String, value: &Value) -> crate::QueuedPrompt {
+    let texts = value
+        .get("texts")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let model = value
+        .get("model")
+        .cloned()
+        .and_then(|model| serde_json::from_value(model).ok());
+    let agent = value
+        .get("agent")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let steer = value.get("steer").and_then(Value::as_bool).unwrap_or(false);
+    crate::QueuedPrompt {
+        id,
+        texts,
+        model,
+        agent,
+        steer,
+    }
+}
+
+pub async fn list_queue(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let entries = state.store.list_queue_entries(&id)?;
+    let items = entries
+        .into_iter()
+        .map(|(id, value, time_created)| {
+            let mut value = value;
+            if let Some(object) = value.as_object_mut() {
+                object.insert("id".into(), json!(id));
+                object.insert("timeCreated".into(), json!(time_created));
+            }
+            value
+        })
+        .collect::<Vec<_>>();
+    Ok(Json(Value::Array(items)))
+}
+
+pub async fn delete_queue(
+    State(state): State<AppState>,
+    Path((id, queue_id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    state.store.delete_queue_entry(&queue_id)?;
+    if let Some(queue) = state.queue.lock().await.get_mut(id.as_str()) {
+        queue.retain(|prompt| prompt.id != queue_id);
+    }
+    Ok(Json(json!({"deleted": true})))
+}
+
+pub async fn resume_queue(
+    State(state): State<AppState>,
+    Path((id, queue_id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let Some((_, value, _)) = state.store.get_queue_entry(&queue_id)? else {
+        return Err(ApiError::not_found("queue entry not found"));
+    };
+    let prompt = prompt_from_value(queue_id.clone(), &value);
+    if !prompt.texts.iter().any(|text| !text.trim().is_empty()) {
+        return Err(ApiError::bad_request("queue entry is empty"));
+    }
+    state.store.delete_queue_entry(&queue_id)?;
+    if let Some(queue) = state.queue.lock().await.get_mut(id.as_str()) {
+        queue.retain(|item| item.id != queue_id);
+    }
+    if !start_run(state.clone(), id.clone(), prompt).await {
+        return Err(ApiError::conflict("session is busy"));
+    }
+    Ok(Json(json!({"accepted": true})))
 }
 
 pub async fn delete_session(
@@ -300,6 +625,73 @@ pub async fn delete_session(
     Ok(Json(json!({"deleted": true})))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSession {
+    /// Empty / whitespace-only titles clear the title.
+    pub title: Option<String>,
+    /// `true` archives, `false` restores.
+    pub archived: Option<bool>,
+}
+
+/// Renames and archives a session. This is the only mutation path for
+/// presentation metadata; it never touches messages or run state.
+pub async fn update_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateSession>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let mut session = state
+        .store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::not_found("session not found"))?;
+    let now = rcode_schema::now_ms();
+    let mut changed = false;
+    if let Some(title) = body.title {
+        let trimmed = title.trim();
+        let value = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.chars().take(120).collect::<String>())
+        };
+        state
+            .store
+            .update_session_title(&id, value.as_deref(), now)?;
+        session.title = value;
+        changed = true;
+    }
+    if let Some(archived) = body.archived {
+        let value = archived.then_some(now);
+        state.store.update_session_archive(&id, value, now)?;
+        session.time_archived = value;
+        let mut row = state
+            .store
+            .get_session_state(&id)?
+            .unwrap_or_else(|| SessionState::idle(id.clone(), now));
+        if archived {
+            row.state = "archived".into();
+            row.attention = "none".into();
+        } else if row.state == "archived" {
+            row.state = "idle".into();
+            row.attention = "none".into();
+        }
+        row.updated = now;
+        state.store.upsert_session_state(&row)?;
+        changed = true;
+    }
+    if changed {
+        session.time_updated = now;
+        state.bus.publish(
+            id.as_str(),
+            EventPayload::SessionUpdated {
+                session: session.clone(),
+            },
+        )?;
+    }
+    Ok(Json(json!(session)))
+}
+
 /// Makes an imported OpenCode session writable. Explicit adoption only.
 pub async fn adopt_session(
     State(state): State<AppState>,
@@ -312,8 +704,20 @@ pub async fn adopt_session(
         .ok_or_else(|| ApiError::not_found("session not found"))?;
     if session.read_only {
         session.read_only = false;
-        session.time_updated = rcode_schema::now_ms();
+        let now = rcode_schema::now_ms();
+        session.time_updated = now;
         state.store.update_session(&session)?;
+        state.store.set_session_state(
+            &session.id,
+            "idle",
+            "none",
+            now,
+            None,
+            None,
+            false,
+            None,
+            now,
+        )?;
         state.bus.publish(
             id.as_str(),
             EventPayload::SessionUpdated {
@@ -349,6 +753,9 @@ pub struct SendMessage {
     pub parts: Vec<InputPart>,
     pub model: Option<String>,
     pub agent: Option<String>,
+    /// Studio attachments selected in the composer. They are consumed by this run.
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -373,7 +780,7 @@ pub async fn send_message(
             "session is read-only; adopt it before sending messages",
         ));
     }
-    let texts: Vec<String> = body
+    let mut texts: Vec<String> = body
         .parts
         .iter()
         .filter(|part| part.kind == "text")
@@ -382,6 +789,16 @@ pub async fn send_message(
         .collect();
     if texts.is_empty() {
         return Err(ApiError::bad_request("at least one text part is required"));
+    }
+    if !body.attachment_ids.is_empty() {
+        if let Some(block) = state
+            .studio
+            .consume_attachments(id.as_str(), &body.attachment_ids)
+            .await
+        {
+            texts[0].push_str("\n\n");
+            texts[0].push_str(&block);
+        }
     }
     let model = match body.model.as_deref() {
         Some(model) => Some(
@@ -392,11 +809,19 @@ pub async fn send_message(
     };
     let agent = body.agent.clone().or(session.agent.clone());
     let prompt = crate::QueuedPrompt {
+        id: format!("que_{}", ulid::Ulid::new()),
         texts,
         model,
         agent,
+        steer: false,
     };
     if state.runs.lock().await.contains_key(id.as_str()) {
+        state.store.put_queue_entry(
+            &prompt.id,
+            &id,
+            &prompt_json(&prompt),
+            rcode_schema::now_ms(),
+        )?;
         state
             .queue
             .lock()
@@ -407,6 +832,12 @@ pub async fn send_message(
         return Ok(Json(json!({"accepted": false, "queued": true})));
     }
     if !start_run(state.clone(), id.clone(), prompt.clone()).await {
+        state.store.put_queue_entry(
+            &prompt.id,
+            &id,
+            &prompt_json(&prompt),
+            rcode_schema::now_ms(),
+        )?;
         state
             .queue
             .lock()
@@ -417,6 +848,91 @@ pub async fn send_message(
         return Ok(Json(json!({"accepted": false, "queued": true})));
     }
     Ok(Json(json!({"accepted": true, "queued": false})))
+}
+
+/// Names a session with the free utility model, then falls back to the first
+/// prompt line (already written by `persist_prompt`) if the model is unavailable.
+fn schedule_title(state: AppState, session: Session, prompt: String) {
+    tokio::spawn(async move {
+        let model = {
+            let Ok(catalog) = state.catalog.read() else {
+                return;
+            };
+            match crate::models::free_model(&catalog) {
+                Some(model) => model,
+                None => return,
+            }
+        };
+        let Ok(adapter) = state.engine.factory.build(&model) else {
+            return;
+        };
+        let request = LlmRequest {
+            provider_id: model.provider_id.clone(),
+            model_id: model.model_id.clone(),
+            variant: model.variant.clone(),
+            system: Some(
+                "Name this coding session. Output only a title: 3 to 6 English words,                  no quotes, no punctuation at the end, no explanation."
+                    .into(),
+            ),
+            messages: vec![LlmMessage::user(prompt.chars().take(4000).collect::<String>())],
+            tools: Vec::new(),
+            temperature: Some(0.3),
+            max_tokens: Some(40),
+            reasoning: false,
+            session_id: Some(session.id.to_string()),
+            project_id: Some(session.project_id.to_string()),
+        };
+        let Ok(mut stream) = adapter
+            .stream(request, tokio_util::sync::CancellationToken::new())
+            .await
+        else {
+            return;
+        };
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            match event {
+                Ok(LlmEvent::TextDelta { text: delta }) => text.push_str(&delta),
+                Ok(LlmEvent::Finish { .. }) => break,
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
+        let title = sanitize_title(&text);
+        if title.is_empty() {
+            return;
+        }
+        let mut session = session;
+        let now = rcode_schema::now_ms();
+        if state
+            .store
+            .update_session_title(&session.id, Some(&title), now)
+            .is_ok()
+        {
+            session.title = Some(title.clone());
+            session.time_updated = now;
+            let _ = state.bus.publish(
+                session.id.as_str(),
+                EventPayload::SessionUpdated {
+                    session: session.clone(),
+                },
+            );
+            tracing::info!(session = %session.id, %title, "session title generated");
+        }
+    });
+}
+
+fn sanitize_title(raw: &str) -> String {
+    raw.replace(['`', '"'], "")
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches(|ch: char| ch == '\'' || ch == '.' || ch == ':' || ch == '-' || ch == '*')
+        .chars()
+        .take(60)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Spawns the next run without making `start_run`'s future recursively typed.
@@ -450,10 +966,81 @@ async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) 
             return false;
         }
     };
+    // Persist the explicit selection on the run that actually uses it. Doing
+    // this here avoids overwriting counters while another run is streaming.
+    let mut selection_changed = false;
+    if let Some(model) = prompt.model.clone() {
+        if session.model.as_ref() != Some(&model) {
+            session.model = Some(model);
+            selection_changed = true;
+        }
+    }
+    if let Some(agent) = prompt.agent.clone() {
+        if session.agent.as_deref() != Some(agent.as_str()) {
+            session.agent = Some(agent);
+            selection_changed = true;
+        }
+    }
+    if selection_changed {
+        let now = rcode_schema::now_ms();
+        session.time_updated = now;
+        let model = session
+            .model
+            .as_ref()
+            .and_then(|model| serde_json::to_string(model).ok());
+        if state
+            .store
+            .update_session_selection(&id, model.as_deref(), session.agent.as_deref(), now)
+            .is_ok()
+        {
+            let _ = state.bus.publish(
+                id.as_str(),
+                EventPayload::SessionUpdated {
+                    session: session.clone(),
+                },
+            );
+        }
+    }
+    let _ = state.store.delete_queue_entry(&prompt.id);
+    let started = rcode_schema::now_ms();
+    let _ = state.store.set_session_state(
+        &id,
+        "working",
+        "working",
+        started,
+        Some("starting"),
+        None,
+        false,
+        None,
+        started,
+    );
+    let needs_title = session.title.is_none();
     if let Err(error) = persist_prompt(&state, &mut session, &prompt.texts, &prompt.agent) {
         tracing::error!(%error, "cannot persist prompt");
         state.runs.lock().await.remove(id.as_str());
+        let now = rcode_schema::now_ms();
+        let _ = state.store.set_session_state(
+            &id,
+            "failed",
+            "needs_you",
+            now,
+            Some("could not persist prompt"),
+            Some("failed"),
+            true,
+            None,
+            now,
+        );
         return false;
+    }
+    if needs_title {
+        let title_prompt = prompt
+            .texts
+            .join("\n")
+            .split("<studio_attachments>")
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        schedule_title(state.clone(), session.clone(), title_prompt);
     }
     let mut options = RunOptions::new(id.clone());
     options.model = prompt.model;
@@ -461,6 +1048,7 @@ async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) 
     options.cancel = cancel;
     options.approver = Arc::new(ServerApprover {
         pending: state.pending.clone(),
+        store: state.store.clone(),
         timeout: Duration::from_secs(300),
     });
     let mut instructions = read_instructions(&session.directory).unwrap_or_default();
@@ -474,6 +1062,11 @@ async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) 
         instructions.push_str(&context);
     }
     options.instructions = (!instructions.trim().is_empty()).then_some(instructions);
+    options.never_ask = state
+        .config
+        .read()
+        .map(|config| config.never_ask_permissions)
+        .unwrap_or(false);
 
     let state_for_run = state.clone();
     let run_id = id.to_string();
@@ -486,6 +1079,7 @@ async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) 
         }
         let result = state_for_run.engine.run(options).await;
         let failed = result.is_err();
+        let interrupted = matches!(&result, Ok(outcome) if outcome.interrupted);
         if let Err(error) = &result {
             tracing::warn!(session = %run_id, %error, "agent run failed");
             let _ = state_for_run.bus.publish(
@@ -498,11 +1092,51 @@ async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) 
             );
         }
         state_for_run.runs.lock().await.remove(&run_id);
+        let now = rcode_schema::now_ms();
         if failed {
-            // Do not replay a failing prompt queue endlessly.
-            state_for_run.queue.lock().await.remove(&run_id);
+            let _ = state_for_run.store.set_session_state(
+                &SessionId(run_id.clone()),
+                "failed",
+                "needs_you",
+                now,
+                Some("run failed"),
+                Some("failed"),
+                true,
+                None,
+                now,
+            );
+            publish_state_hint(&state_for_run, &run_id);
+            // Keep the queue: a provider failure must not destroy queued work.
             return;
         }
+        if interrupted {
+            let _ = state_for_run.store.set_session_state(
+                &SessionId(run_id.clone()),
+                "done",
+                "done",
+                now,
+                Some("stopped"),
+                Some("stopped"),
+                true,
+                None,
+                now,
+            );
+            publish_state_hint(&state_for_run, &run_id);
+            // Stop pauses the queue; it does not clear or auto-start it.
+            return;
+        }
+        let _ = state_for_run.store.set_session_state(
+            &SessionId(run_id.clone()),
+            "done",
+            "done",
+            now,
+            Some("completed"),
+            Some("completed"),
+            true,
+            None,
+            now,
+        );
+        publish_state_hint(&state_for_run, &run_id);
         let next = {
             let mut queues = state_for_run.queue.lock().await;
             let next = queues.get_mut(&run_id).and_then(|queue| queue.pop_front());
@@ -533,9 +1167,13 @@ fn persist_prompt(
             .take(64)
             .collect();
         if !title.trim().is_empty() {
-            session.title = Some(title.trim().to_string());
-            session.time_updated = rcode_schema::now_ms();
-            state.store.update_session(session)?;
+            let value = title.trim().to_string();
+            let now = rcode_schema::now_ms();
+            state
+                .store
+                .update_session_title(&session.id, Some(&value), now)?;
+            session.title = Some(value);
+            session.time_updated = now;
             let _ = state.bus.publish(
                 session.id.as_str(),
                 EventPayload::SessionUpdated {
@@ -607,7 +1245,18 @@ pub async fn interrupt(
             true
         })
         .unwrap_or(false);
-    state.queue.lock().await.remove(id.as_str());
+    let now = rcode_schema::now_ms();
+    let _ = state.store.set_session_state(
+        &id,
+        if cancelled { "done" } else { "idle" },
+        if cancelled { "done" } else { "none" },
+        now,
+        Some("stopped"),
+        Some("stopped"),
+        cancelled,
+        None,
+        now,
+    );
     Ok(Json(json!({"interrupted": cancelled})))
 }
 
@@ -631,7 +1280,7 @@ pub async fn reply_permission(
     let Some(sender) = sender else {
         return Err(ApiError::not_found("no pending permission request"));
     };
-    let _ = sender.send(allow);
+    let _ = sender.sender.send(allow);
     Ok(Json(json!({"ok": true})))
 }
 
@@ -660,32 +1309,322 @@ pub async fn list_providers(State(state): State<AppState>) -> ApiResult<Json<Val
         .catalog
         .read()
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "catalog unavailable"))?;
-    Ok(Json(json!(catalog.models.providers)))
+    // `configured` means a credential exists (keyring/vault) or one of the
+    // provider's advertised environment variables is set in this process.
+    // Reading credential metadata does not touch the secret backend.
+    let configured: HashSet<String> = state
+        .credentials
+        .as_ref()
+        .and_then(|credentials| credentials.list().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|meta| meta.active)
+        .map(|meta| meta.integration_id)
+        .collect();
+    let providers: serde_json::Map<String, Value> = catalog
+        .models
+        .providers
+        .iter()
+        .map(|(id, provider)| {
+            let integration = provider
+                .integration_id
+                .clone()
+                .unwrap_or_else(|| provider.id.clone());
+            let env_ready = provider.env.iter().any(|key| {
+                std::env::var(key)
+                    .map(|value| !value.trim().is_empty())
+                    .unwrap_or(false)
+            });
+            (
+                id.clone(),
+                json!({
+                    "id": provider.id,
+                    "name": provider.name,
+                    "env": provider.env,
+                    "api": provider.api,
+                    "integrationId": provider.integration_id,
+                    "modelCount": provider.models.len(),
+                    "configured": env_ready || configured.contains(&integration),
+                    "envReady": env_ready,
+                }),
+            )
+        })
+        .collect();
+    Ok(Json(Value::Object(providers)))
 }
 
-pub async fn list_models(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelQuery {
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub tool_call: Option<bool>,
+}
+
+pub async fn list_models(
+    State(state): State<AppState>,
+    Query(query): Query<ModelQuery>,
+) -> ApiResult<Json<Value>> {
     let catalog = state
         .catalog
         .read()
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "catalog unavailable"))?;
-    let models: Vec<Value> = catalog
+    let needle = query
+        .q
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .filter(|value| !value.is_empty());
+    let limit = query.limit.unwrap_or(usize::MAX).clamp(1, 10_000);
+    let mut models: Vec<(String, String, rcode_schema::ModelInfo)> = catalog
         .flat_models()
         .into_iter()
+        .filter(|(provider_id, model_id, model)| {
+            if let Some(provider) = &query.provider {
+                if provider_id != provider {
+                    return false;
+                }
+            }
+            if query.tool_call == Some(true) && !model.tool_call {
+                return false;
+            }
+            if let Some(needle) = &needle {
+                let haystack = format!(
+                    "{provider_id} {model_id} {} {}",
+                    model.name,
+                    model.family.clone().unwrap_or_default()
+                )
+                .to_ascii_lowercase();
+                if !haystack.contains(needle) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    models.sort_by(|a, b| {
+        b.2.tool_call
+            .cmp(&a.2.tool_call)
+            .then_with(|| (&a.0, &a.1).cmp(&(&b.0, &b.1)))
+    });
+    let models: Vec<Value> = models
+        .into_iter()
+        .take(limit)
         .map(|(provider_id, model_id, model)| {
             json!({
                 "providerID": provider_id,
                 "modelID": model_id,
                 "name": model.name,
+                "family": model.family,
                 "reasoning": model.reasoning,
                 "toolCall": model.tool_call,
+                "attachment": model.attachment,
                 "context": model.limit.context,
                 "output": model.limit.output,
                 "cost": model.cost,
                 "variants": model.variants,
+                "status": model.status,
             })
         })
         .collect();
     Ok(Json(json!(models)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomProviderInput {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub base_url: String,
+    #[serde(default)]
+    pub protocol: Option<String>,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+pub async fn add_provider(
+    State(state): State<AppState>,
+    Json(body): Json<CustomProviderInput>,
+) -> ApiResult<Json<Value>> {
+    let id = body.id.trim().to_ascii_lowercase();
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err(ApiError::bad_request(
+            "provider id must use letters, digits, '-' or '_'",
+        ));
+    }
+    let base_url = body.base_url.trim().trim_end_matches('/').to_string();
+    if !(base_url.starts_with("https://") || base_url.starts_with("http://")) {
+        return Err(ApiError::bad_request("base URL must start with http(s)://"));
+    }
+    if body.models.is_empty() {
+        return Err(ApiError::bad_request("at least one model id is required"));
+    }
+    let protocol =
+        rcode_schema::Protocol::parse(body.protocol.as_deref().unwrap_or("chat-completions"))
+            .ok_or_else(|| ApiError::bad_request("unknown protocol"))?;
+    let mut provider = rcode_schema::config::ProviderConfig {
+        name: Some(body.name.unwrap_or_else(|| id.clone())),
+        base_url: Some(base_url.clone()),
+        api_key_env: Some(
+            body.api_key_env
+                .unwrap_or_else(|| format!("{}_API_KEY", id.to_ascii_uppercase())),
+        ),
+        ..Default::default()
+    };
+    for model_id in &body.models {
+        let model_id = model_id.trim();
+        if model_id.is_empty() {
+            continue;
+        }
+        provider.models.insert(
+            model_id.to_string(),
+            rcode_schema::ModelInfo {
+                id: model_id.to_string(),
+                name: model_id.to_string(),
+                api: Some(rcode_schema::model::ModelApi {
+                    id: model_id.to_string(),
+                    url: base_url.clone(),
+                    protocol,
+                    compatibility: None,
+                }),
+                ..Default::default()
+            },
+        );
+    }
+
+    if let Some(key) = body.api_key.filter(|value| !value.trim().is_empty()) {
+        if let Some(credentials) = &state.credentials {
+            let record = rcode_auth::CredentialRecord {
+                id: format!("{id}-{}", ulid::Ulid::new()),
+                integration_id: id.clone(),
+                label: format!(
+                    "{} API key",
+                    provider.name.clone().unwrap_or_else(|| id.clone())
+                ),
+                method_id: Some("key".into()),
+                active: true,
+                secret: rcode_auth::Secret {
+                    access_token: key,
+                    refresh_token: None,
+                    expires_at: None,
+                    org_id: None,
+                    org_name: None,
+                    server: None,
+                },
+            };
+            credentials
+                .save(&record)
+                .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        }
+    }
+
+    let config = {
+        let mut config = state
+            .config
+            .write()
+            .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "config unavailable"))?;
+        config.providers.insert(id.clone(), provider);
+        config.clone()
+    };
+    persist_config(&config)?;
+    if let Ok(mut catalog) = state.catalog.write() {
+        catalog.merge_config(&config);
+    }
+    Ok(Json(json!({"ok": true, "provider": id})))
+}
+
+pub async fn delete_provider(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let config = {
+        let mut config = state
+            .config
+            .write()
+            .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "config unavailable"))?;
+        config.providers.remove(&id);
+        config.clone()
+    };
+    persist_config(&config)?;
+    if let Ok(mut catalog) = state.catalog.write() {
+        catalog.models.providers.remove(&id);
+        catalog.merge_config(&config);
+    }
+    Ok(Json(json!({"removed": true})))
+}
+
+pub async fn refresh_models(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let config = state
+        .config
+        .read()
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "config unavailable"))?
+        .clone();
+    crate::models::refresh_catalog(state.catalog.clone(), state.store.clone(), config).await;
+    let count = state
+        .catalog
+        .read()
+        .map(|catalog| catalog.models.providers.len())
+        .unwrap_or(0);
+    Ok(Json(json!({"providers": count})))
+}
+
+fn persist_config(config: &rcode_schema::Config) -> ApiResult<()> {
+    let paths = rcode_core::Paths::discover();
+    let path = paths.global_config();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    }
+    let text = serde_json::to_string_pretty(config)
+        .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    std::fs::write(&path, text).map_err(|error| ApiError::bad_request(error.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateConfig {
+    #[serde(default)]
+    pub never_ask_permissions: Option<bool>,
+}
+
+pub async fn update_config(
+    State(state): State<AppState>,
+    Json(body): Json<UpdateConfig>,
+) -> ApiResult<Json<Value>> {
+    let config = {
+        let mut config = state
+            .config
+            .write()
+            .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "config unavailable"))?;
+        if let Some(value) = body.never_ask_permissions {
+            config.never_ask_permissions = value;
+        }
+        config.clone()
+    };
+    persist_config(&config)?;
+    Ok(Json(json!({
+        "ok": true,
+        "neverAskPermissions": config.never_ask_permissions,
+    })))
 }
 
 pub async fn get_config(State(state): State<AppState>) -> ApiResult<Json<Value>> {
@@ -742,6 +1681,7 @@ pub async fn usage(State(state): State<AppState>) -> ApiResult<Json<Value>> {
 pub async fn studio_start(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<crate::studio::StartStudio>,
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
@@ -749,7 +1689,20 @@ pub async fn studio_start(
         .store
         .get_session(&id)?
         .ok_or_else(|| ApiError::not_found("session not found"))?;
-    let info = state.studio.start(&session, body).await?;
+    let mut options = body;
+    // The R-Code repository previews its own built UI. Proxy its API back to
+    // this server so the nested app can boot instead of showing a JSON error.
+    let directory = std::path::Path::new(&session.directory);
+    if directory.join("crates/rcode-server").exists() && directory.join("ui/dist").exists() {
+        if let Some(host) = headers
+            .get(axum::http::header::HOST)
+            .and_then(|value| value.to_str().ok())
+        {
+            options.api_origin = Some(format!("http://{host}"));
+            options.api_token = Some(state.token.clone());
+        }
+    }
+    let info = state.studio.start(&session, options).await?;
     Ok(Json(json!(info)))
 }
 
@@ -759,6 +1712,14 @@ pub async fn studio_info(
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
     Ok(Json(json!(state.studio.info(id.as_str()).await?)))
+}
+
+pub async fn studio_preview_status(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    Ok(Json(json!(state.studio.preview_status(id.as_str()).await?)))
 }
 
 pub async fn studio_stop(
@@ -809,47 +1770,120 @@ pub async fn studio_annotations(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
-    Ok(Json(json!(state.studio.annotations(id.as_str()).await?)))
+    Ok(Json(json!(state.studio.attachments(id.as_str()).await?)))
 }
 
-pub async fn studio_diff(
+pub async fn studio_attachments(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
-    Ok(Json(json!(state.studio.diff(id.as_str()).await?)))
+    match state.studio.attachments(id.as_str()).await {
+        Ok(attachments) => Ok(Json(json!(attachments))),
+        // No Studio has been started for this session: there is nothing to
+        // attach yet, which is a valid empty state rather than an error.
+        Err(crate::studio::StudioError::NotFound) => Ok(Json(json!([]))),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub async fn studio_attach(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<crate::studio::AttachmentInput>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    Ok(Json(json!(
+        state.studio.add_attachment(id.as_str(), body).await?
+    )))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MergeInput {
-    #[serde(default)]
-    pub confirm: bool,
+pub struct AttachmentPatch {
+    pub body: String,
 }
 
-pub async fn studio_merge(
+pub async fn studio_update_attachment(
     State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<MergeInput>,
+    Path((id, attachment_id)): Path<(String, String)>,
+    Json(body): Json<AttachmentPatch>,
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
-    let changes = state.studio.merge(id.as_str(), body.confirm).await?;
-    Ok(Json(json!({"merged": body.confirm, "changes": changes})))
+    let attachment = state
+        .studio
+        .update_attachment(id.as_str(), &attachment_id, body.body)
+        .await?;
+    Ok(Json(json!(attachment)))
+}
+
+pub async fn studio_delete_attachment(
+    State(state): State<AppState>,
+    Path((id, attachment_id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let deleted = state
+        .studio
+        .delete_attachment(id.as_str(), &attachment_id)
+        .await?;
+    Ok(Json(json!({ "deleted": deleted })))
+}
+
+pub async fn studio_recrafter(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    Ok(Json(json!(state.studio.recrafter(id.as_str()).await?)))
 }
 
 /// Interactive approval: waits for the UI, defaults to deny on timeout.
 pub struct ServerApprover {
     pub pending: PendingApprovals,
+    pub store: Arc<rcode_storage::Store>,
     pub timeout: Duration,
 }
 
 #[async_trait]
 impl Approver for ServerApprover {
     async fn ask(&self, request: &ApprovalRequest) -> bool {
+        let now = rcode_schema::now_ms();
+        let _ = self.store.set_session_state(
+            &request.session_id,
+            "needs_approval",
+            "needs_you",
+            now,
+            Some("waiting for approval"),
+            None,
+            false,
+            None,
+            now,
+        );
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending.lock().await.insert(request.id.clone(), tx);
+        self.pending.lock().await.insert(
+            request.id.clone(),
+            PendingPermission {
+                session_id: request.session_id.to_string(),
+                permission: request.permission.clone(),
+                pattern: request.pattern.clone(),
+                title: request.title.clone(),
+                sender: tx,
+            },
+        );
         let result = tokio::time::timeout(self.timeout, rx).await;
         self.pending.lock().await.remove(&request.id);
+        let now = rcode_schema::now_ms();
+        let _ = self.store.set_session_state(
+            &request.session_id,
+            "working",
+            "working",
+            now,
+            Some("resuming after approval"),
+            None,
+            false,
+            None,
+            now,
+        );
         matches!(result, Ok(Ok(true)))
     }
 }
@@ -857,6 +1891,16 @@ impl Approver for ServerApprover {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_are_short_and_unquoted() {
+        assert_eq!(
+            sanitize_title("\"Fix the login flow.\""),
+            "Fix the login flow"
+        );
+        assert_eq!(sanitize_title("`Add dark mode`"), "Add dark mode");
+        assert_eq!(sanitize_title(""), "");
+    }
 
     #[test]
     fn reads_project_instructions_with_a_size_cap() {

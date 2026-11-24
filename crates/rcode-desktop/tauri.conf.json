@@ -1,12 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "R-Code",
+  "productName": "Kern",
   "version": "0.1.0",
   "identifier": "ai.rcode.desktop",
   "build": {
     "frontendDist": "./web"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [],
     "security": {
       "csp": null

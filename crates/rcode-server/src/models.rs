@@ -16,7 +16,11 @@ pub fn load_catalog() -> Catalog {
 }
 
 /// Refreshes a catalog with ETag caching in the local KV store.
-pub async fn refresh_catalog(catalog: Arc<RwLock<Catalog>>, store: Arc<Store>) {
+pub async fn refresh_catalog(
+    catalog: Arc<RwLock<Catalog>>,
+    store: Arc<Store>,
+    config: rcode_schema::Config,
+) {
     if std::env::var("RCODE_CATALOG_OFFLINE").is_ok() {
         return;
     }
@@ -35,7 +39,9 @@ pub async fn refresh_catalog(catalog: Arc<RwLock<Catalog>>, store: Arc<Store>) {
         Ok(catalog) => catalog.clone(),
         Err(_) => return,
     };
-    let etag = working
+    let mut incoming = Catalog::embedded();
+    incoming.etag = working.etag.clone();
+    let mut etag = incoming
         .refresh(
             &client,
             catalog::CATALOG_URL,
@@ -44,6 +50,21 @@ pub async fn refresh_catalog(catalog: Arc<RwLock<Catalog>>, store: Arc<Store>) {
                 .map(|(etag, body)| (etag.as_str(), body.as_str())),
         )
         .await;
+    if etag.is_none() || incoming.models.providers.len() < 20 {
+        // models.opencode.ai can be unavailable or serve a reduced catalog;
+        // models.dev is the public source with the full provider list
+        // (NVIDIA, Groq, xAI, OpenRouter, ...).
+        let mut fallback = Catalog::embedded();
+        let fallback_etag = fallback
+            .refresh(&client, catalog::MODELS_DEV_URL, None)
+            .await;
+        incoming.merge(fallback.models);
+        if etag.is_none() {
+            etag = fallback_etag;
+        }
+    }
+    working.merge(incoming.models);
+    working.merge_config(&config);
     if let Ok(mut guard) = catalog.write() {
         *guard = working.clone();
     }
@@ -54,6 +75,32 @@ pub async fn refresh_catalog(catalog: Arc<RwLock<Catalog>>, store: Arc<Store>) {
             &serde_json::json!({"etag": etag, "body": body}),
         );
     }
+}
+
+/// Picks a free model for utility work (session titles, commit messages).
+/// Prefers OpenCode Go's `beam-free`, then any model whose id contains `free`.
+pub fn free_model(catalog: &Catalog) -> Option<ModelRef> {
+    for (provider, model) in [("opencode-go", "beam-free"), ("opencode", "beam-free")] {
+        if catalog.model(provider, model).is_some() {
+            return Some(ModelRef {
+                provider_id: provider.into(),
+                model_id: model.into(),
+                variant: None,
+            });
+        }
+    }
+    for (provider_id, provider) in &catalog.models.providers {
+        for model_id in provider.models.keys() {
+            if model_id.to_ascii_lowercase().contains("free") {
+                return Some(ModelRef {
+                    provider_id: provider_id.clone(),
+                    model_id: model_id.clone(),
+                    variant: None,
+                });
+            }
+        }
+    }
+    None
 }
 
 /// Resolves catalog models and credentials into concrete provider adapters.
@@ -155,6 +202,14 @@ impl ModelFactory for CatalogModelFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_model_prefers_beam_free() {
+        let catalog = load_catalog();
+        let model = free_model(&catalog).expect("free model");
+        assert_eq!(model.provider_id, "opencode-go");
+        assert_eq!(model.model_id, "beam-free");
+    }
 
     #[test]
     fn unknown_model_is_actionable() {

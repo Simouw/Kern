@@ -21,7 +21,7 @@ pub use model::{
 };
 pub use permission::{PermissionAction, PermissionRule, PermissionRules};
 pub use project::Project;
-pub use session::Session;
+pub use session::{Session, SessionState};
 
 /// Generates an opaque prefixed identifier (`ses_01H...`).
 #[macro_export]

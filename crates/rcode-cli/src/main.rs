@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 #[command(
     name = "rcode",
     version,
-    about = "R-Code — a Rust coding agent compatible with OpenCode v2"
+    about = "Kern — a Rust coding agent compatible with OpenCode v2"
 )]
 struct Cli {
     /// Override the SQLite database path.
@@ -173,7 +173,7 @@ async fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Commands::Serve(args) => cmd_serve(args, store, config, paths, credentials).await,
         Commands::Run(args) => cmd_run(args, store, config, credentials).await,
-        Commands::Models { json } => cmd_models(json),
+        Commands::Models { json } => cmd_models(json, config).await,
         Commands::Auth { command } => cmd_auth(command, store, paths).await,
         Commands::Migrate(args) => cmd_migrate(args, store),
         Commands::Doctor => cmd_doctor(&paths, &database, &store, &config).await,
@@ -187,9 +187,12 @@ async fn engine(
     credentials: Option<Arc<CredentialManager>>,
     config: rcode_schema::Config,
     studio: Option<Arc<StudioManager>>,
-) -> Result<Arc<AgentEngine>> {
+) -> Result<(Arc<AgentEngine>, Arc<std::sync::RwLock<Catalog>>)> {
     let catalog = Arc::new(std::sync::RwLock::new(Catalog::embedded()));
-    let factory = Arc::new(CatalogModelFactory::new(catalog, credentials));
+    if let Ok(mut guard) = catalog.write() {
+        guard.merge_config(&config);
+    }
+    let factory = Arc::new(CatalogModelFactory::new(catalog.clone(), credentials));
     let mut tools = ToolRegistry::builtin();
     for (name, result) in rcode_mcp::register_tools(&mut tools, &config.mcp).await {
         match result {
@@ -199,14 +202,18 @@ async fn engine(
     }
     if let Some(studio) = &studio {
         rcode_server::studio_tools::register(&mut tools, studio.clone());
+        rcode_server::git_tools::register(&mut tools);
     }
-    Ok(Arc::new(AgentEngine::new(
-        store,
-        factory,
-        tools,
-        AgentRegistry::builtin(),
-        config,
-    )))
+    Ok((
+        Arc::new(AgentEngine::new(
+            store,
+            factory,
+            tools,
+            AgentRegistry::builtin(),
+            config,
+        )),
+        catalog,
+    ))
 }
 
 async fn cmd_serve(
@@ -224,20 +231,24 @@ async fn cmd_serve(
         );
     }
     let studio = Arc::new(StudioManager::new(paths.workspaces()));
-    let engine = engine(
+    let (engine, catalog) = engine(
         store.clone(),
         credentials.clone(),
         config.clone(),
         Some(studio.clone()),
     )
     .await?;
+    if let Ok(mut guard) = catalog.write() {
+        guard.merge_config(&config);
+    }
     let token = args.token.unwrap_or_else(generate_token);
     let ui = args.ui.or_else(|| {
         let default = PathBuf::from("ui/dist");
         default.exists().then_some(default)
     });
     let mut state = AppState::new(store.clone(), engine, token.clone())
-        .with_config(config)
+        .with_catalog_arc(catalog)
+        .with_config(config.clone())
         .with_credentials(credentials.clone().unwrap_or_else(|| {
             Arc::new(CredentialManager::new(
                 store.clone(),
@@ -252,14 +263,14 @@ async fn cmd_serve(
         let catalog = state.catalog.clone();
         let store_for_catalog = store.clone();
         tokio::spawn(async move {
-            refresh_catalog(catalog, store_for_catalog).await;
+            refresh_catalog(catalog, store_for_catalog, config).await;
         });
     }
 
     let listener = bind(&args.host, args.port).await?;
     let address = listener.local_addr()?;
     let url = format!("http://{address}/?token={token}");
-    println!("R-Code server: {url}");
+    println!("Kern server: {url}");
     println!("session token: {token}");
     if args.open {
         let _ = open::that(&url);
@@ -318,8 +329,10 @@ async fn cmd_run(
     store.create_session(&session)?;
     simulate_user_message(&store, &session, &args.prompt.join(" "))?;
 
-    let engine = engine(store.clone(), credentials, config, None).await?;
+    let never_ask = config.never_ask_permissions;
+    let (engine, _catalog) = engine(store.clone(), credentials, config, None).await?;
     let mut options = RunOptions::new(session.id.clone());
+    options.never_ask = never_ask;
     options.agent = Some(args.agent);
     options.model = session.model.clone();
     options.max_steps = args.max_steps;
@@ -387,8 +400,20 @@ fn simulate_user_message(store: &Store, session: &Session, text: &str) -> Result
     Ok(())
 }
 
-fn cmd_models(json: bool) -> Result<()> {
-    let catalog = Catalog::embedded();
+async fn cmd_models(json: bool, config: rcode_schema::Config) -> Result<()> {
+    let mut catalog = Catalog::embedded();
+    let client = reqwest::Client::new();
+    catalog
+        .refresh(&client, rcode_provider::catalog::CATALOG_URL, None)
+        .await;
+    if catalog.models.providers.len() < 20 {
+        let mut fallback = Catalog::embedded();
+        fallback
+            .refresh(&client, rcode_provider::catalog::MODELS_DEV_URL, None)
+            .await;
+        catalog.merge(fallback.models);
+    }
+    catalog.merge_config(&config);
     let mut models = catalog.flat_models();
     models.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     if json {
@@ -493,9 +518,6 @@ async fn cmd_auth(command: AuthCommands, store: Arc<Store>, paths: Paths) -> Res
             api_key,
             no_open,
         } => {
-            if provider != "opencode" {
-                bail!("only the `opencode` provider is implemented in this build");
-            }
             let server = server
                 .unwrap_or_else(|| rcode_provider::catalog::console::DEFAULT_SERVER.to_string());
             if let Some(key) = api_key {
@@ -509,13 +531,16 @@ async fn cmd_auth(command: AuthCommands, store: Arc<Store>, paths: Paths) -> Res
                 };
                 save_credential(
                     &manager,
-                    "opencode",
-                    "API key (service account)",
+                    &provider,
+                    &format!("{provider} API key"),
                     "key",
                     secret,
                 )?;
-                println!("OpenCode API key stored.");
+                println!("{provider} API key stored.");
                 return Ok(());
+            }
+            if provider != "opencode" {
+                bail!("provider `{provider}` needs --api-key (only opencode has a device flow)");
             }
             let client = ConsoleClient::new(server.clone());
             let code = client.request_device_code().await?;

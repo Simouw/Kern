@@ -16,6 +16,10 @@ pub struct Config {
     pub default_agent: Option<String>,
     #[serde(default)]
     pub permissions: PermissionRules,
+    /// Skip approval prompts for actions that would normally ask. Explicit deny
+    /// rules, path confinement and sensitive-file protections still apply.
+    #[serde(default)]
+    pub never_ask_permissions: bool,
     #[serde(default)]
     pub policies: PermissionRules,
     #[serde(default)]

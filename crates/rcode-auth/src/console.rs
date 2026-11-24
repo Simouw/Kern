@@ -36,7 +36,10 @@ pub enum ConsoleError {
 pub struct DeviceCode {
     pub device_code: String,
     pub user_code: String,
+    #[serde(default)]
     pub verification_uri_complete: String,
+    #[serde(default)]
+    pub verification_uri: String,
     pub expires_in: u64,
     pub interval: u64,
 }
@@ -158,7 +161,34 @@ impl ConsoleClient {
                 body,
             });
         }
-        serde_json::from_str(&body).map_err(|error| ConsoleError::Parse(error.to_string()))
+        let mut code: DeviceCode =
+            serde_json::from_str(&body).map_err(|error| ConsoleError::Parse(error.to_string()))?;
+        if code.verification_uri_complete.is_empty() {
+            code.verification_uri_complete = if code.verification_uri.is_empty() {
+                String::new()
+            } else {
+                format!("{}?user_code={}", code.verification_uri, code.user_code)
+            };
+        }
+        code.verification_uri_complete = self.absolute(&code.verification_uri_complete);
+        Ok(code)
+    }
+
+    fn absolute(&self, uri: &str) -> String {
+        if uri.starts_with("http://") || uri.starts_with("https://") {
+            return uri.to_string();
+        }
+        if uri.starts_with('/') {
+            if let Some((scheme, rest)) = self.server.split_once("://") {
+                let host = rest.split('/').next().unwrap_or(rest);
+                return format!("{scheme}://{host}{uri}");
+            }
+        }
+        format!(
+            "{}/{}",
+            self.server.trim_end_matches('/'),
+            uri.trim_start_matches('/')
+        )
     }
 
     pub async fn poll_device(&self, device_code: &str) -> Result<PollOutcome, ConsoleError> {
@@ -624,6 +654,19 @@ pub fn metadata(secret: &Secret, email: Option<&str>) -> BTreeMap<String, Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_verification_url_is_absolute() {
+        let client = ConsoleClient::default_server();
+        assert_eq!(
+            client.absolute("/console/device?user_code=ABCD"),
+            "https://opencode.ai/console/device?user_code=ABCD"
+        );
+        assert_eq!(
+            client.absolute("https://example.com/x"),
+            "https://example.com/x"
+        );
+    }
 
     #[test]
     fn parses_device_token_and_pending_errors() {

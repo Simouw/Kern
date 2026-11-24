@@ -191,10 +191,25 @@ fn is_sensitive(path: &Path) -> bool {
     {
         return true;
     }
-    text.ends_with(".env")
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    name.starts_with(".env")
+        || matches!(
+            name.as_str(),
+            ".npmrc"
+                | ".pypirc"
+                | ".netrc"
+                | ".git-credentials"
+                | "credentials"
+                | "credentials.json"
+                | "secrets.json"
+        )
         || text.contains("/.git/config")
-        || text.ends_with(".pem")
-        || text.ends_with(".key")
+        || [".pem", ".key", ".p12", ".pfx"]
+            .iter()
+            .any(|extension| name.ends_with(extension))
 }
 
 #[cfg(test)]
@@ -229,6 +244,8 @@ mod tests {
         let outside = tempfile::tempdir().expect("outside");
         std::fs::write(outside.path().join("secret"), "no").expect("secret");
         std::fs::write(dir.path().join(".env"), "TOKEN=1").expect("env");
+        std::fs::write(dir.path().join(".env.local"), "TOKEN=1").expect("env local");
+        std::fs::write(dir.path().join(".npmrc"), "//registry/:_authToken=x").expect("npmrc");
         let engine = engine(dir.path());
 
         assert!(matches!(
@@ -241,6 +258,14 @@ mod tests {
         ));
         assert!(matches!(
             engine.resolve(Path::new(".env")),
+            Err(PathEscape::Sensitive(_))
+        ));
+        assert!(matches!(
+            engine.resolve(Path::new(".env.local")),
+            Err(PathEscape::Sensitive(_))
+        ));
+        assert!(matches!(
+            engine.resolve(Path::new(".npmrc")),
             Err(PathEscape::Sensitive(_))
         ));
         assert_eq!(engine.evaluate("read", ".env"), Decision::Deny);

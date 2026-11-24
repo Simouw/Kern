@@ -182,6 +182,37 @@ async fn health_is_public_and_api_requires_a_token() {
 }
 
 #[tokio::test]
+async fn query_token_is_accepted_only_for_sse() {
+    let fixture = fixture();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/session?token={}", fixture.token),
+            None,
+            None,
+        ))
+        .await
+        .expect("session with query token");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/event?token={}", fixture.token),
+            None,
+            None,
+        ))
+        .await
+        .expect("event stream with query token");
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn session_crud_and_timeline() {
     let fixture = fixture();
     let directory = fixture._dir.path().to_string_lossy().to_string();
@@ -286,6 +317,140 @@ async fn session_crud_and_timeline() {
 }
 
 #[tokio::test]
+async fn session_can_be_renamed_archived_and_restored() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory})),
+        ))
+        .await
+        .expect("create");
+    let session = body_json(response).await;
+    let id = session["id"].as_str().expect("id").to_string();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/api/session/{id}"),
+            Some(&fixture.token),
+            Some(json!({"title": "  Better title  "})),
+        ))
+        .await
+        .expect("rename");
+    assert_eq!(response.status(), StatusCode::OK);
+    let renamed = body_json(response).await;
+    assert_eq!(renamed["title"], "Better title");
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/api/session/{id}"),
+            Some(&fixture.token),
+            Some(json!({"archived": true})),
+        ))
+        .await
+        .expect("archive");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(body_json(response).await["timeArchived"].is_number());
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request("GET", "/api/session", Some(&fixture.token), None))
+        .await
+        .expect("active list");
+    let active = body_json(response).await;
+    assert!(!active.to_string().contains(&id));
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/api/session?archived=true",
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("archived list");
+    let archived = body_json(response).await;
+    assert!(archived.to_string().contains(&id));
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/api/session/{id}"),
+            Some(&fixture.token),
+            Some(json!({"archived": false})),
+        ))
+        .await
+        .expect("restore");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(body_json(response).await["timeArchived"].is_null());
+}
+
+#[tokio::test]
+async fn event_cursor_returns_a_durable_sequence() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory})),
+        ))
+        .await
+        .expect("create");
+    let session = body_json(response).await;
+    let id = session["id"].as_str().expect("id").to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/session/{id}/event-cursor"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("cursor");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(body_json(response).await["seq"].is_number());
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/session/{id}/state"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("state");
+    assert_eq!(response.status(), StatusCode::OK);
+    let state = body_json(response).await;
+    assert_eq!(state["busy"], false);
+    assert_eq!(state["queued"], 0);
+    assert!(state["permission"].is_null());
+}
+
+#[tokio::test]
 async fn no_public_mcp_or_prompt_routes() {
     let fixture = fixture();
     for route in [
@@ -368,7 +533,7 @@ async fn read_only_sessions_cannot_receive_messages_until_adopted() {
 }
 
 #[tokio::test]
-async fn studio_flow_copies_previews_annotates_diffs_and_merges() {
+async fn studio_flow_serves_the_real_project_and_manages_attachments() {
     let fixture = fixture();
     std::fs::write(
         fixture._dir.path().join("index.html"),
@@ -407,8 +572,8 @@ async fn studio_flow_copies_previews_annotates_diffs_and_merges() {
     let info = body_json(response).await;
     let workspace = std::path::PathBuf::from(info["workspace"].as_str().expect("workspace"));
     let preview_url = info["previewUrl"].as_str().expect("preview").to_string();
+    assert_eq!(workspace, fixture._dir.path());
     assert!(workspace.join("app.txt").exists());
-    assert!(!workspace.join(".git").exists());
 
     let preview = reqwest::get(&preview_url).await.expect("preview");
     assert_eq!(preview.status(), StatusCode::OK);
@@ -460,51 +625,51 @@ async fn studio_flow_copies_previews_annotates_diffs_and_merges() {
         .expect("annotations");
     let annotations = body_json(response).await;
     assert_eq!(annotations.as_array().expect("array").len(), 1);
+    let attachment_id = annotations[0]["id"].as_str().expect("attachment id");
 
-    std::fs::write(workspace.join("app.txt"), "studio change\n").expect("edit");
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/api/studio/{id}/attachment/{attachment_id}"),
+            Some(&fixture.token),
+            Some(json!({"body": "Make the hero much larger"})),
+        ))
+        .await
+        .expect("edit attachment");
+    assert_eq!(response.status(), StatusCode::OK);
+    let edited = body_json(response).await;
+    assert_eq!(edited["body"], "Make the hero much larger");
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "DELETE",
+            &format!("/api/studio/{id}/attachment/{attachment_id}"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("delete attachment");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["deleted"], true);
+
     let response = fixture
         .app
         .clone()
         .oneshot(request(
             "GET",
-            &format!("/api/studio/{id}/diff"),
+            &format!("/api/studio/{id}/recrafter"),
             Some(&fixture.token),
             None,
         ))
         .await
-        .expect("diff");
-    let changes = body_json(response).await;
-    assert!(changes.to_string().contains("studio change"));
-
-    let response = fixture
-        .app
-        .clone()
-        .oneshot(request(
-            "POST",
-            &format!("/api/studio/{id}/merge"),
-            Some(&fixture.token),
-            Some(json!({"confirm": false})),
-        ))
-        .await
-        .expect("merge refused");
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-
-    let response = fixture
-        .app
-        .clone()
-        .oneshot(request(
-            "POST",
-            &format!("/api/studio/{id}/merge"),
-            Some(&fixture.token),
-            Some(json!({"confirm": true})),
-        ))
-        .await
-        .expect("merge");
+        .expect("recrafter");
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        std::fs::read_to_string(fixture._dir.path().join("app.txt")).expect("read"),
-        "studio change\n"
-    );
+    let report = body_json(response).await;
+    assert!(report["sourceFiles"].as_u64().unwrap_or(0) >= 1);
 }
 
 #[tokio::test]
@@ -569,7 +734,13 @@ async fn messages_received_while_busy_are_queued_and_drained() {
         .get_session(&SessionId(id))
         .expect("session")
         .expect("some");
-    assert_eq!(session.title.as_deref(), Some("first"));
+    assert!(
+        session
+            .title
+            .as_deref()
+            .is_some_and(|title| !title.trim().is_empty()),
+        "a session title should be set from the first prompt or the title model"
+    );
 }
 
 #[tokio::test]
@@ -621,4 +792,216 @@ async fn api_keys_can_be_stored_and_listed_without_exposing_secrets() {
         .expect("logout");
     let result = body_json(response).await;
     assert_eq!(result["removed"], 1);
+}
+
+#[tokio::test]
+async fn git_api_reports_status_stages_and_commits() {
+    let fixture = fixture();
+    let dir = fixture._dir.path();
+    let run = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .expect("git");
+    };
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("hello.txt"), "one\n").expect("file");
+    run(&["add", "hello.txt"]);
+    run(&["commit", "-q", "-m", "initial"]);
+    std::fs::write(dir.join("hello.txt"), "two\n").expect("edit");
+    std::fs::write(dir.join("new.txt"), "new\n").expect("new");
+
+    let path = dir.to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/git/status?path={path}"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("status");
+    assert_eq!(response.status(), StatusCode::OK);
+    let status = body_json(response).await;
+    assert_eq!(status["branch"], "main");
+    assert!(status["counts"]["unstaged"].as_u64().unwrap_or(0) >= 1);
+    assert!(status["counts"]["untracked"].as_u64().unwrap_or(0) >= 1);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/git/stage",
+            Some(&fixture.token),
+            Some(json!({"path": path, "files": ["hello.txt", "new.txt"]})),
+        ))
+        .await
+        .expect("stage");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/git/commit",
+            Some(&fixture.token),
+            Some(json!({"path": path, "message": "feat: add hello"})),
+        ))
+        .await
+        .expect("commit");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/git/log?path={path}&limit=5"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("log");
+    let log = body_json(response).await;
+    assert_eq!(log[0]["subject"], "feat: add hello");
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/api/github/status",
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("github status");
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn model_catalog_can_be_searched_and_providers_are_summarised() {
+    let fixture = fixture();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/api/model?q=claude&limit=5",
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("models");
+    assert_eq!(response.status(), StatusCode::OK);
+    let models = body_json(response).await;
+    let list = models.as_array().expect("array");
+    assert!(!list.is_empty());
+    assert!(list.iter().all(|model| {
+        format!(
+            "{}/{} {}",
+            model["providerID"].as_str().unwrap_or(""),
+            model["modelID"].as_str().unwrap_or(""),
+            model["name"].as_str().unwrap_or("")
+        )
+        .to_lowercase()
+        .contains("claude")
+    }));
+    assert!(list.len() <= 5);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request("GET", "/api/provider", Some(&fixture.token), None))
+        .await
+        .expect("providers");
+    let providers = body_json(response).await;
+    assert!(providers["anthropic"]["modelCount"].as_u64().unwrap_or(0) >= 1);
+}
+
+#[tokio::test]
+async fn inbox_reports_done_and_reviewed_states() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory, "title": "Inbox test"})),
+        ))
+        .await
+        .expect("create");
+    let session = body_json(response).await;
+    let id = session["id"].as_str().expect("id").to_string();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/message"),
+            Some(&fixture.token),
+            Some(json!({"parts": [{"type": "text", "text": "hello"}], "model": "fake/echo"})),
+        ))
+        .await
+        .expect("message");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let session_id = SessionId(id.clone());
+    for _ in 0..200 {
+        let state = fixture
+            .state
+            .store
+            .get_session_state(&session_id)
+            .expect("state");
+        if state.as_ref().map(|row| row.state.as_str()) == Some("done") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request("GET", "/api/inbox", Some(&fixture.token), None))
+        .await
+        .expect("inbox");
+    assert_eq!(response.status(), StatusCode::OK);
+    let inbox = body_json(response).await;
+    let entry = inbox
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|entry| entry["session"]["id"] == id)
+        .expect("inbox entry");
+    assert_eq!(entry["state"]["state"], "done");
+    assert_eq!(entry["state"]["unread"], true);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/reviewed"),
+            Some(&fixture.token),
+            Some(json!({"turnId": "turn-1"})),
+        ))
+        .await
+        .expect("review");
+    assert_eq!(response.status(), StatusCode::OK);
+    let reviewed = body_json(response).await;
+    assert_eq!(reviewed["state"], "reviewed");
+    assert_eq!(reviewed["unread"], false);
 }

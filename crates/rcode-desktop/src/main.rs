@@ -41,20 +41,21 @@ fn main() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::External(target.clone()),
             )
-            .title("R-Code")
+            .title("Kern")
             .inner_size(1440.0, 900.0)
             .min_inner_size(960.0, 640.0)
             .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("failed to run the R-Code desktop shell");
+        .expect("failed to run the Kern desktop shell");
 }
 
 /// Starts the embedded server on a random loopback port and returns its URL
@@ -70,7 +71,10 @@ fn start() -> Result<String> {
     let backend = credential_backend(&paths);
     let credentials = Arc::new(CredentialManager::new(store.clone(), backend));
     let catalog = Arc::new(RwLock::new(Catalog::embedded()));
-    let factory = Arc::new(CatalogModelFactory::new(catalog, Some(credentials.clone())));
+    let factory = Arc::new(CatalogModelFactory::new(
+        catalog.clone(),
+        Some(credentials.clone()),
+    ));
     let studio = Arc::new(StudioManager::new(paths.workspaces()));
     let token = generate_token();
     let token_for_state = token.clone();
@@ -85,6 +89,7 @@ fn start() -> Result<String> {
             }
         }
         rcode_server::studio_tools::register(&mut tools, studio.clone());
+        rcode_server::git_tools::register(&mut tools);
         let engine = Arc::new(rcode_agent::AgentEngine::new(
             store.clone(),
             factory,
@@ -92,10 +97,15 @@ fn start() -> Result<String> {
             AgentRegistry::builtin(),
             config.clone(),
         ));
-        let state = AppState::new(store, engine, token_for_state)
-            .with_config(config)
+        if let Ok(mut guard) = catalog.write() {
+            guard.merge_config(&config);
+        }
+        let state = AppState::new(store.clone(), engine, token_for_state)
+            .with_catalog_arc(catalog.clone())
+            .with_config(config.clone())
             .with_credentials(credentials)
             .with_studio_arc(studio);
+        tokio::spawn(rcode_server::refresh_catalog(catalog, store, config));
         let listener = bind("127.0.0.1", 0).await?;
         let address = listener.local_addr()?;
         tracing::info!(%address, "embedded server listening");

@@ -9,3 +9,12 @@
 .rcode-backup
 .env
 .DS_Store
+
+# local agent/runtime state
+.rcode/
+
+# unrelated local UI experiment (kept out of the product tree)
+/omui
+
+# release artifacts (attach to the GitLab release, do not commit)
+/dist
