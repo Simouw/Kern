@@ -35,7 +35,7 @@ binary remains `rcode`.
   Studio, mobile tab bar and onboarding.
 - Tauri desktop shell with one embedded server and no Node runtime.
 - CLI: `serve`, `run`, `models`, `auth`, `migrate`, `doctor`, `usage`, `mcp`.
-- 100 Rust tests across 32 suites, including API, provider streaming, permissions,
+- 101 Rust tests across 32 suites, including API, provider streaming, permissions,
   security, Git, Studio, MCP and storage.
 - CI gates: `cargo fmt`, `cargo clippy -D warnings`, Rust tests, TypeScript
   typecheck and production UI build.
