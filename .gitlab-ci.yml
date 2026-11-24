@@ -1,0 +1,31 @@
+stages:
+  - check
+
+default:
+  interruptible: true
+  cache:
+    key: "$CI_COMMIT_REF_SLUG"
+    paths:
+      - target/
+      - ui/node_modules/
+
+rust:
+  stage: check
+  image: rust:1.88-bookworm
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf pkg-config
+    - rustup component add rustfmt clippy
+  script:
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets -- -D warnings
+    - cargo test --workspace
+
+ui:
+  stage: check
+  image: node:22-bookworm
+  script:
+    - cd ui
+    - npm ci
+    - npm run typecheck
+    - npm run build
