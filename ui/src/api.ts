@@ -74,6 +74,7 @@ export type Part = {
   cost?: number;
   tokens?: { input: number; output: number };
   hash?: string;
+  files?: string[];
   path?: string;
   timeStart?: number;
   timeEnd?: number;
@@ -240,6 +241,16 @@ export const api = {
     request<{ accepted: boolean; messageId: string }>(`/api/session/${id}/message/${messageId}/retry`, {
       method: "POST",
       body: JSON.stringify({}),
+    }),
+  snapshotDiff: (id: string, messageId: string) =>
+    request<{ added: number; modified: number; deleted: number; files: { path: string; status: string }[] }>(
+      `/api/session/${id}/snapshot/diff`,
+      { method: "POST", body: JSON.stringify({ messageId }) },
+    ),
+  revertSnapshot: (id: string, messageId: string) =>
+    request<{ ok: boolean; restored: number; removed: number }>(`/api/session/${id}/revert`, {
+      method: "POST",
+      body: JSON.stringify({ messageId }),
     }),
   branchMessage: (id: string, messageId: string) =>
     request<Session>(`/api/session/${id}/message/${messageId}/branch`, {

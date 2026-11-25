@@ -645,6 +645,38 @@ export async function retryMessage(messageId: string) {
   }
 }
 
+export async function revertSnapshot(messageId: string) {
+  const session = current();
+  if (!session) return;
+  try {
+    const diff = await api.snapshotDiff(session.id, messageId);
+    const total = diff.added + diff.modified + diff.deleted;
+    if (total === 0) {
+      notify("The workspace already matches this checkpoint.", { tone: "info", timeout: 1800 });
+      return;
+    }
+    const files = diff.files
+      .slice(0, 8)
+      .map((entry) => `${entry.status}: ${entry.path}`)
+      .join("\n");
+    const confirmed = await confirmDialog({
+      title: "Revert files to this checkpoint?",
+      message: `${diff.modified} modified, ${diff.deleted} deleted, ${diff.added} added.\n\n${files}${diff.files.length > 8 ? "\n…" : ""}\n\nThe chat history is kept.`,
+      confirmLabel: "Revert files",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    const result = await api.revertSnapshot(session.id, messageId);
+    await refreshTimeline(session.id);
+    notify(`Files reverted: ${result.restored} restored, ${result.removed} removed.`, {
+      tone: "success",
+      timeout: 2200,
+    });
+  } catch (cause) {
+    setError(String(cause));
+  }
+}
+
 export async function branchMessage(messageId: string) {
   const session = current();
   if (!session) return;

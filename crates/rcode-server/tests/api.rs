@@ -1207,6 +1207,99 @@ async fn a_specific_message_can_be_branched() {
 }
 
 #[tokio::test]
+async fn a_turn_checkpoint_can_be_diffed_and_reverted() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    std::fs::write(fixture._dir.path().join("note.txt"), "before").expect("note");
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let id = session["id"].as_str().expect("id").to_string();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/message"),
+            Some(&fixture.token),
+            Some(json!({
+                "parts": [{"type": "text", "text": "change something"}],
+                "model": "fake/echo"
+            })),
+        ))
+        .await
+        .expect("send");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let messages = fixture
+        .state
+        .store
+        .list_messages(&SessionId(id.clone()))
+        .expect("messages");
+    let user = messages
+        .iter()
+        .find(|message| message.role == Role::User)
+        .expect("user");
+    let snapshot = fixture
+        .state
+        .store
+        .list_parts(&user.id)
+        .expect("parts")
+        .into_iter()
+        .find(|part| matches!(part.data, PartData::Snapshot { .. }))
+        .expect("snapshot part");
+    let message_id = user.id.to_string();
+
+    std::fs::write(fixture._dir.path().join("note.txt"), "after").expect("write");
+    std::fs::write(fixture._dir.path().join("new.txt"), "new").expect("write");
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/snapshot/diff"),
+            Some(&fixture.token),
+            Some(json!({"messageId": message_id})),
+        ))
+        .await
+        .expect("diff");
+    assert_eq!(response.status(), StatusCode::OK);
+    let diff = body_json(response).await;
+    assert_eq!(diff["modified"], 1);
+    assert_eq!(diff["added"], 1);
+    assert!(matches!(snapshot.data, PartData::Snapshot { .. }));
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/revert"),
+            Some(&fixture.token),
+            Some(json!({"messageId": user.id.to_string()})),
+        ))
+        .await
+        .expect("revert");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(fixture._dir.path().join("note.txt")).expect("read"),
+        "before"
+    );
+    assert!(!fixture._dir.path().join("new.txt").exists());
+}
+
+#[tokio::test]
 async fn api_keys_can_be_stored_and_listed_without_exposing_secrets() {
     let fixture = fixture();
     let response = fixture

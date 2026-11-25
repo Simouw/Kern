@@ -4,6 +4,39 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-11-25
+
+Workspace safety release. Every run now gets a content-addressed checkpoint and
+files can be reviewed and reverted from the chat.
+
+### Added
+
+- Automatic workspace checkpoint before every agent run.
+- Content-addressed blobs + JSON manifest for exact file restoration.
+- `POST /api/session/{id}/snapshot/diff` to preview added, modified and deleted files.
+- `POST /api/session/{id}/revert` to restore files from a checkpoint.
+- “Revert files to this checkpoint” action on user turns, with a confirmation
+  dialog listing the affected files.
+- New files created after the checkpoint are removed on revert.
+- Excluded build/cache directories (`.git`, `node_modules`, `target`, `vendor`,
+  `dist`, `build`, `out`, caches, virtualenvs, `__pycache__`).
+- Safety caps: 20,000 files, 2 MiB per file, 256 MiB total; oversized workspaces
+  continue without a checkpoint instead of producing a partial snapshot.
+
+### Changed
+
+- `persist_prompt` now returns the persisted message so the checkpoint can be
+  attached to the exact user turn.
+- Restores file permissions on Unix.
+
+### Known limitations
+
+- Checkpoints are skipped for workspaces above the safety caps; no partial revert
+  is offered in that case.
+- Build/cache directories are excluded from checkpoints by design.
+- No MCP OAuth, subagents, LSP, terminal, plugin runtime or Studio missions.
+- GitLab CI jobs remain blocked by account identity verification.
+
 ## [0.3.0] — 2026-11-25
 
 Conversation control release. Every item in this lot is complete and covered by

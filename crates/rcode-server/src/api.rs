@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+use crate::snapshot;
 use crate::{AppState, PendingApprovals, PendingPermission};
 
 pub struct ApiError {
@@ -1415,29 +1416,93 @@ async fn start_run_with(
         started,
     );
     let needs_title = persist && session.title.is_none();
+    let mut user_message = None;
     if persist {
-        if let Err(error) = persist_prompt(
+        match persist_prompt(
             &state,
             &mut session,
             &prompt.texts,
             &prompt.images,
             &prompt.agent,
         ) {
-            tracing::error!(%error, "cannot persist prompt");
-            state.runs.lock().await.remove(id.as_str());
-            let now = rcode_schema::now_ms();
-            let _ = state.store.set_session_state(
-                &id,
-                "failed",
-                "needs_you",
-                now,
-                Some("could not persist prompt"),
-                Some("failed"),
-                true,
-                None,
-                now,
-            );
-            return false;
+            Ok(message) => user_message = Some(message),
+            Err(error) => {
+                tracing::error!(%error, "cannot persist prompt");
+                state.runs.lock().await.remove(id.as_str());
+                let now = rcode_schema::now_ms();
+                let _ = state.store.set_session_state(
+                    &id,
+                    "failed",
+                    "needs_you",
+                    now,
+                    Some("could not persist prompt"),
+                    Some("failed"),
+                    true,
+                    None,
+                    now,
+                );
+                return false;
+            }
+        }
+    }
+    let studio_workspace = state.studio.workspace(id.as_str()).await;
+    let snapshot_root = studio_workspace
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from(&session.directory));
+    let store_for_snapshot = state.store.clone();
+    let root_for_snapshot = snapshot_root.clone();
+    let snapshot = tokio::task::spawn_blocking(move || {
+        snapshot::capture(&store_for_snapshot, &root_for_snapshot)
+    })
+    .await
+    .ok()
+    .and_then(|result| match result {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::warn!(%error, "workspace snapshot unavailable");
+            None
+        }
+    });
+    if let Some(snapshot) = snapshot {
+        let target = user_message.or_else(|| {
+            state
+                .store
+                .list_messages(&id)
+                .ok()?
+                .into_iter()
+                .rev()
+                .find(|message| message.role == Role::User)
+        });
+        if let Some(message) = target {
+            let ordinal = state
+                .store
+                .list_parts(&message.id)
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .map(|part| part.ordinal)
+                        .max()
+                        .map(|value| value + 1)
+                        .unwrap_or(0)
+                })
+                .unwrap_or(0);
+            let part = Part {
+                id: PartId::new(),
+                message_id: message.id.clone(),
+                session_id: id.clone(),
+                ordinal,
+                data: PartData::Snapshot {
+                    hash: snapshot.hash,
+                    files: snapshot.files,
+                },
+                time_created: rcode_schema::now_ms(),
+                time_updated: rcode_schema::now_ms(),
+            };
+            if state.store.put_part(&part).is_ok() {
+                let _ = state
+                    .bus
+                    .publish(id.as_str(), EventPayload::PartCreated { part });
+            }
         }
     }
     if needs_title {
@@ -1460,7 +1525,7 @@ async fn start_run_with(
         timeout: Duration::from_secs(300),
     });
     let mut instructions = read_instructions(&session.directory).unwrap_or_default();
-    if let Some(workspace) = state.studio.workspace(id.as_str()).await {
+    if let Some(workspace) = studio_workspace {
         options.workspace = Some(workspace);
     }
     if let Some(context) = state.studio.model_context(id.as_str()).await {
@@ -1566,7 +1631,7 @@ fn persist_prompt(
     texts: &[String],
     images: &[crate::PromptImage],
     agent: &Option<String>,
-) -> Result<(), rcode_storage::Error> {
+) -> Result<Message, rcode_storage::Error> {
     if session.title.is_none() {
         let title: String = texts
             .first()
@@ -1646,7 +1711,7 @@ fn persist_prompt(
             .bus
             .publish(session.id.as_str(), EventPayload::PartCreated { part });
     }
-    Ok(())
+    Ok(message)
 }
 
 fn read_instructions(directory: &str) -> Option<String> {
@@ -1659,6 +1724,85 @@ fn read_instructions(directory: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotInput {
+    pub message_id: String,
+}
+
+fn snapshot_of(
+    state: &AppState,
+    session: &SessionId,
+    message_id: &str,
+) -> ApiResult<(String, Vec<String>)> {
+    let message_id = rcode_schema::MessageId::parse(message_id)
+        .ok_or_else(|| ApiError::bad_request("invalid message id"))?;
+    let parts = state.store.list_parts(&message_id)?;
+    let part = parts
+        .iter()
+        .find(|part| part.session_id == *session && matches!(part.data, PartData::Snapshot { .. }))
+        .ok_or_else(|| ApiError::not_found("no checkpoint for this message"))?;
+    match &part.data {
+        PartData::Snapshot { hash, files } => Ok((hash.clone(), files.clone())),
+        _ => Err(ApiError::not_found("no checkpoint for this message")),
+    }
+}
+
+pub async fn snapshot_diff(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SnapshotInput>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let session = state
+        .store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::not_found("session not found"))?;
+    let (hash, _) = snapshot_of(&state, &id, &body.message_id)?;
+    let root = state
+        .studio
+        .workspace(id.as_str())
+        .await
+        .unwrap_or_else(|| std::path::PathBuf::from(&session.directory));
+    let store = state.store.clone();
+    let diff = tokio::task::spawn_blocking(move || snapshot::diff(&store, &root, &hash))
+        .await
+        .map_err(|error| ApiError::bad_request(error.to_string()))?
+        .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    Ok(Json(json!(diff)))
+}
+
+pub async fn revert_snapshot(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SnapshotInput>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    if state.runs.lock().await.contains_key(id.as_str()) {
+        return Err(ApiError::conflict(
+            "interrupt the current run before reverting files",
+        ));
+    }
+    let session = state
+        .store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::not_found("session not found"))?;
+    let (hash, _) = snapshot_of(&state, &id, &body.message_id)?;
+    let root = state
+        .studio
+        .workspace(id.as_str())
+        .await
+        .unwrap_or_else(|| std::path::PathBuf::from(&session.directory));
+    let store = state.store.clone();
+    let stats = tokio::task::spawn_blocking(move || snapshot::restore(&store, &root, &hash))
+        .await
+        .map_err(|error| ApiError::bad_request(error.to_string()))?
+        .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    Ok(Json(
+        json!({"ok": true, "restored": stats.restored, "removed": stats.removed}),
+    ))
 }
 
 pub async fn interrupt(

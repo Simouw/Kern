@@ -12,6 +12,7 @@ pub mod events;
 pub mod git_api;
 pub mod git_tools;
 pub mod models;
+pub mod snapshot;
 pub mod studio;
 pub mod studio_tools;
 
@@ -215,6 +216,8 @@ pub fn router(state: AppState) -> Router {
             "/api/session/{id}/message",
             get(api::list_messages).post(api::send_message),
         )
+        .route("/api/session/{id}/snapshot/diff", post(api::snapshot_diff))
+        .route("/api/session/{id}/revert", post(api::revert_snapshot))
         .route("/api/session/{id}/interrupt", post(api::interrupt))
         .route(
             "/api/session/{id}/permission/{permission_id}",

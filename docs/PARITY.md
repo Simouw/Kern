@@ -22,7 +22,7 @@ applicable to this increment.
 | Retry with backoff on transient errors | `session/runner/` | `rcode-agent` | Partial | flaky-model test | retries before a stream is established; mid-stream retry not attempted |
 | System prompt (compiled, non-exposed) | `session/runner/` | `rcode-agent` | Done | prompt + API tests | own text, `include_str!` |
 | Context compaction | `session/compaction.ts` | `rcode-agent` | Partial | unit | deterministic keep-tail; no model summary |
-| Revert / snapshots | `session/revert.ts`, `snapshot.ts` | — | Planned | — | blob table ready |
+| Revert / snapshots | `session/revert.ts`, `snapshot.ts` | `rcode-server/src/snapshot.rs` | Done | unit + API test | per-run checkpoint, diff, exact restore, new-file removal |
 | Subagents / child sessions | `session/subagent-*.ts` | — | Planned | — | `parent_id` exists |
 | Title generation / session stats | `session/title.ts`, `stats.ts` | `rcode-server` | Partial | — | first-prompt title; tokens/cost tracked; no model title |
 | Permission engine (allow/ask/deny, wildcard) | `permission.ts` | `rcode-core` | Done | core tests | ordered rules, deny precedence |

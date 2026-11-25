@@ -1,7 +1,7 @@
 import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import type { Message, Part, TimelineItem } from "../api";
 import { Icon } from "./icons";
-import { beginEditMessage, branchMessage, retryMessage, send } from "./store";
+import { beginEditMessage, branchMessage, retryMessage, revertSnapshot, send } from "./store";
 
 type Turn = {
   id: string;
@@ -377,6 +377,7 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
       .filter((part) => part.type === "file" || part.path)
       .map((part) => part.path)
       .filter((value): value is string => Boolean(value));
+  const snapshot = () => props.turn.userParts.find((part) => part.type === "snapshot" && part.hash);
 
   return (
     <article class="rc-turn" classList={{ "is-last": props.last }}>
@@ -402,6 +403,16 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
                 >
                   <Icon name="git-branch" size={12} />
                 </button>
+                <Show when={snapshot()}>
+                  <button
+                    class="icon-btn"
+                    aria-label="Revert files to this checkpoint"
+                    title="Revert files to this checkpoint"
+                    onClick={() => void revertSnapshot(props.turn.user!.id)}
+                  >
+                    <Icon name="rotate-ccw" size={12} />
+                  </button>
+                </Show>
               </div>
             </Show>
           </div>
