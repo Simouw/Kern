@@ -90,3 +90,10 @@ toggles selection mode.
 - Dev-server startup is explicit (`command` + `port`).
 - A Rust/Tauri project with no web build shows a clear preview error; the native
   UI itself is not rendered in the Studio iframe.
+
+## Missions
+
+A mission is an isolated copy of the project with its own agent session and a
+review diff. Create it from **More → Studio missions**. Running a mission uses
+the current model/agent; the workspace stays isolated. Merge is explicit and
+writes a backup under `.rcode-backup/mission-<id>` before changing the project.

@@ -3,6 +3,7 @@ import { DialogHost } from "../dialog";
 import { ToastStack } from "../toast";
 import ChatStage from "./ChatStage";
 import ModelPicker, { ModelCatalog } from "./ModelPicker";
+import Missions from "./Missions";
 import Notifications from "./Notifications";
 import {
   FullAccessDialog,
@@ -27,6 +28,8 @@ import {
   error,
   infoOpen,
   hasToken,
+  missionsOpen,
+  setMissionsOpen,
   mobileTab,
   openSettings,
   openStudio,
@@ -113,6 +116,7 @@ export default function KernApp() {
       }
       setProjectPickerOpen(false);
       setModelCatalogOpen(false);
+      setMissionsOpen(false);
       setModelPickerOpen(false);
       setInfoOpen(false);
       setFullAccessConfirm(false);
@@ -172,6 +176,9 @@ export default function KernApp() {
           <Spotlight />
           <ModelPicker />
           <ModelCatalog />
+          <Show when={missionsOpen()}>
+            <Missions />
+          </Show>
           <Show when={infoOpen()}>
             <InfoWindow />
           </Show>

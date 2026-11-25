@@ -11,6 +11,7 @@ pub mod auth_api;
 pub mod events;
 pub mod git_api;
 pub mod git_tools;
+pub mod mission;
 pub mod models;
 pub mod snapshot;
 pub mod studio;
@@ -89,6 +90,7 @@ pub struct AppState {
     pub credentials: Option<Arc<CredentialManager>>,
     pub config: Arc<RwLock<rcode_schema::Config>>,
     pub studio: Arc<StudioManager>,
+    pub mission_root: PathBuf,
     pub device_flows: auth_api::DeviceFlows,
     pub ui_dir: Option<PathBuf>,
     pub started: Instant,
@@ -110,10 +112,16 @@ impl AppState {
             studio: Arc::new(StudioManager::new(
                 rcode_core::Paths::discover().workspaces(),
             )),
+            mission_root: rcode_core::Paths::discover().workspaces().join("missions"),
             device_flows: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             ui_dir: None,
             started: Instant::now(),
         }
+    }
+
+    pub fn with_missions_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.mission_root = root.into();
+        self
     }
 
     pub fn with_credentials(mut self, credentials: Arc<CredentialManager>) -> Self {
@@ -284,6 +292,18 @@ pub fn router(state: AppState) -> Router {
             post(git_api::github_pull_action),
         )
         .route("/api/github/token", post(git_api::github_token))
+        .route(
+            "/api/mission",
+            get(mission::list_handler).post(mission::create_handler),
+        )
+        .route(
+            "/api/mission/{id}",
+            get(mission::get_handler).delete(mission::delete_handler),
+        )
+        .route("/api/mission/{id}/run", post(mission::run_handler))
+        .route("/api/mission/{id}/diff", get(mission::diff_handler))
+        .route("/api/mission/{id}/merge", post(mission::merge_handler))
+        .route("/api/mission/{id}/archive", post(mission::archive_handler))
         .route("/api/studio/{id}/start", post(api::studio_start))
         .route(
             "/api/studio/{id}",

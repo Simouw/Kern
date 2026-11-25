@@ -768,3 +768,52 @@ export const gitApi = {
       body: JSON.stringify({ repo, action, body, event, method }),
     }),
 };
+
+export type MissionStatus = "ready" | "running" | "review" | "merged" | "archived" | string;
+
+export type StudioMission = {
+  id: string;
+  projectId: string;
+  sessionId?: string | null;
+  title: string;
+  status: MissionStatus;
+  workspace: string;
+  diff?: string | null;
+};
+
+export type MissionInfo = {
+  mission: StudioMission;
+  running: boolean;
+};
+
+export type MissionDiff = {
+  added: number;
+  modified: number;
+  deleted: number;
+  files: { path: string; status: string; bytes: number }[];
+};
+
+export const missionApi = {
+  list: (projectId: string) =>
+    request<MissionInfo[]>(`/api/mission?projectId=${encodeURIComponent(projectId)}`),
+  get: (id: string) => request<MissionInfo>(`/api/mission/${id}`),
+  create: (body: { projectId: string; title: string; prompt?: string; sessionId?: string }) =>
+    request<{ mission: StudioMission }>("/api/mission", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  run: (id: string, prompt: string, sessionId?: string) =>
+    request<{ ok: boolean; status: string }>(`/api/mission/${id}/run`, {
+      method: "POST",
+      body: JSON.stringify({ prompt, sessionId }),
+    }),
+  diff: (id: string) => request<MissionDiff>(`/api/mission/${id}/diff`),
+  merge: (id: string) =>
+    request<{ ok: boolean; written: number; removed: number; backups: number; backup: string }>(
+      `/api/mission/${id}/merge`,
+      { method: "POST", body: JSON.stringify({ confirm: true }) },
+    ),
+  archive: (id: string) =>
+    request<{ ok: boolean }>(`/api/mission/${id}/archive`, { method: "POST", body: JSON.stringify({}) }),
+  delete: (id: string) => request<{ deleted: boolean }>(`/api/mission/${id}`, { method: "DELETE" }),
+};

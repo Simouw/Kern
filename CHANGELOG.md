@@ -4,6 +4,36 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — 2026-11-25
+
+Studio missions release. Missions are isolated project copies with an agent
+session, a review diff and a confirmed merge.
+
+### Added
+
+- Mission create/list/get/run/diff/merge/archive/delete APIs.
+- Isolated workspace copy per mission under the R-Code workspace cache.
+- Mission session using the current model and agent, with a prompt.
+- Status lifecycle: `ready`, `running`, `review`, `merged`, `archived`.
+- Diff with added/modified/deleted files and byte sizes.
+- Confirmed merge with a `.rcode-backup/mission-<id>` backup.
+- Studio Missions window: list, create, run, diff, merge, archive, delete and
+  open the mission chat.
+- Mission entry in the chat More menu.
+- API test covering isolation, diff, merge and cleanup; another covering a
+  mission run in its isolated workspace.
+
+### Changed
+
+- `AppState` carries a configurable mission root, overridable in tests.
+- Mission storage exposes get/update/delete.
+
+### Known limitations
+
+- Missions are desktop-first; the mobile layout does not expose the mission list.
+- No MCP OAuth, subagents, LSP, terminal or plugin runtime.
+- GitLab CI jobs remain blocked by account identity verification.
+
 ## [0.4.1] — 2026-11-25
 
 ### Fixed

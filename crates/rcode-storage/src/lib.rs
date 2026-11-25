@@ -948,6 +948,51 @@ impl Store {
         Ok(())
     }
 
+    pub fn get_mission(&self, id: &str) -> Result<Option<StudioMission>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, project_id, session_id, title, status, workspace, diff
+             FROM mission WHERE id = ?1",
+        )?;
+        Ok(stmt
+            .query_row(params![id], |row| {
+                Ok(StudioMission {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    session_id: row.get(2)?,
+                    title: row.get(3)?,
+                    status: row.get(4)?,
+                    workspace: row.get(5)?,
+                    diff: row.get(6)?,
+                })
+            })
+            .optional()?)
+    }
+
+    pub fn update_mission(&self, mission: &StudioMission) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "UPDATE mission SET title=?2, status=?3, session_id=?4, workspace=?5, diff=?6, time_updated=?7
+             WHERE id=?1",
+            params![
+                mission.id,
+                mission.title,
+                mission.status,
+                mission.session_id,
+                mission.workspace,
+                mission.diff,
+                rcode_schema::now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_mission(&self, id: &str) -> Result<()> {
+        let db = self.db()?;
+        db.execute("DELETE FROM mission WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
     pub fn update_mission_status(&self, id: &str, status: &str) -> Result<()> {
         let db = self.db()?;
         db.execute(

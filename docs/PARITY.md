@@ -66,7 +66,7 @@ applicable to this increment.
 | Recrafter inventory | — | `rcode-studio/src/recrafter.rs` | Done (v1) | recrafter test | files only, no execution |
 | Preview proxy + inspector injection | — | `rcode-studio`, `rcode-server` | Done | server studio flow | inline inspector, selection messages |
 | Studio UI: Design / Recrafter | `packages/app` | `ui/src/components/StudioPanel.tsx` | Done | build + manual check | dev server optional via explicit command+port |
-| Studio missions | — | — | Planned | — | `mission` table exists |
+| Studio missions | — | `rcode-server/src/mission.rs`, `ui/` | Done | API test + manual UI | isolated copy, run, diff, confirmed merge, archive/delete |
 | Desktop Tauri shell | `packages/desktop` | `rcode-desktop` | Partial | `cargo build -p rcode-desktop` | single process + embedded server + webview; installers not produced |
 | Single binary embeds the UI | — | `rcode-server/src/assets.rs` | Done | manual | `ui/dist` embedded at build time |
 | UI: Kern shell, sidebar, session, composer, timeline, tool cards, permissions, settings | `packages/app`, `packages/session-ui` | `ui/` | Done | build + visual check | Kern dark skin; tabs; inbox; Spotlight; mobile layout |

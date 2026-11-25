@@ -118,7 +118,8 @@ fn fixture_with_delay(delay_ms: u64) -> Fixture {
     ));
     let state = AppState::new(store, engine, token.clone())
         .with_credentials(credentials)
-        .with_studio(StudioManager::new(studio_dir.path().to_path_buf()));
+        .with_studio(StudioManager::new(studio_dir.path().to_path_buf()))
+        .with_missions_root(studio_dir.path().join("missions"));
     let app = router(state.clone());
     let _ = project;
     Fixture {
@@ -1297,6 +1298,160 @@ async fn a_turn_checkpoint_can_be_diffed_and_reverted() {
         "before"
     );
     assert!(!fixture._dir.path().join("new.txt").exists());
+}
+
+#[tokio::test]
+async fn studio_missions_isolate_diff_and_merge_files() {
+    let fixture = fixture();
+    std::fs::write(fixture._dir.path().join("note.txt"), "before").expect("note");
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request("GET", "/api/project", Some(&fixture.token), None))
+        .await
+        .expect("project");
+    assert_eq!(response.status(), StatusCode::OK);
+    let projects = body_json(response).await;
+    let project_id = projects
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(|project| project["id"].as_str())
+        .expect("project id")
+        .to_string();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/mission",
+            Some(&fixture.token),
+            Some(json!({"projectId": project_id, "title": "Mission test"})),
+        ))
+        .await
+        .expect("create mission");
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = body_json(response).await;
+    let mission = &created["mission"];
+    let mission_id = mission["id"].as_str().expect("id").to_string();
+    let workspace = std::path::PathBuf::from(mission["workspace"].as_str().expect("workspace"));
+    assert!(workspace.join("note.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("note.txt")).expect("workspace note"),
+        "before"
+    );
+
+    std::fs::write(workspace.join("note.txt"), "mission edit").expect("edit");
+    std::fs::write(workspace.join("new.txt"), "new").expect("new");
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/mission/{mission_id}/diff"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("diff");
+    let diff = body_json(response).await;
+    assert_eq!(diff["modified"], 1);
+    assert_eq!(diff["added"], 1);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/mission/{mission_id}/merge"),
+            Some(&fixture.token),
+            Some(json!({"confirm": true})),
+        ))
+        .await
+        .expect("merge");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(fixture._dir.path().join("note.txt")).expect("source note"),
+        "mission edit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture._dir.path().join("new.txt")).expect("source new"),
+        "new"
+    );
+    assert!(fixture
+        ._dir
+        .path()
+        .join(".rcode-backup")
+        .join(format!("mission-{mission_id}"))
+        .join("note.txt")
+        .exists());
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "DELETE",
+            &format!("/api/mission/{mission_id}"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("delete");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!workspace.exists());
+}
+
+#[tokio::test]
+async fn a_mission_can_run_in_its_isolated_workspace() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    std::fs::write(fixture._dir.path().join("note.txt"), "before").expect("note");
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request("GET", "/api/project", Some(&fixture.token), None))
+        .await
+        .expect("project");
+    let projects = body_json(response).await;
+    let project_id = projects[0]["id"].as_str().expect("project").to_string();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory, "model": "fake/echo"})),
+        ))
+        .await
+        .expect("source session");
+    let source = body_json(response).await;
+    let source_id = source["id"].as_str().expect("source").to_string();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/mission",
+            Some(&fixture.token),
+            Some(json!({
+                "projectId": project_id,
+                "title": "Running mission",
+                "prompt": "inspect the project",
+                "sessionId": source_id
+            })),
+        ))
+        .await
+        .expect("mission");
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = body_json(response).await;
+    assert!(created["mission"]["sessionId"].as_str().is_some());
+    assert_eq!(created["mission"]["status"], "running");
+    let workspace =
+        std::path::PathBuf::from(created["mission"]["workspace"].as_str().expect("workspace"));
+    assert!(workspace.is_dir());
 }
 
 #[tokio::test]

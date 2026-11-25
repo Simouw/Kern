@@ -92,6 +92,12 @@ impl From<crate::studio::StudioError> for ApiError {
     }
 }
 
+impl From<std::io::Error> for ApiError {
+    fn from(error: std::io::Error) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, error.to_string())
+    }
+}
+
 impl From<rcode_storage::Error> for ApiError {
     fn from(error: rcode_storage::Error) -> Self {
         match error {
@@ -1341,7 +1347,7 @@ async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) 
 
 /// Starts a run. `persist` is false when the user message already exists and is
 /// being re-run (edit or retry), so history is not duplicated.
-async fn start_run_with(
+pub(crate) async fn start_run_with(
     state: AppState,
     id: SessionId,
     prompt: crate::QueuedPrompt,

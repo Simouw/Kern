@@ -102,7 +102,7 @@ fn hash(bytes: &[u8]) -> String {
     hex::encode(digest.finalize())
 }
 
-fn excluded(name: &str) -> bool {
+pub(crate) fn excluded(name: &str) -> bool {
     EXCLUDED.contains(&name)
 }
 
