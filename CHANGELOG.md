@@ -4,6 +4,32 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — 2026-11-25
+
+Conversation control release. Every item in this lot is complete and covered by
+backend tests.
+
+### Added
+
+- Edit a user message: updates the stored text, removes every message after it,
+  and re-runs the turn without duplicating the user message.
+- Branch from a specific message: forks the session up to that message sequence.
+- Server-side retry: re-runs the selected user message without creating a new one.
+- Composer edit mode with a visible "Editing message" banner and cancel action.
+- Hover actions on user messages: Edit and Branch from here.
+- Retry button on failed turns now uses the server retry route.
+
+### Changed
+
+- `start_run` can now start a run against an already-persisted user message.
+- Storage exposes message truncation and text-part replacement primitives.
+
+### Known limitations
+
+- No file snapshot/revert yet.
+- No MCP OAuth, subagents, LSP, terminal, plugin runtime or Studio missions.
+- GitLab CI jobs remain blocked by account identity verification.
+
 ## [0.2.0] — 2026-11-25
 
 Second local developer preview. Adds the notification, search, queue, image and

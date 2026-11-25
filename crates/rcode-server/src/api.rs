@@ -786,27 +786,27 @@ pub struct ForkInput {
 /// Creates a new session containing a copy of the source messages and parts.
 /// The new session keeps the project, directory, agent and model so it can be
 /// continued immediately.
-pub async fn fork_session(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<ForkInput>,
-) -> ApiResult<Json<Value>> {
-    let id = session_id(&id)?;
+async fn fork_session_at(
+    state: &AppState,
+    id: &SessionId,
+    cutoff: Option<u64>,
+    title: Option<String>,
+) -> ApiResult<Session> {
     let source = state
         .store
-        .get_session(&id)?
+        .get_session(id)?
         .ok_or_else(|| ApiError::not_found("session not found"))?;
-    let messages = state.store.list_messages(&id)?;
-    let parts = state.store.list_session_parts(&id)?;
+    let messages = state.store.list_messages(id)?;
+    let parts = state.store.list_session_parts(id)?;
     let now = rcode_schema::now_ms();
     let mut session = Session::new(source.project_id.clone(), source.directory.clone());
     session.parent_id = Some(source.id.clone());
     session.agent = source.agent.clone();
     session.model = source.model.clone();
     session.title = Some(
-        body.title
+        title
             .or_else(|| source.title.clone())
-            .map(|title| format!("{title} · branch"))
+            .map(|value| format!("{value} · branch"))
             .unwrap_or_else(|| "Branched chat".into()),
     );
     session.time_created = now;
@@ -824,6 +824,9 @@ pub async fn fork_session(
         now,
     )?;
     for message in messages {
+        if cutoff.is_some_and(|seq| message.seq > seq) {
+            continue;
+        }
         let mut cloned = message.clone();
         cloned.id = MessageId::new();
         cloned.session_id = session.id.clone();
@@ -843,7 +846,131 @@ pub async fn fork_session(
             session: session.clone(),
         },
     );
+    Ok(session)
+}
+
+pub async fn fork_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ForkInput>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let session = fork_session_at(&state, &id, None, body.title).await?;
     Ok(Json(json!(session)))
+}
+
+pub async fn branch_message(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let message_id = rcode_schema::MessageId::parse(&message_id)
+        .ok_or_else(|| ApiError::bad_request("invalid message id"))?;
+    let message = state
+        .store
+        .list_messages(&id)?
+        .into_iter()
+        .find(|message| message.id == message_id)
+        .ok_or_else(|| ApiError::not_found("message not found"))?;
+    let session = fork_session_at(&state, &id, Some(message.seq), None).await?;
+    Ok(Json(json!(session)))
+}
+
+#[derive(Deserialize)]
+pub struct EditMessage {
+    pub text: String,
+}
+
+async fn rerun_message(
+    state: AppState,
+    id: SessionId,
+    message_id: rcode_schema::MessageId,
+    text: Option<String>,
+) -> ApiResult<Json<Value>> {
+    if state.runs.lock().await.contains_key(id.as_str()) {
+        return Err(ApiError::conflict(
+            "interrupt the current run before editing or retrying",
+        ));
+    }
+    let session = state
+        .store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::not_found("session not found"))?;
+    if session.read_only {
+        return Err(ApiError::conflict(
+            "session is read-only; adopt it before editing messages",
+        ));
+    }
+    let messages = state.store.list_messages(&id)?;
+    let message = messages
+        .iter()
+        .find(|message| message.id == message_id)
+        .ok_or_else(|| ApiError::not_found("message not found"))?;
+    if message.role != Role::User {
+        return Err(ApiError::bad_request("only user messages can be edited"));
+    }
+    let effective = match text {
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err(ApiError::bad_request("message cannot be empty"));
+            }
+            if let Some(part) = state.store.replace_message_text(&message.id, trimmed)? {
+                let _ = state
+                    .bus
+                    .publish(id.as_str(), EventPayload::PartUpdated { part });
+            }
+            trimmed.to_string()
+        }
+        None => {
+            let parts = state.store.list_parts(&message.id)?;
+            let text = parts
+                .iter()
+                .filter_map(|part| part.data.as_text())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if text.trim().is_empty() {
+                return Err(ApiError::bad_request("message has no text to retry"));
+            }
+            text
+        }
+    };
+    state.store.delete_messages_after(&id, message.seq)?;
+    let prompt = crate::QueuedPrompt {
+        id: format!("que_{}", ulid::Ulid::new()),
+        texts: vec![effective],
+        images: Vec::new(),
+        model: session.model.clone(),
+        agent: session.agent.clone(),
+        steer: false,
+    };
+    if !start_run_with(state.clone(), id.clone(), prompt, false).await {
+        return Err(ApiError::conflict("could not start the run"));
+    }
+    Ok(Json(
+        json!({"accepted": true, "messageId": message_id.as_str()}),
+    ))
+}
+
+pub async fn edit_message(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+    Json(body): Json<EditMessage>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let message_id = rcode_schema::MessageId::parse(&message_id)
+        .ok_or_else(|| ApiError::bad_request("invalid message id"))?;
+    rerun_message(state, id, message_id, Some(body.text)).await
+}
+
+pub async fn retry_message(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let message_id = rcode_schema::MessageId::parse(&message_id)
+        .ok_or_else(|| ApiError::bad_request("invalid message id"))?;
+    rerun_message(state, id, message_id, None).await
 }
 
 pub async fn delete_session(
@@ -1208,6 +1335,17 @@ fn schedule_start(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) {
 
 /// Starts a run when the session is idle; returns false when it is busy.
 async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) -> bool {
+    start_run_with(state, id, prompt, true).await
+}
+
+/// Starts a run. `persist` is false when the user message already exists and is
+/// being re-run (edit or retry), so history is not duplicated.
+async fn start_run_with(
+    state: AppState,
+    id: SessionId,
+    prompt: crate::QueuedPrompt,
+    persist: bool,
+) -> bool {
     let cancel = tokio_util::sync::CancellationToken::new();
     {
         let mut runs = state.runs.lock().await;
@@ -1276,29 +1414,31 @@ async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) 
         None,
         started,
     );
-    let needs_title = session.title.is_none();
-    if let Err(error) = persist_prompt(
-        &state,
-        &mut session,
-        &prompt.texts,
-        &prompt.images,
-        &prompt.agent,
-    ) {
-        tracing::error!(%error, "cannot persist prompt");
-        state.runs.lock().await.remove(id.as_str());
-        let now = rcode_schema::now_ms();
-        let _ = state.store.set_session_state(
-            &id,
-            "failed",
-            "needs_you",
-            now,
-            Some("could not persist prompt"),
-            Some("failed"),
-            true,
-            None,
-            now,
-        );
-        return false;
+    let needs_title = persist && session.title.is_none();
+    if persist {
+        if let Err(error) = persist_prompt(
+            &state,
+            &mut session,
+            &prompt.texts,
+            &prompt.images,
+            &prompt.agent,
+        ) {
+            tracing::error!(%error, "cannot persist prompt");
+            state.runs.lock().await.remove(id.as_str());
+            let now = rcode_schema::now_ms();
+            let _ = state.store.set_session_state(
+                &id,
+                "failed",
+                "needs_you",
+                now,
+                Some("could not persist prompt"),
+                Some("failed"),
+                true,
+                None,
+                now,
+            );
+            return false;
+        }
     }
     if needs_title {
         let title_prompt = prompt

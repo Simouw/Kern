@@ -1,7 +1,7 @@
 import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import type { Message, Part, TimelineItem } from "../api";
 import { Icon } from "./icons";
-import { send } from "./store";
+import { beginEditMessage, branchMessage, retryMessage, send } from "./store";
 
 type Turn = {
   id: string;
@@ -384,6 +384,26 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
         <div class="rc-turn-start">
           <div class="message user">
             <div class="user-bubble">{userText()}</div>
+            <Show when={props.turn.user && !props.busy}>
+              <div class="rc-user-actions">
+                <button
+                  class="icon-btn"
+                  aria-label="Edit message"
+                  title="Edit message"
+                  onClick={() => beginEditMessage(props.turn.user!.id, userText())}
+                >
+                  <Icon name="pencil" size={12} />
+                </button>
+                <button
+                  class="icon-btn"
+                  aria-label="Branch from here"
+                  title="Branch from here"
+                  onClick={() => void branchMessage(props.turn.user!.id)}
+                >
+                  <Icon name="git-branch" size={12} />
+                </button>
+              </div>
+            </Show>
           </div>
         </div>
       </Show>
@@ -426,7 +446,14 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
                   <Icon name="alert-triangle" size={14} />
                   <span>{(row as Extract<Row, { kind: "error" }>).text}</span>
                   <Show when={userText() && !props.busy}>
-                    <button class="btn ghost tiny" onClick={() => void send(userText())}>
+                    <button
+                      class="btn ghost tiny"
+                      onClick={() =>
+                        props.turn.user
+                          ? void retryMessage(props.turn.user.id)
+                          : void send(userText())
+                      }
+                    >
                       <Icon name="rotate-ccw" size={11} /> Retry
                     </button>
                   </Show>

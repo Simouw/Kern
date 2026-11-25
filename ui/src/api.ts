@@ -231,6 +231,21 @@ export const api = {
     request<Session>("/api/session", { method: "POST", body: JSON.stringify(body) }),
   deleteSession: (id: string) => request<{ deleted: boolean }>(`/api/session/${id}`, { method: "DELETE" }),
   adopt: (id: string) => request<Session>(`/api/session/${id}/adopt`, { method: "POST" }),
+  editMessage: (id: string, messageId: string, text: string) =>
+    request<{ accepted: boolean; messageId: string }>(`/api/session/${id}/message/${messageId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ text }),
+    }),
+  retryMessage: (id: string, messageId: string) =>
+    request<{ accepted: boolean; messageId: string }>(`/api/session/${id}/message/${messageId}/retry`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  branchMessage: (id: string, messageId: string) =>
+    request<Session>(`/api/session/${id}/message/${messageId}/branch`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   forkSession: (id: string, title?: string) =>
     request<Session>(`/api/session/${id}/fork`, {
       method: "POST",

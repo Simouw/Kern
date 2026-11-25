@@ -177,6 +177,18 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/session/{id}/adopt", post(api::adopt_session))
         .route("/api/session/{id}/fork", post(api::fork_session))
+        .route(
+            "/api/session/{id}/message/{messageID}",
+            axum::routing::patch(api::edit_message),
+        )
+        .route(
+            "/api/session/{id}/message/{messageID}/retry",
+            post(api::retry_message),
+        )
+        .route(
+            "/api/session/{id}/message/{messageID}/branch",
+            post(api::branch_message),
+        )
         .route("/api/session/{id}/event-cursor", get(api::event_cursor))
         .route("/api/session/{id}/state", get(api::session_state))
         .route("/api/inbox", get(api::list_inbox))

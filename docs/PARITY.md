@@ -79,8 +79,9 @@ applicable to this increment.
 | Image attachments | `packages/ai` | `rcode-schema`, `rcode-provider`, `rcode-server` | Done | history + API + provider tests | data URL file parts, OpenAI and Anthropic image blocks |
 | Desktop notifications | — | `ui/` | Done | manual | opt-in browser Notification API, permission toggle |
 | Git worktrees | `worktree.ts` | `rcode-git`, `rcode-server`, `ui/` | Done | repo test + manual | list, create with branch, remove |
-| Session branch / fork | `session.ts` | `rcode-server` | Done | API test | copies history up to the current head |
-| Retry failed turn | — | `ui/` | Done | manual | resends the last user text |
+| Session branch / fork | `session.ts` | `rcode-server` | Done | API test | whole session or up to a specific message |
+| Retry failed turn | — | `rcode-server`, `ui/` | Done | API test | re-runs an existing user message without duplicating it |
+| Edit user message | — | `rcode-storage`, `rcode-server`, `ui/` | Done | API test | truncates later turns and reruns with edited text |
 | Security tests: path escape | — | `rcode-tools` | Done | tools tests | |
 | Security tests: no global config write | — | `tests/security` | Done | security test | |
 

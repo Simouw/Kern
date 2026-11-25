@@ -1044,6 +1044,168 @@ async fn a_session_can_be_branched_with_its_history() {
     );
 }
 
+async fn seed_user_and_assistant(fixture: &Fixture, title: &str) -> (String, MessageId) {
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory, "title": title})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let id = SessionId(session["id"].as_str().expect("id").to_string());
+    let mut stored = fixture
+        .state
+        .store
+        .get_session(&id)
+        .expect("get")
+        .expect("some");
+    stored.model = Some(rcode_schema::session::ModelRef {
+        provider_id: "fake".into(),
+        model_id: "echo".into(),
+        variant: None,
+    });
+    fixture.state.store.update_session(&stored).expect("model");
+
+    let user = Message {
+        id: MessageId::new(),
+        session_id: id.clone(),
+        role: Role::User,
+        seq: fixture.state.store.next_seq(&id).expect("seq"),
+        time_created: rcode_schema::now_ms(),
+        time_updated: rcode_schema::now_ms(),
+        model: None,
+        agent: None,
+    };
+    fixture.state.store.add_message(&user).expect("user");
+    fixture
+        .state
+        .store
+        .put_part(&Part {
+            id: PartId::new(),
+            message_id: user.id.clone(),
+            session_id: id.clone(),
+            ordinal: 0,
+            data: PartData::Text {
+                text: "original".into(),
+            },
+            time_created: rcode_schema::now_ms(),
+            time_updated: rcode_schema::now_ms(),
+        })
+        .expect("part");
+    let assistant = Message {
+        id: MessageId::new(),
+        session_id: id.clone(),
+        role: Role::Assistant,
+        seq: fixture.state.store.next_seq(&id).expect("seq"),
+        time_created: rcode_schema::now_ms(),
+        time_updated: rcode_schema::now_ms(),
+        model: None,
+        agent: None,
+    };
+    fixture
+        .state
+        .store
+        .add_message(&assistant)
+        .expect("assistant");
+    (id.to_string(), user.id)
+}
+
+#[tokio::test]
+async fn a_user_message_can_be_edited_and_rerun() {
+    let fixture = fixture();
+    let (id, message_id) = seed_user_and_assistant(&fixture, "Edit me").await;
+    let assistant_before = fixture
+        .state
+        .store
+        .list_messages(&SessionId(id.clone()))
+        .expect("messages")
+        .into_iter()
+        .find(|message| message.role == Role::Assistant)
+        .expect("assistant")
+        .id;
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/api/session/{id}/message/{}", message_id.as_str()),
+            Some(&fixture.token),
+            Some(json!({"text": "edited text"})),
+        ))
+        .await
+        .expect("edit");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let messages = fixture
+        .state
+        .store
+        .list_messages(&SessionId(id.clone()))
+        .expect("messages");
+    assert!(!messages
+        .iter()
+        .any(|message| message.id == assistant_before));
+    let parts = fixture.state.store.list_parts(&message_id).expect("parts");
+    assert!(parts
+        .iter()
+        .any(|part| part.data.as_text() == Some("edited text")));
+}
+
+#[tokio::test]
+async fn a_user_message_can_be_retried_without_changing_its_text() {
+    let fixture = fixture();
+    let (id, message_id) = seed_user_and_assistant(&fixture, "Retry me").await;
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/message/{}/retry", message_id.as_str()),
+            Some(&fixture.token),
+            Some(json!({})),
+        ))
+        .await
+        .expect("retry");
+    assert_eq!(response.status(), StatusCode::OK);
+    let parts = fixture.state.store.list_parts(&message_id).expect("parts");
+    assert!(parts
+        .iter()
+        .any(|part| part.data.as_text() == Some("original")));
+}
+
+#[tokio::test]
+async fn a_specific_message_can_be_branched() {
+    let fixture = fixture();
+    let (id, message_id) = seed_user_and_assistant(&fixture, "Branch me").await;
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/message/{}/branch", message_id.as_str()),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("branch");
+    assert_eq!(response.status(), StatusCode::OK);
+    let branch = body_json(response).await;
+    let branch_id = SessionId(branch["id"].as_str().expect("id").to_string());
+    let messages = fixture
+        .state
+        .store
+        .list_messages(&branch_id)
+        .expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].role, Role::User);
+}
+
 #[tokio::test]
 async fn api_keys_can_be_stored_and_listed_without_exposing_secrets() {
     let fixture = fixture();

@@ -98,6 +98,11 @@ export const [onboarding, setOnboarding] = createSignal(false);
 export const [mobileTab, setMobileTab] = createSignal<MobileTab>("chats");
 export const [sidebarSortOpen, setSidebarSortOpen] = createSignal(false);
 
+export const [editingMessage, setEditingMessage] = createSignal<{
+  sessionId: string;
+  messageId: string;
+  text: string;
+} | null>(null);
 export const [composerModel, setComposerModel] = createSignal("");
 export const [composerAgent, setComposerAgent] = createSignal("build");
 export const [modelFavorites, setModelFavorites] = createSignal<string[]>(readStore<string[]>("kern.modelFavorites", []));
@@ -597,6 +602,59 @@ export async function send(
     scheduleInbox();
   } catch (cause) {
     setBusy(false);
+    setError(String(cause));
+  }
+}
+
+export function beginEditMessage(messageId: string, text: string) {
+  const session = current();
+  if (!session) return;
+  setEditingMessage({ sessionId: session.id, messageId, text });
+}
+
+export function cancelEditMessage() {
+  setEditingMessage(null);
+}
+
+export async function editMessage(text: string) {
+  const session = current();
+  const edit = editingMessage();
+  if (!session || !edit || edit.sessionId !== session.id) return;
+  if (!text.trim()) return;
+  try {
+    setEditingMessage(null);
+    await api.editMessage(session.id, edit.messageId, text.trim());
+    await Promise.all([refreshTimeline(session.id), refreshState(session.id)]);
+    scheduleInbox();
+    notify("Message edited. The run restarted.", { tone: "success", timeout: 1800 });
+  } catch (cause) {
+    setError(String(cause));
+  }
+}
+
+export async function retryMessage(messageId: string) {
+  const session = current();
+  if (!session) return;
+  try {
+    await api.retryMessage(session.id, messageId);
+    await Promise.all([refreshTimeline(session.id), refreshState(session.id)]);
+    scheduleInbox();
+    notify("Retrying the turn.", { tone: "info", timeout: 1400 });
+  } catch (cause) {
+    setError(String(cause));
+  }
+}
+
+export async function branchMessage(messageId: string) {
+  const session = current();
+  if (!session) return;
+  try {
+    const created = await api.branchMessage(session.id, messageId);
+    await refreshSessions();
+    await refreshInbox();
+    await openSession(created);
+    notify("Branched from this message.", { tone: "success", timeout: 1800 });
+  } catch (cause) {
     setError(String(cause));
   }
 }

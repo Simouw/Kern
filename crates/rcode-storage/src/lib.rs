@@ -665,6 +665,42 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes every message after `seq` in a session. Parts cascade with the
+    /// message foreign key, so this is the safe primitive for edit/retry.
+    pub fn delete_messages_after(&self, session: &SessionId, seq: u64) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "DELETE FROM session_message WHERE session_id = ?1 AND seq > ?2",
+            params![session.as_str(), seq as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Replaces the user-visible text parts of a message while preserving file
+    /// attachments and other parts. Returns the updated part for event fan-out.
+    pub fn replace_message_text(&self, message: &MessageId, text: &str) -> Result<Option<Part>> {
+        let parts = self.list_parts(message)?;
+        let Some(mut part) = parts
+            .into_iter()
+            .find(|part| matches!(part.data, PartData::Text { .. }))
+        else {
+            return Ok(None);
+        };
+        {
+            let db = self.db()?;
+            db.execute(
+                "DELETE FROM session_part WHERE message_id = ?1 AND type = 'text'",
+                params![message.as_str()],
+            )?;
+        }
+        part.data = PartData::Text {
+            text: text.to_string(),
+        };
+        part.time_updated = rcode_schema::now_ms();
+        self.put_part(&part)?;
+        Ok(Some(part))
+    }
+
     pub fn list_parts(&self, message: &MessageId) -> Result<Vec<Part>> {
         let db = self.db()?;
         let mut stmt = db.prepare(

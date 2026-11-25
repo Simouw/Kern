@@ -8,8 +8,11 @@ import {
   composerModel,
   current,
   currentModel,
+  cancelEditMessage,
   deleteQueue,
+  editMessage,
   editQueue,
+  editingMessage,
   modelBrand,
   moveQueue,
   openModelPicker,
@@ -46,11 +49,32 @@ export default function Composer() {
   let fileInput: HTMLInputElement | undefined;
   let imageInput: HTMLInputElement | undefined;
   let lastId = "";
+  let wasEditing = false;
 
   createEffect(() => {
+    const edit = editingMessage();
     const session = current();
     if (!session) {
       setText("");
+      wasEditing = false;
+      return;
+    }
+    if (edit?.sessionId === session.id) {
+      wasEditing = true;
+      lastId = session.id;
+      setAttachedFiles([]);
+      setAttachedImages([]);
+      setText(edit.text);
+      queueMicrotask(() => area?.focus());
+      return;
+    }
+    if (wasEditing) {
+      wasEditing = false;
+      try {
+        setText(localStorage.getItem(`kern.draft.${session.id}`) ?? "");
+      } catch {
+        setText("");
+      }
       return;
     }
     if (session.id === lastId) return;
@@ -178,6 +202,17 @@ export default function Composer() {
     const files = attachedFiles();
     const images = attachedImages();
     if ((!value && files.length === 0 && images.length === 0) || readOnly()) return;
+    const edit = editingMessage();
+    if (edit && edit.sessionId === session()?.id) {
+      if (!value) return;
+      void editMessage(value);
+      update("");
+      if (area) {
+        area.style.height = "auto";
+        area.focus();
+      }
+      return;
+    }
     const block = formatAttachments(files);
     const prompt = block ? `${value}\n\n${block}` : value;
     void send(
@@ -210,6 +245,21 @@ export default function Composer() {
   return (
     <Show when={session()}>
       <div class="composer-wrap">
+        <Show when={editingMessage()}>
+          <div class="edit-banner">
+            <Icon name="pencil" size={12} />
+            <span>Editing message</span>
+            <button
+              class="link-btn"
+              onClick={() => {
+                cancelEditMessage();
+                update("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </Show>
         <Show
           when={
             recrafter() ||
@@ -430,9 +480,11 @@ export default function Composer() {
             placeholder={
               readOnly()
                 ? "This session is read-only. Adopt to continue."
-                : recrafter()
-                  ? "Ask Recrafter to inventory this project or site…"
-                  : "Ask Kern to build, fix, review…"
+                : editingMessage()
+                  ? "Edit your message…"
+                  : recrafter()
+                    ? "Ask Recrafter to inventory this project or site…"
+                    : "Ask Kern to build, fix, review…"
             }
             value={text()}
             disabled={readOnly()}
