@@ -18,6 +18,7 @@ pub mod snapshot;
 pub mod studio;
 pub mod studio_tools;
 pub mod subagent;
+pub mod terminal;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -231,6 +232,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/session/{id}/snapshot/diff", post(api::snapshot_diff))
         .route("/api/session/{id}/revert", post(api::revert_snapshot))
         .route("/api/session/{id}/interrupt", post(api::interrupt))
+        .route("/api/session/{id}/terminal", get(terminal::terminal))
         .route(
             "/api/session/{id}/permission/{permission_id}",
             post(api::reply_permission),
@@ -364,7 +366,9 @@ async fn require_auth(State(state): State<AppState>, request: Request, next: Nex
     // EventSource cannot set headers, so the token is accepted in the query
     // string for the SSE route only. Every other route must use a header or
     // cookie, which keeps the token out of URLs, logs and referrers.
-    if request.uri().path() == "/api/event" {
+    let query_auth =
+        request.uri().path() == "/api/event" || request.uri().path().ends_with("/terminal");
+    if query_auth {
         if let Some(query) = request.uri().query() {
             for pair in query.split('&') {
                 if let Some(value) = pair.strip_prefix("token=") {

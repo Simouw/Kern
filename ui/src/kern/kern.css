@@ -6126,3 +6126,76 @@ details.tool-line > summary::-webkit-details-marker {
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
+
+.terminal-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 86;
+  display: flex;
+  flex-direction: column;
+  background: #08090b;
+}
+
+.terminal-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.terminal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--state-success);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--state-success) 10%, transparent);
+}
+
+.terminal-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.terminal-copy b {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.terminal-copy span {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-head .icon-btn {
+  margin-left: auto;
+}
+
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+}
+
+.terminal-host .xterm {
+  height: 100%;
+}
+
+.terminal-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 14px 8px;
+  border-top: 1px solid var(--border-faint);
+  color: var(--text-quaternary);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}

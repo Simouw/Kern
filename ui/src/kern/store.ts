@@ -94,6 +94,7 @@ export const [modelCatalogOpen, setModelCatalogOpen] = createSignal(false);
 export const [infoOpen, setInfoOpen] = createSignal(false);
 export const [projectPickerOpen, setProjectPickerOpen] = createSignal(false);
 export const [missionsOpen, setMissionsOpen] = createSignal(false);
+export const [terminalOpen, setTerminalOpen] = createSignal(false);
 export const [fullAccessConfirm, setFullAccessConfirm] = createSignal(false);
 export const [onboarding, setOnboarding] = createSignal(false);
 export const [mobileTab, setMobileTab] = createSignal<MobileTab>("chats");

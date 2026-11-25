@@ -4,6 +4,37 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] — 2026-11-25
+
+Terminal release. Each session can open an interactive PTY in its real workspace.
+
+### Added
+
+- WebSocket terminal at `/api/session/{id}/terminal`.
+- Portable PTY backend with shell, `TERM=xterm-256color`, workspace cwd.
+- Binary output frames and JSON input/resize/kill frames.
+- PTY resize and process kill on socket close.
+- Full-screen xterm.js terminal window with scrollback, fit-to-window and
+  JetBrains Mono.
+- “Terminal” action in the chat More menu and `Ctrl/Cmd+Shift+T`.
+- Read-only sessions are refused.
+- PTY command test.
+- xterm code-split into its own bundle chunk.
+
+### Changed
+
+- Query-string authentication is also accepted for terminal WebSockets, because
+  browsers cannot set an Authorization header on `WebSocket`.
+- Security docs updated for the second query-token route.
+
+### Known limitations
+
+- One terminal per WebSocket; reconnecting starts a fresh shell.
+- No server-side scrollback replay after reconnect; xterm keeps client scrollback
+  while the window is open.
+- No LSP or plugin runtime yet.
+- GitLab CI jobs remain blocked; GitHub Actions is green.
+
 ## [0.7.0] — 2026-11-25
 
 Subagents release. The primary agent can delegate a focused task to a child

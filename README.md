@@ -1,6 +1,6 @@
 # Kern
 
-**Version 0.7.0 — local developer preview.** Voir le
+**Version 0.8.0 — local developer preview.** Voir le
 [`CHANGELOG.md`](CHANGELOG.md) pour le périmètre exact et les limites connues.
 
 Agent de codage **écrit en Rust**, compatible avec les contrats d'OpenCode v2, avec

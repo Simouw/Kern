@@ -23,6 +23,7 @@ import {
   setFullAccessConfirm,
   setInfoOpen,
   setMissionsOpen,
+  setTerminalOpen,
   setNotificationsOpen,
   setOnboarding,
   setProjectPickerOpen,
@@ -192,6 +193,10 @@ export default function ChatStage() {
           <button class="menu-row" onClick={() => { setMoreOpen(false); setMissionsOpen(true); }}>
             <Icon name="target" size={16} />
             <span class="menu-row-copy"><b>Studio missions</b><span>Isolated task workspaces</span></span>
+          </button>
+          <button class="menu-row" onClick={() => { setMoreOpen(false); setTerminalOpen(true); }}>
+            <Icon name="terminal" size={16} />
+            <span class="menu-row-copy"><b>Terminal</b><span>Shell in this workspace</span></span>
           </button>
           <button class="menu-row" onClick={() => { setMoreOpen(false); void branchSession(); }}>
             <Icon name="git-branch" size={16} />

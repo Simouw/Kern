@@ -34,7 +34,7 @@ applicable to this increment.
 | Tool: websearch | `websearch.ts` | — | Planned | — | Console endpoint client exists |
 | Tool: question / image / schedule / artifact | `tool/plugin/` | — | Planned | — | |
 | LSP / formatters | `lsp`, `formatter` | — | Planned | — | |
-| PTY / terminal | `pty.ts` | — | Planned | — | |
+| PTY / terminal | `pty.ts` | `rcode-server/src/terminal.rs`, `ui/` | Done | PTY test + manual | WebSocket PTY, resize, kill, xterm UI |
 | VCS / worktrees | `vcs.ts`, `worktree.ts` | — | Planned | — | tables exist |
 | Model catalog + embedded fallback | `models-dev.ts` | `rcode-provider` | Done | provider tests | remote refresh + ETag |
 | OpenAI Chat Completions streaming | `packages/ai` | `rcode-provider` | Done | body/unit tests | tool calls, usage, reasoning deltas |

@@ -4,6 +4,7 @@ import { ToastStack } from "../toast";
 import ChatStage from "./ChatStage";
 import ModelPicker, { ModelCatalog } from "./ModelPicker";
 import Missions from "./Missions";
+import TerminalWindow from "./TerminalWindow";
 import Notifications from "./Notifications";
 import {
   FullAccessDialog,
@@ -46,7 +47,9 @@ import {
   setNotificationsOpen,
   setProjectPickerOpen,
   setSpotlightOpen,
+  setTerminalOpen,
   spaceId,
+  terminalOpen,
   view,
   bootError,
   setReady,
@@ -107,6 +110,11 @@ export default function KernApp() {
       openStudio();
       return;
     }
+    if (mod && event.shiftKey && event.key.toLowerCase() === "t") {
+      event.preventDefault();
+      setTerminalOpen((value) => !value);
+      return;
+    }
     if (event.key === "Escape") {
       if (view() === "settings") return closeSettings();
       if (view() === "git") return closeGit();
@@ -117,6 +125,7 @@ export default function KernApp() {
       setProjectPickerOpen(false);
       setModelCatalogOpen(false);
       setMissionsOpen(false);
+      setTerminalOpen(false);
       setModelPickerOpen(false);
       setInfoOpen(false);
       setFullAccessConfirm(false);
@@ -178,6 +187,9 @@ export default function KernApp() {
           <ModelCatalog />
           <Show when={missionsOpen()}>
             <Missions />
+          </Show>
+          <Show when={terminalOpen() && current()}>
+            <TerminalWindow session={current()!} />
           </Show>
           <Show when={infoOpen()}>
             <InfoWindow />
