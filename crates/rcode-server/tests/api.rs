@@ -1260,6 +1260,12 @@ async fn a_turn_checkpoint_can_be_diffed_and_reverted() {
         .find(|part| matches!(part.data, PartData::Snapshot { .. }))
         .expect("snapshot part");
     let message_id = user.id.to_string();
+    for _ in 0..100 {
+        if !fixture.state.runs.lock().await.contains_key(&id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 
     std::fs::write(fixture._dir.path().join("note.txt"), "after").expect("write");
     std::fs::write(fixture._dir.path().join("new.txt"), "new").expect("write");
@@ -1521,6 +1527,8 @@ async fn git_api_reports_status_stages_and_commits() {
             .expect("git");
     };
     run(&["init", "-q", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
     std::fs::write(dir.join("hello.txt"), "one\n").expect("file");
     run(&["add", "hello.txt"]);
     run(&["commit", "-q", "-m", "initial"]);

@@ -4,6 +4,18 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] — 2026-11-25
+
+### Fixed
+
+- GitHub Actions Windows build now has the required Tauri `icon.ico` and
+  `icon.png`.
+- The Git API test configures a repository-local identity, so commit tests pass
+  on clean CI runners.
+- The checkpoint test waits for the model run to finish before reverting, removing
+  a race on fast CI machines.
+- Added the Kern desktop icon assets.
+
 ## [0.6.0] — 2026-11-25
 
 Remote MCP OAuth release. OAuth-protected MCP servers can now be connected from
