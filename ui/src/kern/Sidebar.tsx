@@ -56,6 +56,9 @@ export function ChatRow(props: { session: Session; showPin?: boolean }) {
       <StatusAvatar session={props.session} size={30} />
       <span class="chat-row-title">{props.session.title || "Untitled chat"}</span>
       <StateGlyph session={props.session} />
+      <Show when={props.session.parentId}>
+        <span class="chat-row-sub" title="Subagent session">sub</span>
+      </Show>
       <Show when={props.showPin && favorite()}>
         <span class="chat-row-pin" title="Pinned">
           <Icon name="pin" size={11} />

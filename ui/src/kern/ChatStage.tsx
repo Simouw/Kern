@@ -91,6 +91,7 @@ export default function ChatStage() {
             <Icon name="folder" size={11} />
             <b>{session() ? basename(session()!.directory) : "All projects"}</b>
             {session() ? ` · ${session()!.agent ?? "build"}` : ""}
+            {session()?.parentId ? " · subagent" : ""}
           </div>
         </div>
         <div class="header-actions">

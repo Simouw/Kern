@@ -67,6 +67,25 @@ impl ToolOutput {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct SubagentResult {
+    pub session_id: String,
+    pub text: String,
+}
+
+/// Executes a child agent session on behalf of the `task` tool.
+#[async_trait]
+pub trait SubagentRunner: Send + Sync {
+    async fn run_subagent(
+        &self,
+        parent_session: Option<String>,
+        prompt: String,
+        agent: Option<String>,
+        depth: u32,
+        cancel: CancellationToken,
+    ) -> Result<SubagentResult, String>;
+}
+
 #[derive(Clone)]
 pub struct ToolContext {
     pub workspace: PathBuf,
@@ -74,6 +93,8 @@ pub struct ToolContext {
     pub cancel: CancellationToken,
     /// Set by the agent loop so session-scoped tools (Studio) can resolve state.
     pub session_id: Option<String>,
+    pub subagent: Option<Arc<dyn SubagentRunner>>,
+    pub depth: u32,
 }
 
 impl ToolContext {
@@ -83,6 +104,8 @@ impl ToolContext {
             permissions,
             cancel: CancellationToken::new(),
             session_id: None,
+            subagent: None,
+            depth: 0,
         }
     }
 
@@ -105,6 +128,69 @@ pub trait Tool: Send + Sync {
         false
     }
     async fn execute(&self, ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError>;
+}
+
+pub struct TaskTool;
+
+#[async_trait]
+impl Tool for TaskTool {
+    fn name(&self) -> &str {
+        "task"
+    }
+
+    fn description(&self) -> &str {
+        "Delegate a focused task to a child agent session. The child shares the workspace and returns its final answer. Use for independent research or implementation subtasks."
+    }
+
+    fn parameters(&self) -> Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Complete, self-contained task for the child agent."},
+                "agent": {"type": "string", "description": "Optional agent profile, for example build or plan."}
+            },
+            "required": ["prompt"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError> {
+        const MAX_DEPTH: u32 = 2;
+        if ctx.depth >= MAX_DEPTH {
+            return Err(ToolError::Denied(format!(
+                "subagent depth limit reached ({MAX_DEPTH})"
+            )));
+        }
+        let prompt = args
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| ToolError::InvalidArgs("prompt is required".into()))?;
+        let agent = args
+            .get("agent")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let runner = ctx
+            .subagent
+            .clone()
+            .ok_or_else(|| ToolError::Failed("subagents are not available in this run".into()))?;
+        let result = runner
+            .run_subagent(
+                ctx.session_id.clone(),
+                prompt.to_string(),
+                agent,
+                ctx.depth,
+                ctx.cancel.clone(),
+            )
+            .await
+            .map_err(ToolError::Failed)?;
+        Ok(ToolOutput {
+            title: "Subagent".into(),
+            output: result.text,
+            metadata: serde_json::json!({"sessionId": result.session_id}),
+        })
+    }
 }
 
 #[derive(Clone, Default)]
@@ -130,6 +216,7 @@ impl ToolRegistry {
         registry.register(Arc::new(fs::TodoTool));
         registry.register(Arc::new(ShellTool));
         registry.register(Arc::new(WebFetchTool));
+        registry.register(Arc::new(TaskTool));
         registry
     }
 
@@ -229,9 +316,50 @@ mod tests {
         let registry = ToolRegistry::builtin();
         for name in [
             "read", "write", "edit", "patch", "glob", "grep", "list", "todo", "shell", "webfetch",
+            "task",
         ] {
             assert!(registry.get(name).is_some(), "missing {name}");
         }
         assert!(ToolRegistry::read_only().get("write").is_none());
+    }
+
+    struct MockRunner;
+
+    #[async_trait]
+    impl SubagentRunner for MockRunner {
+        async fn run_subagent(
+            &self,
+            parent: Option<String>,
+            prompt: String,
+            _agent: Option<String>,
+            _depth: u32,
+            _cancel: CancellationToken,
+        ) -> Result<SubagentResult, String> {
+            Ok(SubagentResult {
+                session_id: format!("child-of-{}", parent.unwrap_or_default()),
+                text: format!("done: {prompt}"),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn task_tool_delegates_and_enforces_depth() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let mut ctx = context(dir.path());
+        ctx.session_id = Some("ses_parent".into());
+        ctx.subagent = Some(Arc::new(MockRunner));
+        let output = TaskTool
+            .execute(&ctx, serde_json::json!({"prompt": "inspect"}))
+            .await
+            .expect("task");
+        assert!(output.output.contains("done: inspect"));
+        assert_eq!(output.metadata["sessionId"], "child-of-ses_parent");
+
+        ctx.depth = 2;
+        let error = TaskTool
+            .execute(&ctx, serde_json::json!({"prompt": "again"}))
+            .await
+            .expect_err("depth limit");
+        assert!(error.to_string().contains("depth limit"));
     }
 }

@@ -23,7 +23,7 @@ applicable to this increment.
 | System prompt (compiled, non-exposed) | `session/runner/` | `rcode-agent` | Done | prompt + API tests | own text, `include_str!` |
 | Context compaction | `session/compaction.ts` | `rcode-agent` | Partial | unit | deterministic keep-tail; no model summary |
 | Revert / snapshots | `session/revert.ts`, `snapshot.ts` | `rcode-server/src/snapshot.rs` | Done | unit + API test | per-run checkpoint, diff, exact restore, new-file removal |
-| Subagents / child sessions | `session/subagent-*.ts` | — | Planned | — | `parent_id` exists |
+| Subagents / child sessions | `session/subagent-*.ts` | `rcode-tools::TaskTool`, `rcode-server/src/subagent.rs`, `ui/` | Done | unit + API test | depth 2, parent approvals, child timeline |
 | Title generation / session stats | `session/title.ts`, `stats.ts` | `rcode-server` | Partial | — | first-prompt title; tokens/cost tracked; no model title |
 | Permission engine (allow/ask/deny, wildcard) | `permission.ts` | `rcode-core` | Done | core tests | ordered rules, deny precedence |
 | Interactive approvals | `permission/saved.ts` | `rcode-server` | Done | agent/server tests | oneshot + event + timeout |

@@ -4294,7 +4294,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "rcode-agent"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4316,7 +4316,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-auth"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "argon2",
  "axum",
@@ -4342,7 +4342,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-cli"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4374,7 +4374,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "rcode-schema",
  "rcode-storage",
@@ -4389,7 +4389,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-desktop"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "rcode-agent",
@@ -4413,7 +4413,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-git"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "gix",
  "rcode-schema",
@@ -4428,7 +4428,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-mcp"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4451,7 +4451,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-plugin"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "rcode-schema",
  "serde",
@@ -4463,7 +4463,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-provider"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4484,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-schema"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "schemars 0.8.22",
@@ -4496,7 +4496,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-security-tests"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "rcode-core",
  "rcode-schema",
@@ -4509,7 +4509,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-server"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -4546,7 +4546,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-storage"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "hex",
  "rcode-schema",
@@ -4561,7 +4561,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-studio"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "axum",
  "bytes",
@@ -4579,7 +4579,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-tools"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "globset",

@@ -228,6 +228,8 @@ mod tests {
             permissions: PermissionEngine::new(PermissionRules::default(), source.path()),
             cancel: tokio_util::sync::CancellationToken::new(),
             session_id: Some(session.id.to_string()),
+            subagent: None,
+            depth: 0,
         };
         (manager, session, ctx, source)
     }

@@ -4,6 +4,32 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] — 2026-11-25
+
+Subagents release. The primary agent can delegate a focused task to a child
+session and receive the child's final answer as a tool result.
+
+### Added
+
+- `task` tool with `prompt` and optional `agent` fields.
+- Child sessions with `parentId`, persisted title and full event/timeline history.
+- Child runs use the parent's approval policy and model/agent selection.
+- Maximum subagent depth of 2 and a 12-step child budget.
+- Cancellation propagation: cancelling the parent cancels the child.
+- Child run tracking in the live-run map, preventing concurrent runs in the same
+  child session.
+- Sidebar “sub” badge and header “subagent” marker.
+- Unit test for delegation/depth and API test for full parent → child → parent flow.
+
+### Known limitations
+
+- Child approval prompts live on the child session; the parent UI links to it but
+  does not inline the approval.
+- No token budget is enforced beyond the 12-step limit.
+- No LSP, terminal or plugin runtime yet.
+- GitLab CI jobs remain blocked by account identity verification; GitHub Actions
+  is green.
+
 ## [0.6.1] — 2026-11-25
 
 ### Fixed

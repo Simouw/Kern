@@ -17,6 +17,7 @@ pub mod models;
 pub mod snapshot;
 pub mod studio;
 pub mod studio_tools;
+pub mod subagent;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;

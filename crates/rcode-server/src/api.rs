@@ -1525,11 +1525,17 @@ pub(crate) async fn start_run_with(
     options.model = prompt.model;
     options.agent = prompt.agent;
     options.cancel = cancel;
-    options.approver = Arc::new(ServerApprover {
+    let approver: Arc<dyn Approver> = Arc::new(ServerApprover {
         pending: state.pending.clone(),
         store: state.store.clone(),
         timeout: Duration::from_secs(300),
     });
+    options.approver = approver.clone();
+    options.subagent = Some(Arc::new(crate::subagent::ServerSubagentRunner::new(
+        state.clone(),
+        approver,
+    )));
+    options.depth = 0;
     let mut instructions = read_instructions(&session.directory).unwrap_or_default();
     if let Some(workspace) = studio_workspace {
         options.workspace = Some(workspace);
@@ -1631,7 +1637,7 @@ pub(crate) async fn start_run_with(
     true
 }
 
-fn persist_prompt(
+pub(crate) fn persist_prompt(
     state: &AppState,
     session: &mut Session,
     texts: &[String],

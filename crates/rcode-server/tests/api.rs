@@ -9,7 +9,7 @@ use rcode_agent::{AgentEngine, ModelFactory};
 use rcode_auth::{CredentialManager, MemoryBackend};
 use rcode_core::AgentRegistry;
 use rcode_provider::{LanguageModel, LlmStream};
-use rcode_schema::llm::{FinishReason, LlmEvent, LlmRequest, ProviderError};
+use rcode_schema::llm::{FinishReason, LlmContent, LlmEvent, LlmRequest, LlmRole, ProviderError};
 use rcode_schema::{
     Config, EventPayload, Message, MessageId, ModelInfo, Part, PartData, PartId, Role, SessionId,
     Tokens,
@@ -62,16 +62,87 @@ impl LanguageModel for EchoModel {
     }
 }
 
-struct EchoFactory {
-    model: Arc<EchoModel>,
+struct GenericFactory {
+    model: Arc<dyn LanguageModel>,
 }
 
-impl ModelFactory for EchoFactory {
+impl ModelFactory for GenericFactory {
     fn build(
         &self,
         _model: &rcode_schema::session::ModelRef,
     ) -> Result<Arc<dyn LanguageModel>, ProviderError> {
         Ok(self.model.clone())
+    }
+}
+
+struct DelegatingModel;
+
+#[async_trait]
+impl LanguageModel for DelegatingModel {
+    async fn stream(
+        &self,
+        request: LlmRequest,
+        _cancel: CancellationToken,
+    ) -> Result<LlmStream, ProviderError> {
+        let user_text = request
+            .messages
+            .iter()
+            .filter(|message| message.role == LlmRole::User)
+            .flat_map(|message| &message.content)
+            .filter_map(|content| match content {
+                LlmContent::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .to_lowercase();
+        let has_tool_result = request
+            .messages
+            .iter()
+            .any(|message| message.role == LlmRole::Tool);
+        if user_text.contains("delegate") && !has_tool_result {
+            return Ok(Box::pin(futures::stream::iter(vec![
+                Ok(LlmEvent::ToolCall {
+                    id: "call_task".into(),
+                    name: "task".into(),
+                    arguments: json!({"prompt": "child work"}),
+                }),
+                Ok(LlmEvent::Usage {
+                    tokens: Tokens::default(),
+                }),
+                Ok(LlmEvent::Finish {
+                    reason: FinishReason::ToolCalls,
+                }),
+            ])));
+        }
+        let text = if user_text.contains("child work") {
+            "child done"
+        } else {
+            "parent done"
+        };
+        Ok(Box::pin(futures::stream::iter(vec![
+            Ok(LlmEvent::TextDelta { text: text.into() }),
+            Ok(LlmEvent::Finish {
+                reason: FinishReason::Stop,
+            }),
+        ])))
+    }
+
+    fn info(&self) -> &ModelInfo {
+        static INFO: std::sync::OnceLock<ModelInfo> = std::sync::OnceLock::new();
+        INFO.get_or_init(|| ModelInfo {
+            id: "delegate".into(),
+            name: "Delegate".into(),
+            limit: rcode_schema::ModelLimit {
+                context: 100_000,
+                output: 4_000,
+            },
+            ..Default::default()
+        })
+    }
+
+    fn protocol(&self) -> rcode_schema::Protocol {
+        rcode_schema::Protocol::ChatCompletions
     }
 }
 
@@ -88,10 +159,7 @@ fn fixture() -> Fixture {
 }
 
 fn fixture_with_delay(delay_ms: u64) -> Fixture {
-    let dir = tempfile::tempdir().expect("tmp");
-    let store = Arc::new(Store::open_memory().expect("store"));
-    let project = store.project_for_directory(dir.path()).expect("project");
-    let model = Arc::new(EchoModel {
+    fixture_with_model(Arc::new(EchoModel {
         delay_ms,
         info: ModelInfo {
             id: "echo".into(),
@@ -102,10 +170,16 @@ fn fixture_with_delay(delay_ms: u64) -> Fixture {
             },
             ..Default::default()
         },
-    });
+    }))
+}
+
+fn fixture_with_model(model: Arc<dyn LanguageModel>) -> Fixture {
+    let dir = tempfile::tempdir().expect("tmp");
+    let store = Arc::new(Store::open_memory().expect("store"));
+    let project = store.project_for_directory(dir.path()).expect("project");
     let engine = Arc::new(AgentEngine::new(
         store.clone(),
-        Arc::new(EchoFactory { model }),
+        Arc::new(GenericFactory { model }),
         ToolRegistry::builtin(),
         AgentRegistry::builtin(),
         Config::default(),
@@ -1458,6 +1532,90 @@ async fn a_mission_can_run_in_its_isolated_workspace() {
     let workspace =
         std::path::PathBuf::from(created["mission"]["workspace"].as_str().expect("workspace"));
     assert!(workspace.is_dir());
+}
+
+#[tokio::test]
+async fn the_task_tool_creates_and_runs_a_child_session() {
+    let fixture = fixture_with_model(Arc::new(DelegatingModel));
+    fixture
+        .state
+        .config
+        .write()
+        .expect("config")
+        .never_ask_permissions = true;
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let id = SessionId(session["id"].as_str().expect("id").to_string());
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{}/message", id.as_str()),
+            Some(&fixture.token),
+            Some(json!({
+                "parts": [{"type": "text", "text": "delegate this"}],
+                "model": "fake/echo"
+            })),
+        ))
+        .await
+        .expect("send");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    for _ in 0..300 {
+        if !fixture.state.runs.lock().await.contains_key(id.as_str()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let sessions = fixture
+        .state
+        .store
+        .list_sessions(None, 100)
+        .expect("sessions");
+    let child = sessions
+        .iter()
+        .find(|session| session.parent_id.as_ref() == Some(&id))
+        .expect("child session");
+    assert!(child.title.as_deref().unwrap_or("").contains("Subagent"));
+    let child_messages = fixture
+        .state
+        .store
+        .list_messages(&child.id)
+        .expect("child messages");
+    let child_parts = fixture
+        .state
+        .store
+        .list_session_parts(&child.id)
+        .expect("child parts");
+    assert!(child_messages
+        .iter()
+        .any(|message| message.role == Role::User));
+    assert!(child_parts
+        .iter()
+        .any(|part| part.data.as_text() == Some("child done")));
+
+    let parent_parts = fixture
+        .state
+        .store
+        .list_session_parts(&id)
+        .expect("parent parts");
+    assert!(parent_parts
+        .iter()
+        .any(|part| part.data.as_text() == Some("parent done")));
 }
 
 #[tokio::test]

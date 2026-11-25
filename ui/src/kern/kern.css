@@ -6114,3 +6114,15 @@ details.tool-line > summary::-webkit-details-marker {
     font-size: 18px;
   }
 }
+
+.chat-row-sub {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: var(--text-quaternary);
+  background: rgba(255, 255, 255, 0.04);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}

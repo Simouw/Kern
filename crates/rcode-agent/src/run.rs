@@ -13,7 +13,7 @@ use rcode_schema::{
     ToolStatus,
 };
 use rcode_storage::Store;
-use rcode_tools::{ToolContext, ToolRegistry};
+use rcode_tools::{SubagentRunner, ToolContext, ToolRegistry};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -96,6 +96,10 @@ pub struct RunOptions {
     pub workspace: Option<std::path::PathBuf>,
     /// Allow tools whose policy is `Ask` without a prompt. `Deny` still wins.
     pub never_ask: bool,
+    /// Runner used by the `task` tool for child sessions.
+    pub subagent: Option<Arc<dyn SubagentRunner>>,
+    /// Zero for the primary agent; incremented for each child.
+    pub depth: u32,
 }
 
 impl RunOptions {
@@ -110,6 +114,8 @@ impl RunOptions {
             instructions: None,
             workspace: None,
             never_ask: false,
+            subagent: None,
+            depth: 0,
         }
     }
 
@@ -562,6 +568,8 @@ impl AgentEngine {
                     permissions: permissions.clone(),
                     cancel: options.cancel.child_token(),
                     session_id: Some(session.id.to_string()),
+                    subagent: options.subagent.clone(),
+                    depth: options.depth,
                 };
                 let execution = tokio::select! {
                     _ = options.cancel.cancelled() => Err(rcode_tools::ToolError::Cancelled),
