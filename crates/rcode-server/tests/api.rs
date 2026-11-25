@@ -969,6 +969,82 @@ async fn image_parts_are_persisted_as_file_parts() {
 }
 
 #[tokio::test]
+async fn a_session_can_be_branched_with_its_history() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory, "title": "Original"})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let id = SessionId(session["id"].as_str().expect("id").to_string());
+    let message = Message {
+        id: MessageId::new(),
+        session_id: id.clone(),
+        role: Role::User,
+        seq: fixture.state.store.next_seq(&id).expect("seq"),
+        time_created: rcode_schema::now_ms(),
+        time_updated: rcode_schema::now_ms(),
+        model: None,
+        agent: None,
+    };
+    fixture.state.store.add_message(&message).expect("message");
+    fixture
+        .state
+        .store
+        .put_part(&Part {
+            id: PartId::new(),
+            message_id: message.id,
+            session_id: id.clone(),
+            ordinal: 0,
+            data: PartData::Text {
+                text: "branch me".into(),
+            },
+            time_created: rcode_schema::now_ms(),
+            time_updated: rcode_schema::now_ms(),
+        })
+        .expect("part");
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{}/fork", id.as_str()),
+            Some(&fixture.token),
+            Some(json!({"title": "Branch"})),
+        ))
+        .await
+        .expect("fork");
+    assert_eq!(response.status(), StatusCode::OK);
+    let branch = body_json(response).await;
+    let branch_id = SessionId(branch["id"].as_str().expect("branch id").to_string());
+    assert_eq!(branch["parentId"], id.as_str());
+    let messages = fixture
+        .state
+        .store
+        .list_messages(&branch_id)
+        .expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        fixture
+            .state
+            .store
+            .list_parts(&messages[0].id)
+            .expect("parts")
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn api_keys_can_be_stored_and_listed_without_exposing_secrets() {
     let fixture = fixture();
     let response = fixture

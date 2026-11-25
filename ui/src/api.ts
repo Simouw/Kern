@@ -231,6 +231,11 @@ export const api = {
     request<Session>("/api/session", { method: "POST", body: JSON.stringify(body) }),
   deleteSession: (id: string) => request<{ deleted: boolean }>(`/api/session/${id}`, { method: "DELETE" }),
   adopt: (id: string) => request<Session>(`/api/session/${id}/adopt`, { method: "POST" }),
+  forkSession: (id: string, title?: string) =>
+    request<Session>(`/api/session/${id}/fork`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }),
   timeline: (id: string) => request<TimelineItem[]>(`/api/session/${id}/message`),
   send: (
     id: string,
@@ -572,6 +577,15 @@ const query = (params: Record<string, string | number | boolean | undefined>) =>
   return value ? `?${value}` : "";
 };
 
+export type GitWorktree = {
+  path: string;
+  head?: string | null;
+  branch?: string | null;
+  bare: boolean;
+  detached: boolean;
+  locked: boolean;
+};
+
 export type GitProject = {
   projectId: string;
   name?: string | null;
@@ -586,6 +600,17 @@ export type GitProject = {
 
 export const gitApi = {
   projects: () => request<GitProject[]>("/api/git/projects"),
+  worktrees: (path: string) => request<GitWorktree[]>(`/api/git/worktrees${query({ path })}`),
+  worktreeAdd: (path: string, branch: string, directory?: string, createBranch = true) =>
+    request<{ ok: boolean; directory: string }>("/api/git/worktree", {
+      method: "POST",
+      body: JSON.stringify({ path, branch, directory, createBranch }),
+    }),
+  worktreeRemove: (path: string, directory: string, force = false) =>
+    request<{ ok: boolean }>("/api/git/worktree/remove", {
+      method: "POST",
+      body: JSON.stringify({ path, directory, force }),
+    }),
   status: (path: string) => request<GitStatus>(`/api/git/status${query({ path })}`),
   discover: (root: string, depth = 4) =>
     request<unknown[]>("/api/git/discover", {

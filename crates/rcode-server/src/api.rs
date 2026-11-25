@@ -777,6 +777,75 @@ pub async fn resume_queue(
     Ok(Json(json!({"accepted": true})))
 }
 
+#[derive(Deserialize)]
+pub struct ForkInput {
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// Creates a new session containing a copy of the source messages and parts.
+/// The new session keeps the project, directory, agent and model so it can be
+/// continued immediately.
+pub async fn fork_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ForkInput>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let source = state
+        .store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::not_found("session not found"))?;
+    let messages = state.store.list_messages(&id)?;
+    let parts = state.store.list_session_parts(&id)?;
+    let now = rcode_schema::now_ms();
+    let mut session = Session::new(source.project_id.clone(), source.directory.clone());
+    session.parent_id = Some(source.id.clone());
+    session.agent = source.agent.clone();
+    session.model = source.model.clone();
+    session.title = Some(
+        body.title
+            .or_else(|| source.title.clone())
+            .map(|title| format!("{title} · branch"))
+            .unwrap_or_else(|| "Branched chat".into()),
+    );
+    session.time_created = now;
+    session.time_updated = now;
+    state.store.create_session(&session)?;
+    state.store.set_session_state(
+        &session.id,
+        "idle",
+        "none",
+        now,
+        None,
+        None,
+        false,
+        None,
+        now,
+    )?;
+    for message in messages {
+        let mut cloned = message.clone();
+        cloned.id = MessageId::new();
+        cloned.session_id = session.id.clone();
+        cloned.seq = state.store.next_seq(&session.id)?;
+        state.store.add_message(&cloned)?;
+        for part in parts.iter().filter(|part| part.message_id == message.id) {
+            let mut cloned_part = part.clone();
+            cloned_part.id = PartId::new();
+            cloned_part.message_id = cloned.id.clone();
+            cloned_part.session_id = session.id.clone();
+            state.store.put_part(&cloned_part)?;
+        }
+    }
+    let _ = state.bus.publish(
+        session.id.as_str(),
+        EventPayload::SessionUpdated {
+            session: session.clone(),
+        },
+    );
+    Ok(Json(json!(session)))
+}
+
 pub async fn delete_session(
     State(state): State<AppState>,
     Path(id): Path<String>,

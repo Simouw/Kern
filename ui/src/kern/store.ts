@@ -782,6 +782,20 @@ export async function deleteSession(session: Session) {
   }
 }
 
+export async function branchSession() {
+  const session = current();
+  if (!session) return;
+  try {
+    const created = await api.forkSession(session.id);
+    await refreshSessions();
+    await refreshInbox();
+    await openSession(created);
+    notify("Chat branched. The history was copied.", { tone: "success", timeout: 1800 });
+  } catch (cause) {
+    setError(String(cause));
+  }
+}
+
 export async function adoptSession(session: Session) {
   try {
     const updated = await api.adopt(session.id);

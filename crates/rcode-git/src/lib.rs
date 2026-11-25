@@ -11,5 +11,5 @@ pub mod repo;
 pub use github::{GithubClient, GithubError, GithubStatus, Issue, PullRequest, Release};
 pub use repo::{
     discover, BranchInfo, CommitInfo, Counts, Diff, FileStatus, GitError, Operation, RepoInfo,
-    RepoStatus, Result,
+    RepoStatus, Result, WorktreeInfo,
 };

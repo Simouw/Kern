@@ -1,6 +1,7 @@
 import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import type { Message, Part, TimelineItem } from "../api";
 import { Icon } from "./icons";
+import { send } from "./store";
 
 type Turn = {
   id: string;
@@ -424,6 +425,11 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
                 <div class="rc-error-row">
                   <Icon name="alert-triangle" size={14} />
                   <span>{(row as Extract<Row, { kind: "error" }>).text}</span>
+                  <Show when={userText() && !props.busy}>
+                    <button class="btn ghost tiny" onClick={() => void send(userText())}>
+                      <Icon name="rotate-ccw" size={11} /> Retry
+                    </button>
+                  </Show>
                 </div>
               </Match>
             </Switch>

@@ -5767,3 +5767,7 @@ details.tool-line > summary::-webkit-details-marker {
   object-fit: cover;
   flex: none;
 }
+
+.rc-error-row .btn {
+  margin-left: auto;
+}

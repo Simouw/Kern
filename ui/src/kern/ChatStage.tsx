@@ -8,6 +8,7 @@ import Timeline from "./Timeline";
 import { ChatGroups, SortSwitch } from "./Sidebar";
 import {
   blockingEntries,
+  branchSession,
   busy,
   closeTab,
   current,
@@ -185,6 +186,10 @@ export default function ChatStage() {
           <button class="menu-row" onClick={() => { setMoreOpen(false); setFullAccessConfirm(true); }}>
             <Icon name="shield" size={16} />
             <span class="menu-row-copy"><b>Full Access</b><span>Permissions</span></span>
+          </button>
+          <button class="menu-row" onClick={() => { setMoreOpen(false); void branchSession(); }}>
+            <Icon name="git-branch" size={16} />
+            <span class="menu-row-copy"><b>Branch chat</b><span>Copy history to a new chat</span></span>
           </button>
           <div class="menu-sep" />
           <button class="menu-row" onClick={() => { setMoreOpen(false); openSettings("shortcuts"); }}>

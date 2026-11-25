@@ -1055,6 +1055,116 @@ fn strip_secret_sections(patch: &str) -> String {
     out
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeInfo {
+    pub path: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub bare: bool,
+    pub detached: bool,
+    pub locked: bool,
+}
+
+fn parse_worktrees(output: &str) -> Vec<WorktreeInfo> {
+    let mut items = Vec::new();
+    let mut current: Option<WorktreeInfo> = None;
+    for line in output.lines().chain(std::iter::once("")) {
+        if line.trim().is_empty() {
+            if let Some(item) = current.take() {
+                items.push(item);
+            }
+            continue;
+        }
+        if let Some(path) = line.strip_prefix("worktree ") {
+            if let Some(item) = current.take() {
+                items.push(item);
+            }
+            current = Some(WorktreeInfo {
+                path: path.to_string(),
+                head: None,
+                branch: None,
+                bare: false,
+                detached: false,
+                locked: false,
+            });
+            continue;
+        }
+        let Some(item) = current.as_mut() else {
+            continue;
+        };
+        if let Some(head) = line.strip_prefix("HEAD ") {
+            item.head = Some(head.to_string());
+        } else if let Some(branch) = line.strip_prefix("branch ") {
+            item.branch = Some(branch.trim_start_matches("refs/heads/").to_string());
+        } else if line == "bare" {
+            item.bare = true;
+        } else if line == "detached" {
+            item.detached = true;
+        } else if line.starts_with("locked") {
+            item.locked = true;
+        }
+    }
+    items
+}
+
+pub fn worktrees(path: &Path) -> Result<Vec<WorktreeInfo>> {
+    let output = git(path, &["worktree", "list", "--porcelain"])?;
+    Ok(parse_worktrees(&output))
+}
+
+/// Adds a worktree. When `directory` is empty, a sibling directory named
+/// `<repo>-<branch>` is used.
+pub async fn worktree_add(
+    path: &Path,
+    directory: Option<&str>,
+    branch: &str,
+    create_branch: bool,
+) -> Result<String> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err(GitError::Message("branch is required".into()));
+    }
+    let directory = match directory.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => std::path::PathBuf::from(value),
+        None => {
+            let name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("repo");
+            path.parent()
+                .unwrap_or(path)
+                .join(format!("{name}-{}", branch.replace('/', "-")))
+        }
+    };
+    let directory = directory.to_string_lossy().to_string();
+    let mut args = vec!["worktree".to_string(), "add".to_string()];
+    if create_branch {
+        args.push("-b".into());
+        args.push(branch.to_string());
+        args.push(directory.clone());
+    } else {
+        args.push(directory.clone());
+        args.push(branch.to_string());
+    }
+    git_async(path, &args).await?;
+    Ok(directory)
+}
+
+pub async fn worktree_remove(path: &Path, directory: &str, force: bool) -> Result<()> {
+    let directory = directory.trim();
+    if directory.is_empty() {
+        return Err(GitError::Message("worktree directory is required".into()));
+    }
+    let mut args = vec!["worktree".to_string(), "remove".to_string()];
+    if force {
+        args.push("--force".into());
+    }
+    args.push(directory.to_string());
+    git_async(path, &args).await?;
+    Ok(())
+}
+
 // ------------------------------------------------------------------ helper
 
 fn git(path: &Path, args: &[&str]) -> Result<String> {
@@ -1132,6 +1242,24 @@ mod tests {
         assert!(status.counts.unstaged >= 1);
         assert!(status.counts.untracked >= 1);
         assert_eq!(status.last_commit.expect("commit").subject, "initial");
+    }
+
+    #[tokio::test]
+    async fn creates_lists_and_removes_worktrees() {
+        let dir = init_repo();
+        let target = worktree_add(dir.path(), None, "feature/worktree", true)
+            .await
+            .expect("add worktree");
+        let items = worktrees(dir.path()).expect("list worktrees");
+        assert!(items.iter().any(|item| item.path == target));
+        assert!(items
+            .iter()
+            .any(|item| item.branch.as_deref() == Some("feature/worktree")));
+        worktree_remove(dir.path(), &target, true)
+            .await
+            .expect("remove worktree");
+        let items = worktrees(dir.path()).expect("list after remove");
+        assert!(!items.iter().any(|item| item.path == target));
     }
 
     #[test]

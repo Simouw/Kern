@@ -176,6 +176,7 @@ pub fn router(state: AppState) -> Router {
                 .patch(api::update_session),
         )
         .route("/api/session/{id}/adopt", post(api::adopt_session))
+        .route("/api/session/{id}/fork", post(api::fork_session))
         .route("/api/session/{id}/event-cursor", get(api::event_cursor))
         .route("/api/session/{id}/state", get(api::session_state))
         .route("/api/inbox", get(api::list_inbox))
@@ -254,6 +255,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/git/tags", post(git_api::tags))
         .route("/api/git/abort", post(git_api::abort))
         .route("/api/git/resolve", post(git_api::resolve))
+        .route("/api/git/worktrees", get(git_api::worktrees))
+        .route("/api/git/worktree", post(git_api::worktree_add))
+        .route("/api/git/worktree/remove", post(git_api::worktree_remove))
         .route("/api/git/projects", get(git_api::projects))
         .route("/api/github/status", get(git_api::github_status))
         .route("/api/github/pulls", get(git_api::github_pulls))

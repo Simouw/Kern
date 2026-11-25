@@ -76,3 +76,10 @@ and branch mutations require the normal permission approval.
   merge.
 - `gix` handles read/status; network and history-mutating operations use `git`.
 - No submodule UI, no LFS-specific flow, no commit graph rendering yet.
+
+## Worktrees
+
+The Branches tab lists Git worktrees and can create one with a new branch or
+remove an existing one. The API is `/api/git/worktrees` (list),
+`/api/git/worktree` (create) and `/api/git/worktree/remove`. The default target
+is a sibling directory named `<repo>-<branch>`.

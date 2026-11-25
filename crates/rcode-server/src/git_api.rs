@@ -348,6 +348,55 @@ pub async fn fetch(Json(body): Json<FilesInput>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"output": output})))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeInput {
+    pub path: String,
+    pub branch: String,
+    #[serde(default)]
+    pub directory: Option<String>,
+    #[serde(default)]
+    pub create_branch: bool,
+}
+
+#[derive(Deserialize)]
+pub struct WorktreeRemoveInput {
+    pub path: String,
+    pub directory: String,
+    #[serde(default)]
+    pub force: bool,
+}
+
+pub async fn worktrees(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
+    let path = repo_path(&query.path)?;
+    let items = tokio::task::spawn_blocking(move || repo::worktrees(&path))
+        .await
+        .map_err(|error| ApiError::bad_request(error.to_string()))?
+        .map_err(git_error)?;
+    Ok(Json(json!(items)))
+}
+
+pub async fn worktree_add(Json(body): Json<WorktreeInput>) -> ApiResult<Json<Value>> {
+    let path = repo_path(&body.path)?;
+    let directory = repo::worktree_add(
+        &path,
+        body.directory.as_deref(),
+        &body.branch,
+        body.create_branch,
+    )
+    .await
+    .map_err(git_error)?;
+    Ok(Json(json!({"ok": true, "directory": directory})))
+}
+
+pub async fn worktree_remove(Json(body): Json<WorktreeRemoveInput>) -> ApiResult<Json<Value>> {
+    let path = repo_path(&body.path)?;
+    repo::worktree_remove(&path, &body.directory, body.force)
+        .await
+        .map_err(git_error)?;
+    Ok(Json(json!({"ok": true})))
+}
+
 pub async fn pull(Json(body): Json<PullInput>) -> ApiResult<Json<Value>> {
     let path = repo_path(&body.path)?;
     let output = repo::pull(&path, body.mode.as_deref().unwrap_or("ff-only"))

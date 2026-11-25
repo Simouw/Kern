@@ -6,6 +6,7 @@ import {
   type GitDiff,
   type GitFile,
   type GitStatus,
+  type GitWorktree,
   type GithubIssue,
   type GithubRelease,
   type GithubStatus,
@@ -29,6 +30,8 @@ export default function GitView(props: Props) {
   const [status, setStatus] = createSignal<GitStatus | null>(null);
   const [commits, setCommits] = createSignal<GitCommit[]>([]);
   const [branches, setBranches] = createSignal<GitBranch[]>([]);
+  const [worktrees, setWorktrees] = createSignal<GitWorktree[]>([]);
+  const [worktreeBranch, setWorktreeBranch] = createSignal("");
   const [diff, setDiff] = createSignal<GitDiff | null>(null);
   const [selected, setSelected] = createSignal<GitFile | null>(null);
   const [tab, setTab] = createSignal<Tab>("changes");
@@ -49,15 +52,17 @@ export default function GitView(props: Props) {
   async function load() {
     setError("");
     try {
-      const [state, history, refs, githubState] = await Promise.all([
+      const [state, history, refs, trees, githubState] = await Promise.all([
         gitApi.status(props.path),
         gitApi.log(props.path, 60).catch(() => []),
         gitApi.branches(props.path).catch(() => []),
+        gitApi.worktrees(props.path).catch(() => []),
         gitApi.githubStatus().catch(() => null),
       ]);
       setStatus(state);
       setCommits(history);
       setBranches(refs);
+      setWorktrees(trees);
       setGithub(githubState);
       const current = selected();
       if (current) {
@@ -421,6 +426,54 @@ export default function GitView(props: Props) {
 
             <Show when={tab() === "branches"}>
               <section class="git-list">
+                <div class="section-head">
+                  <p class="micro">WORKTREES · {worktrees().length}</p>
+                </div>
+                <For each={worktrees()} fallback={<p class="micro faint">No worktrees.</p>}>
+                  {(tree) => (
+                    <div class="git-branch-row">
+                      <span class="git-code">{tree.branch ? "○" : "◇"}</span>
+                      <span>{tree.branch ?? tree.path}</span>
+                      <span class="micro faint">{tree.path}</span>
+                      <Show when={tree.path !== props.path}>
+                        <button
+                          class="studio-link"
+                          onClick={() =>
+                            void run(
+                              () => gitApi.worktreeRemove(props.path, tree.path, false),
+                              "Worktree removed.",
+                            )
+                          }
+                        >
+                          remove
+                        </button>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+                <div class="git-branch-create">
+                  <input
+                    class="input"
+                    placeholder="new worktree branch"
+                    value={worktreeBranch()}
+                    onInput={(event) => setWorktreeBranch(event.currentTarget.value)}
+                  />
+                  <button
+                    class="btn ghost small"
+                    disabled={!worktreeBranch().trim()}
+                    onClick={() =>
+                      void run(async () => {
+                        await gitApi.worktreeAdd(props.path, worktreeBranch().trim());
+                        setWorktreeBranch("");
+                      }, "Worktree created.")
+                    }
+                  >
+                    Add worktree
+                  </button>
+                </div>
+                <div class="section-head">
+                  <p class="micro">BRANCHES · {branches().length}</p>
+                </div>
                 <div class="git-branch-create">
                   <input
                     class="input"

@@ -70,10 +70,17 @@ applicable to this increment.
 | Desktop Tauri shell | `packages/desktop` | `rcode-desktop` | Partial | `cargo build -p rcode-desktop` | single process + embedded server + webview; installers not produced |
 | Single binary embeds the UI | — | `rcode-server/src/assets.rs` | Done | manual | `ui/dist` embedded at build time |
 | UI: Kern shell, sidebar, session, composer, timeline, tool cards, permissions, settings | `packages/app`, `packages/session-ui` | `ui/` | Done | build + visual check | Kern dark skin; tabs; inbox; Spotlight; mobile layout |
-| UI: command palette, files, VCS, terminal tabs | `packages/app` | — | Planned | — | |
+| UI: Spotlight, files, VCS, terminal tabs | `packages/app` | `ui/` | Partial | manual | Spotlight and Git done; files and terminal tabs planned |
 | Migration CLI | `cli/` | `rcode-cli` | Done | real DB dry run + apply | read-only source |
 | Headless `run` | `cli/` | `rcode-cli` | Done | agent tests | interactive/`--yes` approvals |
 | Security tests: no public MCP, prompt not exposed, token required | `server` tests | `rcode-server` | Done | `tests/api.rs` | |
+| Queue editing and reordering | `session/inbox.ts` | `rcode-server` | Done | API test | PATCH text, move index |
+| Full-text search | `search` | `rcode-storage`, `rcode-server` | Done | storage + API test | SQLite FTS5 over text parts and titles |
+| Image attachments | `packages/ai` | `rcode-schema`, `rcode-provider`, `rcode-server` | Done | history + API + provider tests | data URL file parts, OpenAI and Anthropic image blocks |
+| Desktop notifications | — | `ui/` | Done | manual | opt-in browser Notification API, permission toggle |
+| Git worktrees | `worktree.ts` | `rcode-git`, `rcode-server`, `ui/` | Done | repo test + manual | list, create with branch, remove |
+| Session branch / fork | `session.ts` | `rcode-server` | Done | API test | copies history up to the current head |
+| Retry failed turn | — | `ui/` | Done | manual | resends the last user text |
 | Security tests: path escape | — | `rcode-tools` | Done | tools tests | |
 | Security tests: no global config write | — | `tests/security` | Done | security test | |
 
@@ -89,5 +96,6 @@ applicable to this increment.
    source; AppImage/deb/dmg/msi packaging and signing are still to do.
 5. **MCP OAuth is not implemented.** Remote streamable HTTP works with static
    headers; OAuth discovery remains planned.
-6. **No automated browser test.** The Kern UI is checked with `tsc`, a production
-   build and manual Playwright passes; there is no committed E2E suite yet.
+6. **Browser smoke is not in CI.** The Kern UI is checked with `tsc`, a production
+   build and `npm run smoke`; the smoke script needs a Chromium binary and a running
+   server, so it is not part of the GitLab job yet.

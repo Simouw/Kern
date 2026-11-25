@@ -4,6 +4,40 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] — 2026-11-25
+
+Second local developer preview. Adds the notification, search, queue, image and
+Git worktree workflows that were deferred from 0.1.0.
+
+### Added
+
+- Native desktop notifications with an opt-in toggle in the notification panel.
+- Queue editing (PATCH) and reordering (move) APIs, plus edit/up/down controls
+  in the composer queue chips.
+- SQLite FTS5 index over message text and session titles, `/api/search`, and
+  server-backed Spotlight results with highlighted snippets.
+- Image attachments: up to 4 MB per image and 8 MB total, persisted as `file`
+  parts and encoded natively for OpenAI Chat Completions and Anthropic Messages.
+- Text attachments remain capped at 96 KB per file / 256 KB total.
+- Git worktrees: list, create (with a new branch) and remove, exposed in the
+  Branches tab.
+- Session branching: fork a chat and its history into a new session.
+- Retry failed turns from the error row.
+
+### Changed
+
+- The model catalog caps each provider at eight rows with an expand action.
+- The notification panel defaults to "All" and offers a desktop-alert toggle.
+
+### Known limitations
+
+- No message text editing, revert/snapshot or per-message branch yet.
+- No MCP OAuth, subagents, LSP, terminal, plugin runtime or Studio missions.
+- No image attachment for models without vision support; the provider receives
+  the image block and may reject it.
+- No signed installer or auto-updater; build from source or use the Tauri shell.
+- GitLab CI jobs are blocked until the account completes identity verification.
+
 ## [0.1.0] — 2026-11-24
 
 First official local developer preview. Kern is the user-facing interface; the

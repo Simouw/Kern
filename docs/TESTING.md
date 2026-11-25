@@ -35,12 +35,13 @@ the shell, Settings, model picker, Spotlight, Git and page errors.
 | Agent loop | `crates/rcode-agent` unit | tool call → permission → execution → result → next step; denial; read-only refusal |
 | Tools | `crates/rcode-tools` unit | read/write/edit/patch/glob/grep, shell timeout/exit, SSRF guard, path escape |
 | Auth | `crates/rcode-auth` unit | device token parsing, SSO URL, org selection, Go meters, vault encryption + wrong passphrase |
-| Server | `crates/rcode-server/tests/api.rs` | health public, token required, session CRUD, run to idle, read-only adoption, no MCP/prompt routes, queued follow-up runs |
+| Server | `crates/rcode-server/tests/api.rs` | health public, token required, session CRUD, run to idle, read-only adoption, no MCP/prompt routes, queued follow-up runs, fork, search, image parts |
 | Studio API | `crates/rcode-server/tests/api.rs`, `studio.rs` | isolated copy, tokenised preview + inspector, selection, annotation, diff, refused/confirmed merge, studio tools |
 | Desktop shell | `cargo build -p rcode-desktop` | Tauri v2, embedded server, webview target, no IPC surface |
 | MCP | `crates/rcode-mcp` unit | stdio handshake against a mock Python server; streamable HTTP (JSON and SSE responses); explicit 401; tool adapter |
 | Studio | `crates/rcode-studio` unit | exclusions, diff, confirmation-gated merge with backup, inspector injection |
 | Plugin gate | `crates/rcode-plugin` unit | untriaged rejection, level mismatch, T3 opt-in, forbidden capabilities |
+| Search | `rcode-storage`, `tests/api.rs` | FTS5 index, snippet, title fallback |
 | Security | `tests/security` | no OpenCode path is ever touched; path/symlink escape refused |
 
 ## Not covered by automated tests
