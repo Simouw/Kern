@@ -6084,3 +6084,33 @@ details.tool-line > summary::-webkit-details-marker {
   font-family: var(--font-mono);
   font-size: 10px;
 }
+
+@media (max-width: 819px) {
+  .missions-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 38vh) minmax(0, 1fr);
+  }
+
+  .missions-side {
+    display: flex;
+    max-height: 38vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-faint);
+  }
+
+  .missions-side-head {
+    padding: 12px 14px 8px;
+  }
+
+  .missions-create {
+    padding: 6px 10px 10px;
+  }
+
+  .missions-main {
+    padding: 16px 12px 90px;
+  }
+
+  .missions-head h1 {
+    font-size: 18px;
+  }
+}

@@ -26,6 +26,7 @@ import {
   sessionState,
   setFullAccess,
   setFullAccessConfirm,
+  setMissionsOpen,
   setMobileTab,
   setOnboarding,
   setProjectPickerOpen,
@@ -326,6 +327,7 @@ export function MobileChats() {
           <div class="header-space">{project() ? `${projectName(project()!)} · ${projectSessions(project()!.id).length} chats` : "All projects"}</div>
         </div>
         <div class="header-actions">
+          <button class="icon-btn" onClick={() => setMissionsOpen(true)} aria-label="Studio missions"><Icon name="target" size={18} /></button>
           <button class="icon-btn" onClick={() => setSpotlightOpen(true)} aria-label="Search"><Icon name="search" size={18} /></button>
           <button class="icon-btn" onClick={() => setProjectPickerOpen(true)} aria-label="New chat"><Icon name="plus" size={18} /></button>
         </div>

@@ -4,6 +4,14 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] — 2026-11-25
+
+### Fixed
+
+- Studio missions are reachable on mobile from the Chats header.
+- The mission list and detail panes now stack vertically on narrow screens; the
+  previous CSS hid the list entirely.
+
 ## [0.5.0] — 2026-11-25
 
 Studio missions release. Missions are isolated project copies with an agent
@@ -30,7 +38,6 @@ session, a review diff and a confirmed merge.
 
 ### Known limitations
 
-- Missions are desktop-first; the mobile layout does not expose the mission list.
 - No MCP OAuth, subagents, LSP, terminal or plugin runtime.
 - GitLab CI jobs remain blocked by account identity verification.
 
