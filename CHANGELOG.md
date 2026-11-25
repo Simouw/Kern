@@ -4,6 +4,16 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] — 2026-11-25
+
+### Fixed
+
+- Revert and diff no longer fail when a run creates a file larger than the
+  checkpoint per-file limit. Limits apply while capturing; the deletion pass
+  scans the current workspace without them, so newly-created large files are
+  removed correctly.
+- Added a regression test with a 3 MiB file created after a checkpoint.
+
 ## [0.4.0] — 2026-11-25
 
 Workspace safety release. Every run now gets a content-addressed checkpoint and

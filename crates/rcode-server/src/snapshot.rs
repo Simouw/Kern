@@ -110,6 +110,7 @@ fn collect_files(
     directory: &Path,
     output: &mut Vec<PathBuf>,
     total: &mut u64,
+    enforce_limits: bool,
 ) -> Result<(), SnapshotError> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -128,17 +129,18 @@ fn collect_files(
         }
         let path = entry.path();
         if file_type.is_dir() {
-            collect_files(&path, output, total)?;
+            collect_files(&path, output, total, enforce_limits)?;
             continue;
         }
         if !file_type.is_file() {
             continue;
         }
         let size = entry.metadata()?.len();
-        if size > MAX_FILE_BYTES || *total + size > MAX_TOTAL_BYTES {
-            return Err(SnapshotError::TooLarge);
-        }
-        if output.len() >= MAX_FILES {
+        if enforce_limits
+            && (size > MAX_FILE_BYTES
+                || *total + size > MAX_TOTAL_BYTES
+                || output.len() >= MAX_FILES)
+        {
             return Err(SnapshotError::TooLarge);
         }
         *total += size;
@@ -181,7 +183,7 @@ pub fn capture(store: &Store, root: &Path) -> Result<Option<SnapshotRef>, Snapsh
     }
     let mut files = Vec::new();
     let mut total = 0u64;
-    if let Err(error) = collect_files(root, &mut files, &mut total) {
+    if let Err(error) = collect_files(root, &mut files, &mut total, true) {
         if matches!(error, SnapshotError::TooLarge) {
             return Ok(None);
         }
@@ -274,7 +276,7 @@ pub fn restore(
 
     let mut current = Vec::new();
     let mut total = 0u64;
-    collect_files(root, &mut current, &mut total)?;
+    collect_files(root, &mut current, &mut total, false)?;
     let mut removed = 0usize;
     for path in current {
         let relative_path = relative(root, &path)?;
@@ -324,7 +326,7 @@ pub fn diff(
     }
     let mut current = Vec::new();
     let mut total = 0u64;
-    collect_files(root, &mut current, &mut total)?;
+    collect_files(root, &mut current, &mut total, false)?;
     for path in current {
         let relative_path = relative(root, &path)?;
         if !expected.contains_key(&relative_path) {
@@ -362,16 +364,17 @@ mod tests {
 
         fs::write(dir.path().join("keep.txt"), "after").expect("write");
         fs::write(dir.path().join("new.txt"), "new").expect("write");
+        fs::write(dir.path().join("large.bin"), vec![0u8; 3 * 1024 * 1024]).expect("write");
         fs::remove_file(dir.path().join("src/code.rs")).expect("remove");
 
         let diff = diff(&store, dir.path(), &snapshot.hash).expect("diff");
         assert_eq!(diff.modified, 1);
-        assert_eq!(diff.added, 1);
+        assert_eq!(diff.added, 2);
         assert_eq!(diff.deleted, 1);
 
         let stats = restore(&store, dir.path(), &snapshot.hash).expect("restore");
         assert_eq!(stats.restored, 2);
-        assert_eq!(stats.removed, 1);
+        assert_eq!(stats.removed, 2);
         assert_eq!(
             fs::read_to_string(dir.path().join("keep.txt")).expect("read"),
             "before"
@@ -381,6 +384,7 @@ mod tests {
             "fn main() {}"
         );
         assert!(!dir.path().join("new.txt").exists());
+        assert!(!dir.path().join("large.bin").exists());
     }
 
     #[test]
