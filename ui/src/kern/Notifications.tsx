@@ -5,6 +5,10 @@ import { notify } from "../toast";
 import { Icon } from "./icons";
 import {
   blockingEntries,
+  desktopNotifications,
+  disableDesktopNotifications,
+  enableDesktopNotifications,
+  notificationPermission,
   inbox,
   notifFilter,
   notifPanelOpen,
@@ -174,6 +178,22 @@ export default function Notifications() {
               )}
             </For>
           </div>
+          <button
+            class="desktop-notify-toggle"
+            onClick={() => {
+              if (desktopNotifications()) disableDesktopNotifications();
+              else void enableDesktopNotifications();
+            }}
+          >
+            <Icon name="bell" size={13} />
+            <span>
+              {desktopNotifications()
+                ? "Desktop alerts on"
+                : notificationPermission() === "denied"
+                  ? "Desktop alerts blocked by the browser"
+                  : "Enable desktop alerts"}
+            </span>
+          </button>
           <div class="notif-list">
             <Show when={filtered().length > 0} fallback={<p class="notification-empty">Nothing here.</p>}>
               <For each={filtered()}>

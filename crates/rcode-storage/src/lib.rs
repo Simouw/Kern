@@ -251,6 +251,43 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Full-text search over user and assistant text parts. The caller builds a
+    /// safe FTS expression from user input.
+    pub fn search_parts(&self, expression: &str, limit: u32) -> Result<Vec<(String, String)>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT session_id, snippet(search_index, 3, '[', ']', '…', 14)
+             FROM search_index
+             WHERE search_index MATCH ?1
+             ORDER BY bm25(search_index)
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![expression, limit], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Titles are indexed through `LIKE` so sessions without text parts remain
+    /// searchable (for example a session created but not yet prompted).
+    pub fn search_titles(&self, query: &str, limit: u32) -> Result<Vec<Session>> {
+        let db = self.db()?;
+        let pattern = format!(
+            "%{}%",
+            query
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        let mut stmt = db.prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM session_v2
+             WHERE title LIKE ?1 ESCAPE '\\'
+             ORDER BY time_updated DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![pattern, limit], row_to_session)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn update_session(&self, session: &Session) -> Result<()> {
         let db = self.db()?;
         let model = session
@@ -1076,6 +1113,46 @@ mod tests {
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].data.as_text(), Some("hello"));
         assert_eq!(store.list_messages(&session.id).expect("messages").len(), 1);
+    }
+
+    #[test]
+    fn full_text_search_indexes_parts_and_titles() {
+        let (store, mut session) = store_with_session();
+        session.title = Some("Needle session".into());
+        store.update_session(&session).expect("title");
+
+        let message = Message {
+            id: MessageId::new(),
+            session_id: session.id.clone(),
+            role: Role::User,
+            seq: store.next_seq(&session.id).expect("seq"),
+            time_created: rcode_schema::now_ms(),
+            time_updated: rcode_schema::now_ms(),
+            model: None,
+            agent: None,
+        };
+        store.add_message(&message).expect("message");
+        let part = Part {
+            id: PartId::new(),
+            message_id: message.id.clone(),
+            session_id: session.id.clone(),
+            ordinal: 0,
+            data: PartData::Text {
+                text: "the auth token is refreshed here".into(),
+            },
+            time_created: rcode_schema::now_ms(),
+            time_updated: rcode_schema::now_ms(),
+        };
+        store.put_part(&part).expect("part");
+
+        let hits = store.search_parts("\"auth token\"", 10).expect("search");
+        assert!(hits
+            .iter()
+            .any(|(id, snippet)| id == session.id.as_str()
+                && snippet.to_lowercase().contains("auth")));
+
+        let titles = store.search_titles("needle", 10).expect("titles");
+        assert!(titles.iter().any(|item| item.id == session.id));
     }
 
     #[test]

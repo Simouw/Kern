@@ -22,15 +22,34 @@ pub fn build_history(messages: &[Message], parts: &[Part]) -> Vec<LlmMessage> {
         message_parts.sort_by_key(|part| part.ordinal);
         match message.role {
             Role::User => {
-                let text = message_parts
-                    .iter()
-                    .filter_map(|part| part.data.as_text())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if !text.trim().is_empty() {
+                let mut content = Vec::new();
+                for part in &message_parts {
+                    match &part.data {
+                        PartData::Text { text } if !text.trim().is_empty() => {
+                            content.push(LlmContent::Text { text: text.clone() });
+                        }
+                        PartData::File {
+                            mime: Some(mime),
+                            url: Some(url),
+                            ..
+                        } if mime.starts_with("image/") => {
+                            if let Some(data) = url
+                                .strip_prefix("data:")
+                                .and_then(|value| value.split_once(','))
+                            {
+                                content.push(LlmContent::Image {
+                                    mime: mime.clone(),
+                                    data: data.1.to_string(),
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !content.is_empty() {
                     history.push(LlmMessage {
                         role: rcode_schema::llm::LlmRole::User,
-                        content: vec![LlmContent::Text { text }],
+                        content,
                     });
                 }
             }
@@ -171,6 +190,26 @@ mod tests {
         assert_eq!(history[1].content.len(), 2);
         assert_eq!(history[2].role, rcode_schema::llm::LlmRole::Tool);
         assert_eq!(history[2].content.len(), 1);
+    }
+
+    #[test]
+    fn user_image_parts_become_image_content() {
+        let user = message(Role::User, 1);
+        let parts = vec![part(
+            &user,
+            0,
+            PartData::File {
+                path: "shot.png".into(),
+                mime: Some("image/png".into()),
+                url: Some("data:image/png;base64,aGVsbG8=".into()),
+            },
+        )];
+        let history = build_history(&[user], &parts);
+        assert_eq!(history.len(), 1);
+        assert!(history[0].content.iter().any(|content| matches!(
+            content,
+            LlmContent::Image { mime, data } if mime == "image/png" && data == "aGVsbG8="
+        )));
     }
 
     #[test]

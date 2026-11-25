@@ -51,12 +51,21 @@ pub struct PendingPermission {
 }
 
 pub type PendingApprovals = Arc<tokio::sync::Mutex<HashMap<String, PendingPermission>>>;
+/// One image attached to a prompt. `data` is base64 without a data URL prefix.
+#[derive(Clone, Debug)]
+pub struct PromptImage {
+    pub mime: String,
+    pub data: String,
+    pub name: Option<String>,
+}
+
 /// A prompt accepted while a session is busy. It is persisted only when its run
 /// starts, so message `seq` stays causally ordered.
 #[derive(Clone, Debug)]
 pub struct QueuedPrompt {
     pub id: String,
     pub texts: Vec<String>,
+    pub images: Vec<PromptImage>,
     pub model: Option<rcode_schema::session::ModelRef>,
     pub agent: Option<String>,
     /// When true, the prompt asks the run to steer at the next safe boundary.
@@ -170,6 +179,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/session/{id}/event-cursor", get(api::event_cursor))
         .route("/api/session/{id}/state", get(api::session_state))
         .route("/api/inbox", get(api::list_inbox))
+        .route("/api/search", get(api::search))
         .route("/api/session/{id}/read", post(api::mark_session_read))
         .route(
             "/api/session/{id}/reviewed",
@@ -178,7 +188,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/session/{id}/queue", get(api::list_queue))
         .route(
             "/api/session/{id}/queue/{queueID}",
-            delete(api::delete_queue),
+            delete(api::delete_queue).patch(api::update_queue),
+        )
+        .route(
+            "/api/session/{id}/queue/{queueID}/move",
+            post(api::move_queue),
         )
         .route(
             "/api/session/{id}/queue/{queueID}/resume",

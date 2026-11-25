@@ -81,6 +81,10 @@ export const [studioSelectRequested, setStudioSelectRequested] = createSignal(fa
 export const [recrafter, setRecrafter] = createSignal(false);
 
 export const [notificationsOpen, setNotificationsOpen] = createSignal(false);
+export const [desktopNotifications, setDesktopNotifications] = createSignal<boolean>(readStore<boolean>("kern.desktopNotifications", false));
+export const [notificationPermission, setNotificationPermission] = createSignal<string>(
+  typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+);
 export const [notifFilter, setNotifFilter] = createSignal<InboxFilter>("all");
 export const [notifPanelOpen, setNotifPanelOpen] = createSignal(false);
 export const [spotlightOpen, setSpotlightOpen] = createSignal(false);
@@ -259,6 +263,38 @@ function scheduleInbox() {
   inboxTimer = window.setTimeout(() => void refreshInbox(), 240);
 }
 
+export async function enableDesktopNotifications() {
+  if (typeof Notification === "undefined") {
+    notify("Desktop notifications are not available in this webview.", { tone: "error" });
+    return;
+  }
+  const permission = await Notification.requestPermission();
+  setNotificationPermission(permission);
+  setDesktopNotifications(permission === "granted");
+  writeStore("kern.desktopNotifications", permission === "granted");
+  notify(
+    permission === "granted" ? "Desktop alerts enabled." : "Desktop alerts were not allowed.",
+    { tone: permission === "granted" ? "success" : "error", timeout: 2200 },
+  );
+}
+
+export function disableDesktopNotifications() {
+  setDesktopNotifications(false);
+  writeStore("kern.desktopNotifications", false);
+}
+
+function desktopNotify(title: string, body: string) {
+  if (!desktopNotifications() || typeof Notification === "undefined") return;
+  if (Notification.permission !== "granted") return;
+  if (!document.hidden) return;
+  try {
+    const note = new Notification(title, { body, silent: false });
+    note.onclick = () => window.focus();
+  } catch {
+    /* notifications are best effort */
+  }
+}
+
 async function refreshSessions() {
   try {
     const list = await api.sessions();
@@ -338,6 +374,7 @@ function connect(id: string) {
             ? { ...row, state: "needs_approval", attention: "needs_you", since: Date.now(), currentAction: event.properties.title }
             : row,
         );
+        desktopNotify("Approval needed", current()?.title || event.properties.title || "Kern needs you");
         scheduleInbox();
         break;
       case "permission.replied":
@@ -358,6 +395,7 @@ function connect(id: string) {
         scheduleInbox();
         break;
       case "session.idle":
+        desktopNotify("Turn complete", current()?.title || "Ready to review");
         setBusy(false);
         setQueued(false);
         setPermission(null);
@@ -369,6 +407,7 @@ function connect(id: string) {
         break;
       case "session.error":
         setError(event.properties.message ?? "Session error");
+        desktopNotify("Run failed", current()?.title || event.properties.message || "The last run failed");
         setBusy(false);
         setSessionState((row) =>
           row ? { ...row, state: "failed", attention: "needs_you", currentAction: event.properties.message } : row,
@@ -514,9 +553,17 @@ export async function openProject(directory: string) {
   }
 }
 
-export async function send(text: string, model?: string, agent?: string, attachmentIds: string[] = []) {
+export type OutgoingImage = { mime: string; data: string; name: string };
+
+export async function send(
+  text: string,
+  model?: string,
+  agent?: string,
+  attachmentIds: string[] = [],
+  images: OutgoingImage[] = [],
+) {
   const session = current();
-  if (!session || !text.trim()) return;
+  if (!session || (!text.trim() && images.length === 0)) return;
   setError("");
   setBusy(true);
   try {
@@ -525,9 +572,18 @@ export async function send(text: string, model?: string, agent?: string, attachm
       const preferred = preferredModel();
       if (preferred) effectiveModel = `${preferred.providerID}/${preferred.modelID}`;
     }
-    const prompt = recrafter() ? `Recrafter: inventory this project before answering.\n\n${text}` : text;
+    const base = text.trim() || "Describe the attached image.";
+    const prompt = recrafter() ? `Recrafter: inventory this project before answering.\n\n${base}` : base;
     const result = await api.send(session.id, {
-      parts: [{ type: "text", text: prompt }],
+      parts: [
+        { type: "text", text: prompt },
+        ...images.map((image) => ({
+          type: "image",
+          mime: image.mime,
+          data: image.data,
+          name: image.name,
+        })),
+      ],
       model: effectiveModel || undefined,
       agent: agent || composerAgent() || undefined,
       attachmentIds,
@@ -613,6 +669,37 @@ export async function deleteQueue(entry: QueueEntry) {
   if (!session) return;
   try {
     await api.deleteQueue(session.id, entry.id);
+    await refreshQueue(session.id);
+  } catch (cause) {
+    setError(String(cause));
+  }
+}
+
+export async function editQueue(entry: QueueEntry) {
+  const session = current();
+  if (!session) return;
+  const value = await askText({
+    title: "Edit queued message",
+    message: "This message will run when the current turn finishes.",
+    value: entry.texts.join("\n\n"),
+    placeholder: "Message",
+    confirmLabel: "Save",
+  });
+  if (value === null || !value.trim()) return;
+  try {
+    await api.updateQueue(session.id, entry.id, value.trim());
+    await refreshQueue(session.id);
+    notify("Queued message updated", { tone: "success", timeout: 1400 });
+  } catch (cause) {
+    setError(String(cause));
+  }
+}
+
+export async function moveQueue(entry: QueueEntry, index: number) {
+  const session = current();
+  if (!session) return;
+  try {
+    await api.moveQueue(session.id, entry.id, Math.max(0, index));
     await refreshQueue(session.id);
   } catch (cause) {
     setError(String(cause));

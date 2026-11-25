@@ -9,7 +9,9 @@ import {
   current,
   currentModel,
   deleteQueue,
+  editQueue,
   modelBrand,
+  moveQueue,
   openModelPicker,
   openSettings,
   openStudio,
@@ -28,16 +30,21 @@ import {
 import { notify } from "../toast";
 
 type AttachedFile = { id: string; name: string; bytes: number; content: string };
+type AttachedImage = { id: string; name: string; mime: string; data: string; bytes: number };
 
 const MAX_FILE_BYTES = 96 * 1024;
 const MAX_TOTAL_BYTES = 256 * 1024;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024;
 
 export default function Composer() {
   const [text, setText] = createSignal("");
   const [plusOpen, setPlusOpen] = createSignal(false);
   const [attachedFiles, setAttachedFiles] = createSignal<AttachedFile[]>([]);
+  const [attachedImages, setAttachedImages] = createSignal<AttachedImage[]>([]);
   let area: HTMLTextAreaElement | undefined;
   let fileInput: HTMLInputElement | undefined;
+  let imageInput: HTMLInputElement | undefined;
   let lastId = "";
 
   createEffect(() => {
@@ -110,15 +117,67 @@ export default function Composer() {
       }
     }
     if (next.length !== attachedFiles().length) {
+      const added = next.length - attachedFiles().length;
       setAttachedFiles(next);
-      notify(`${next.length - attachedFiles().length} file(s) attached`, { tone: "success", timeout: 1500 });
+      notify(`${added} file(s) attached`, { tone: "success", timeout: 1500 });
+    }
+  }
+
+  function readAsDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addImages(list: FileList | null) {
+    if (!list?.length) return;
+    let total = attachedImages().reduce((sum, image) => sum + image.bytes, 0);
+    const next = [...attachedImages()];
+    for (const file of Array.from(list)) {
+      if (!file.type.startsWith("image/")) {
+        notify(`${file.name} is not an image.`, { tone: "error", timeout: 2400 });
+        continue;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        notify(`${file.name} is larger than 4 MB.`, { tone: "error", timeout: 2800 });
+        continue;
+      }
+      if (total + file.size > MAX_IMAGE_TOTAL_BYTES) {
+        notify("Image attachment limit reached (8 MB total).", { tone: "error", timeout: 2800 });
+        break;
+      }
+      try {
+        const url = await readAsDataUrl(file);
+        const comma = url.indexOf(",");
+        const meta = url.slice(0, comma);
+        const mime = meta.split(":")[1]?.split(";")[0] ?? file.type;
+        next.push({
+          id: `${Date.now()}-${file.name}-${next.length}`,
+          name: file.name,
+          mime,
+          data: url.slice(comma + 1),
+          bytes: file.size,
+        });
+        total += file.size;
+      } catch (cause) {
+        notify(`Could not read ${file.name}: ${cause}`, { tone: "error", timeout: 2800 });
+      }
+    }
+    if (next.length !== attachedImages().length) {
+      const added = next.length - attachedImages().length;
+      setAttachedImages(next);
+      notify(`${added} image(s) attached`, { tone: "success", timeout: 1500 });
     }
   }
 
   function submit() {
     const value = text().trim();
-    if (!value || readOnly()) return;
     const files = attachedFiles();
+    const images = attachedImages();
+    if ((!value && files.length === 0 && images.length === 0) || readOnly()) return;
     const block = formatAttachments(files);
     const prompt = block ? `${value}\n\n${block}` : value;
     void send(
@@ -126,8 +185,10 @@ export default function Composer() {
       composerModel() || undefined,
       composerAgent() || undefined,
       studioAttachments().map((attachment) => attachment.id),
+      images.map((image) => ({ mime: image.mime, data: image.data, name: image.name })),
     );
     setAttachedFiles([]);
+    setAttachedImages([]);
     update("");
     if (area) {
       area.style.height = "auto";
@@ -149,7 +210,14 @@ export default function Composer() {
   return (
     <Show when={session()}>
       <div class="composer-wrap">
-        <Show when={recrafter() || studioAttachments().length > 0 || attachedFiles().length > 0}>
+        <Show
+          when={
+            recrafter() ||
+            studioAttachments().length > 0 ||
+            attachedFiles().length > 0 ||
+            attachedImages().length > 0
+          }
+        >
           <div class="attachments">
             <Show when={recrafter()}>
               <span class="attachment-chip mode-chip">
@@ -171,6 +239,21 @@ export default function Composer() {
                     class="icon-btn"
                     onClick={() => setAttachedFiles((list) => list.filter((item) => item.id !== file.id))}
                     aria-label={`Remove ${file.name}`}
+                  >
+                    <Icon name="x" size={10} />
+                  </button>
+                </span>
+              )}
+            </For>
+            <For each={attachedImages()}>
+              {(image) => (
+                <span class="attachment-chip" title={`${image.name} · ${Math.ceil(image.bytes / 1024)} KB`}>
+                  <img class="attachment-thumb" src={`data:${image.mime};base64,${image.data}`} alt="" />
+                  <span>{image.name}</span>
+                  <button
+                    class="icon-btn"
+                    onClick={() => setAttachedImages((list) => list.filter((item) => item.id !== image.id))}
+                    aria-label={`Remove ${image.name}`}
                   >
                     <Icon name="x" size={10} />
                   </button>
@@ -204,6 +287,32 @@ export default function Composer() {
                 <span class="queue-chip">
                   <Icon name="clock" size={12} />
                   <span>{entry.texts.join(" ")}</span>
+                  <button
+                    class="icon-btn"
+                    title="Move up"
+                    aria-label="Move queued message up"
+                    disabled={queue().findIndex((item) => item.id === entry.id) === 0}
+                    onClick={() => void moveQueue(entry, queue().findIndex((item) => item.id === entry.id) - 1)}
+                  >
+                    <Icon name="chevron-up" size={11} />
+                  </button>
+                  <button
+                    class="icon-btn"
+                    title="Move down"
+                    aria-label="Move queued message down"
+                    disabled={queue().findIndex((item) => item.id === entry.id) === queue().length - 1}
+                    onClick={() => void moveQueue(entry, queue().findIndex((item) => item.id === entry.id) + 1)}
+                  >
+                    <Icon name="chevron-down" size={11} />
+                  </button>
+                  <button
+                    class="icon-btn"
+                    title="Edit"
+                    aria-label="Edit queued message"
+                    onClick={() => void editQueue(entry)}
+                  >
+                    <Icon name="pencil" size={11} />
+                  </button>
                   <button
                     class="icon-btn"
                     title="Send now"
@@ -241,6 +350,16 @@ export default function Composer() {
             >
               <Icon name="paperclip" size={15} />
               <span class="menu-row-copy"><b>Attach text file…</b><span>Up to 96 KB · 256 KB total</span></span>
+            </button>
+            <button
+              class="menu-row"
+              onClick={() => {
+                setPlusOpen(false);
+                imageInput?.click();
+              }}
+            >
+              <Icon name="image" size={15} />
+              <span class="menu-row-copy"><b>Attach image…</b><span>PNG, JPEG, WebP or GIF · 4 MB</span></span>
             </button>
             <div class="menu-sep" />
             <div class="menu-head">Agent</div>
@@ -289,6 +408,17 @@ export default function Composer() {
           style={{ display: "none" }}
           onChange={(event) => {
             void addFiles(event.currentTarget.files);
+            event.currentTarget.value = "";
+          }}
+        />
+        <input
+          ref={imageInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          style={{ display: "none" }}
+          onChange={(event) => {
+            void addImages(event.currentTarget.files);
             event.currentTarget.value = "";
           }}
         />
@@ -347,7 +477,12 @@ export default function Composer() {
               </button>
             </Show>
             <span class="composer-hint">↵ send · ⇧↵ line</span>
-            <button class="send-btn" onClick={submit} aria-label="Send" disabled={readOnly() || !text().trim()}>
+            <button
+              class="send-btn"
+              onClick={submit}
+              aria-label="Send"
+              disabled={readOnly() || (!text().trim() && attachedFiles().length === 0 && attachedImages().length === 0)}
+            >
               <Icon name="arrow-up" size={16} />
             </button>
           </div>

@@ -287,6 +287,64 @@ pub async fn list_sessions(
     Ok(Json(json!(sessions)))
 }
 
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    pub q: String,
+    pub limit: Option<u32>,
+}
+
+/// Full-text search across session titles and message text. Results are
+/// deduplicated by session, with the best matching snippet retained.
+pub async fn search(
+    State(state): State<AppState>,
+    Query(query): Query<SearchQuery>,
+) -> ApiResult<Json<Value>> {
+    let raw = query.q.trim();
+    if raw.chars().count() < 2 {
+        return Ok(Json(Value::Array(Vec::new())));
+    }
+    let limit = query.limit.unwrap_or(20).clamp(1, 50);
+    let expression = raw
+        .split_whitespace()
+        .filter(|token| !token.is_empty())
+        .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut seen = HashSet::new();
+    let mut results = Vec::new();
+
+    if !expression.is_empty() {
+        for (session_id, snippet) in state.store.search_parts(&expression, limit * 3)? {
+            if !seen.insert(session_id.clone()) {
+                continue;
+            }
+            let Some(session) = rcode_schema::SessionId::parse(session_id.clone())
+                .and_then(|id| state.store.get_session(&id).ok().flatten())
+            else {
+                continue;
+            };
+            results.push(json!({"session": session, "snippet": snippet}));
+            if results.len() >= limit as usize {
+                break;
+            }
+        }
+    }
+
+    if results.len() < limit as usize {
+        for session in state.store.search_titles(raw, limit)? {
+            if !seen.insert(session.id.to_string()) {
+                continue;
+            }
+            results.push(json!({"session": session, "snippet": "Title match"}));
+            if results.len() >= limit as usize {
+                break;
+            }
+        }
+    }
+
+    Ok(Json(Value::Array(results)))
+}
+
 fn session_id(value: &str) -> ApiResult<SessionId> {
     SessionId::parse(value).ok_or_else(|| ApiError::bad_request("invalid session id"))
 }
@@ -515,6 +573,11 @@ fn prompt_json(prompt: &crate::QueuedPrompt) -> Value {
     json!({
         "id": prompt.id,
         "texts": prompt.texts,
+        "images": prompt.images.iter().map(|image| json!({
+            "mime": image.mime,
+            "data": image.data,
+            "name": image.name,
+        })).collect::<Vec<_>>(),
         "model": prompt.model,
         "agent": prompt.agent,
         "steer": prompt.steer,
@@ -534,6 +597,25 @@ fn prompt_from_value(id: String, value: &Value) -> crate::QueuedPrompt {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let images = value
+        .get("images")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some(crate::PromptImage {
+                        mime: item.get("mime")?.as_str()?.to_string(),
+                        data: item.get("data")?.as_str()?.to_string(),
+                        name: item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(ToOwned::to_owned),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let model = value
         .get("model")
         .cloned()
@@ -546,6 +628,7 @@ fn prompt_from_value(id: String, value: &Value) -> crate::QueuedPrompt {
     crate::QueuedPrompt {
         id,
         texts,
+        images,
         model,
         agent,
         steer,
@@ -570,6 +653,94 @@ pub async fn list_queue(
         })
         .collect::<Vec<_>>();
     Ok(Json(Value::Array(items)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateQueue {
+    pub text: Option<String>,
+    pub texts: Option<Vec<String>>,
+}
+
+pub async fn update_queue(
+    State(state): State<AppState>,
+    Path((id, queue_id)): Path<(String, String)>,
+    Json(body): Json<UpdateQueue>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let Some((entry_session, mut value, time_created)) = state.store.get_queue_entry(&queue_id)?
+    else {
+        return Err(ApiError::not_found("queue entry not found"));
+    };
+    if entry_session != id.as_str() {
+        return Err(ApiError::not_found("queue entry not found"));
+    }
+    let texts = body
+        .texts
+        .unwrap_or_else(|| body.text.map(|text| vec![text]).unwrap_or_default())
+        .into_iter()
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>();
+    if texts.is_empty() {
+        return Err(ApiError::bad_request("queued text cannot be empty"));
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert("texts".into(), json!(texts));
+    }
+    state
+        .store
+        .put_queue_entry(&queue_id, &id, &value, time_created)?;
+    if let Some(queue) = state.queue.lock().await.get_mut(id.as_str()) {
+        if let Some(prompt) = queue.iter_mut().find(|prompt| prompt.id == queue_id) {
+            prompt.texts = texts;
+        }
+    }
+    Ok(Json(json!({"updated": true, "entry": value})))
+}
+
+#[derive(Deserialize)]
+pub struct MoveQueue {
+    pub index: usize,
+}
+
+pub async fn move_queue(
+    State(state): State<AppState>,
+    Path((id, queue_id)): Path<(String, String)>,
+    Json(body): Json<MoveQueue>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let mut entries = state.store.list_queue_entries(&id)?;
+    let Some(current) = entries
+        .iter()
+        .position(|(entry_id, _, _)| entry_id == &queue_id)
+    else {
+        return Err(ApiError::not_found("queue entry not found"));
+    };
+    let target = body.index.min(entries.len().saturating_sub(1));
+    if target != current {
+        let entry = entries.remove(current);
+        entries.insert(target, entry);
+        let base = rcode_schema::now_ms();
+        for (index, (entry_id, value, _)) in entries.iter().enumerate() {
+            state
+                .store
+                .put_queue_entry(entry_id, &id, value, base + index as i64)?;
+        }
+        let ids = entries
+            .iter()
+            .map(|(entry_id, _, _)| entry_id.clone())
+            .collect::<Vec<_>>();
+        if let Some(queue) = state.queue.lock().await.get_mut(id.as_str()) {
+            let mut prompts = queue.drain(..).collect::<Vec<_>>();
+            prompts.sort_by_key(|prompt| {
+                ids.iter()
+                    .position(|entry_id| entry_id == &prompt.id)
+                    .unwrap_or(usize::MAX)
+            });
+            queue.extend(prompts);
+        }
+    }
+    Ok(Json(json!({"moved": true, "index": target})))
 }
 
 pub async fn delete_queue(
@@ -763,6 +934,10 @@ pub struct InputPart {
     #[serde(rename = "type")]
     pub kind: String,
     pub text: Option<String>,
+    pub mime: Option<String>,
+    /// Base64 image payload without a data URL prefix.
+    pub data: Option<String>,
+    pub name: Option<String>,
 }
 
 pub async fn send_message(
@@ -787,8 +962,25 @@ pub async fn send_message(
         .filter_map(|part| part.text.clone())
         .filter(|text| !text.trim().is_empty())
         .collect();
+    let images = body
+        .parts
+        .iter()
+        .filter(|part| part.kind == "image")
+        .filter_map(|part| {
+            Some(crate::PromptImage {
+                mime: part.mime.clone()?,
+                data: part.data.clone()?,
+                name: part.name.clone(),
+            })
+        })
+        .collect::<Vec<_>>();
+    if texts.is_empty() && images.is_empty() {
+        return Err(ApiError::bad_request(
+            "at least one text or image part is required",
+        ));
+    }
     if texts.is_empty() {
-        return Err(ApiError::bad_request("at least one text part is required"));
+        texts.push("Describe the attached image.".into());
     }
     if !body.attachment_ids.is_empty() {
         if let Some(block) = state
@@ -811,6 +1003,7 @@ pub async fn send_message(
     let prompt = crate::QueuedPrompt {
         id: format!("que_{}", ulid::Ulid::new()),
         texts,
+        images,
         model,
         agent,
         steer: false,
@@ -1015,7 +1208,13 @@ async fn start_run(state: AppState, id: SessionId, prompt: crate::QueuedPrompt) 
         started,
     );
     let needs_title = session.title.is_none();
-    if let Err(error) = persist_prompt(&state, &mut session, &prompt.texts, &prompt.agent) {
+    if let Err(error) = persist_prompt(
+        &state,
+        &mut session,
+        &prompt.texts,
+        &prompt.images,
+        &prompt.agent,
+    ) {
         tracing::error!(%error, "cannot persist prompt");
         state.runs.lock().await.remove(id.as_str());
         let now = rcode_schema::now_ms();
@@ -1156,6 +1355,7 @@ fn persist_prompt(
     state: &AppState,
     session: &mut Session,
     texts: &[String],
+    images: &[crate::PromptImage],
     agent: &Option<String>,
 ) -> Result<(), rcode_storage::Error> {
     if session.title.is_none() {
@@ -1200,16 +1400,38 @@ fn persist_prompt(
             message: message.clone(),
         },
     );
-    for (ordinal, text) in texts.iter().enumerate() {
+    let mut ordinal = 0u32;
+    for text in texts {
         let part = Part {
             id: PartId::new(),
             message_id: message.id.clone(),
             session_id: session.id.clone(),
-            ordinal: ordinal as u32,
+            ordinal,
             data: PartData::Text { text: text.clone() },
             time_created: now,
             time_updated: now,
         };
+        ordinal += 1;
+        state.store.put_part(&part)?;
+        let _ = state
+            .bus
+            .publish(session.id.as_str(), EventPayload::PartCreated { part });
+    }
+    for image in images {
+        let part = Part {
+            id: PartId::new(),
+            message_id: message.id.clone(),
+            session_id: session.id.clone(),
+            ordinal,
+            data: PartData::File {
+                path: image.name.clone().unwrap_or_else(|| "image".into()),
+                mime: Some(image.mime.clone()),
+                url: Some(format!("data:{};base64,{}", image.mime, image.data)),
+            },
+            time_created: now,
+            time_updated: now,
+        };
+        ordinal += 1;
         state.store.put_part(&part)?;
         let _ = state
             .bus

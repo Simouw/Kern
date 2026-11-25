@@ -30,6 +30,11 @@ pub enum LlmContent {
     Reasoning {
         text: String,
     },
+    Image {
+        mime: String,
+        /// Base64 payload without the `data:` prefix.
+        data: String,
+    },
     ToolCall {
         id: String,
         name: String,

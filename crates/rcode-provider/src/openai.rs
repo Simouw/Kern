@@ -106,7 +106,29 @@ fn convert_message(message: &LlmMessage) -> Vec<Value> {
     let text = message.text();
     match message.role {
         LlmRole::System => vec![json!({"role": "system", "content": text})],
-        LlmRole::User => vec![json!({"role": "user", "content": text})],
+        LlmRole::User => {
+            let images = message
+                .content
+                .iter()
+                .filter_map(|content| match content {
+                    LlmContent::Image { mime, data } => Some(json!({
+                        "type": "image_url",
+                        "image_url": {"url": format!("data:{mime};base64,{data}")}
+                    })),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if images.is_empty() {
+                vec![json!({"role": "user", "content": text})]
+            } else {
+                let mut blocks = Vec::new();
+                if !text.is_empty() {
+                    blocks.push(json!({"type": "text", "text": text}));
+                }
+                blocks.extend(images);
+                vec![json!({"role": "user", "content": blocks})]
+            }
+        }
         LlmRole::Tool => message
             .content
             .iter()
@@ -382,6 +404,27 @@ mod tests {
         );
         assert_eq!(body["messages"][3]["role"], "tool");
         assert_eq!(body["tools"][0]["function"]["name"], "read");
+    }
+
+    #[test]
+    fn user_images_use_the_chat_completions_image_block() {
+        let message = LlmMessage {
+            role: LlmRole::User,
+            content: vec![
+                LlmContent::Text {
+                    text: "look".into(),
+                },
+                LlmContent::Image {
+                    mime: "image/png".into(),
+                    data: "aGVsbG8=".into(),
+                },
+            ],
+        };
+        let values = convert_message(&message);
+        assert_eq!(values.len(), 1);
+        let blocks = values[0]["content"].as_array().expect("blocks");
+        assert!(blocks.iter().any(|block| block["type"] == "image_url"
+            && block["image_url"]["url"] == "data:image/png;base64,aGVsbG8="));
     }
 
     #[test]

@@ -240,6 +240,63 @@ const MIGRATIONS: &[(&str, &str)] = &[
     FROM session_v2;
     "#,
     ),
+    (
+        "0003_search_index",
+        r#"
+    CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
+      session_id UNINDEXED,
+      message_id UNINDEXED,
+      title,
+      body,
+      tokenize = 'unicode61'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS search_part_insert AFTER INSERT ON session_part
+    WHEN NEW.type IN ('text', 'reasoning')
+    BEGIN
+      INSERT INTO search_index (rowid, session_id, message_id, title, body)
+      VALUES (
+        NEW.rowid,
+        NEW.session_id,
+        NEW.message_id,
+        COALESCE((SELECT title FROM session_v2 WHERE id = NEW.session_id), ''),
+        COALESCE(json_extract(NEW.data, '$.text'), '')
+      );
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS search_part_delete AFTER DELETE ON session_part
+    BEGIN
+      DELETE FROM search_index WHERE rowid = OLD.rowid;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS search_part_update
+    AFTER UPDATE OF data, type ON session_part
+    BEGIN
+      DELETE FROM search_index WHERE rowid = OLD.rowid;
+      INSERT INTO search_index (rowid, session_id, message_id, title, body)
+      SELECT
+        NEW.rowid,
+        NEW.session_id,
+        NEW.message_id,
+        COALESCE((SELECT title FROM session_v2 WHERE id = NEW.session_id), ''),
+        COALESCE(json_extract(NEW.data, '$.text'), '')
+      WHERE NEW.type IN ('text', 'reasoning');
+    END;
+
+    INSERT INTO search_index (rowid, session_id, message_id, title, body)
+    SELECT
+      p.rowid,
+      p.session_id,
+      p.message_id,
+      COALESCE(s.title, ''),
+      json_extract(p.data, '$.text')
+    FROM session_part p
+    JOIN session_v2 s ON s.id = p.session_id
+    WHERE p.type IN ('text', 'reasoning')
+      AND json_valid(p.data)
+      AND length(COALESCE(json_extract(p.data, '$.text'), '')) > 0;
+    "#,
+    ),
 ];
 
 pub(crate) fn migrate(store: &Store) -> Result<()> {

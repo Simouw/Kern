@@ -10,7 +10,10 @@ use rcode_auth::{CredentialManager, MemoryBackend};
 use rcode_core::AgentRegistry;
 use rcode_provider::{LanguageModel, LlmStream};
 use rcode_schema::llm::{FinishReason, LlmEvent, LlmRequest, ProviderError};
-use rcode_schema::{Config, EventPayload, ModelInfo, SessionId, Tokens};
+use rcode_schema::{
+    Config, EventPayload, Message, MessageId, ModelInfo, Part, PartData, PartId, Role, SessionId,
+    Tokens,
+};
 use rcode_server::{router, AppState, StudioManager};
 use rcode_storage::Store;
 use rcode_tools::ToolRegistry;
@@ -741,6 +744,228 @@ async fn messages_received_while_busy_are_queued_and_drained() {
             .is_some_and(|title| !title.trim().is_empty()),
         "a session title should be set from the first prompt or the title model"
     );
+}
+
+#[tokio::test]
+async fn queued_messages_can_be_edited_and_reordered() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let id = session["id"].as_str().expect("id").to_string();
+    let session_id = SessionId(id.clone());
+
+    fixture
+        .state
+        .store
+        .put_queue_entry(
+            "que_first",
+            &session_id,
+            &json!({"texts": ["first"], "steer": false}),
+            10,
+        )
+        .expect("queue first");
+    fixture
+        .state
+        .store
+        .put_queue_entry(
+            "que_second",
+            &session_id,
+            &json!({"texts": ["second"], "steer": false}),
+            11,
+        )
+        .expect("queue second");
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/api/session/{id}/queue/que_first"),
+            Some(&fixture.token),
+            Some(json!({"text": "edited first"})),
+        ))
+        .await
+        .expect("edit queue");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/queue/que_second/move"),
+            Some(&fixture.token),
+            Some(json!({"index": 0})),
+        ))
+        .await
+        .expect("move queue");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/session/{id}/queue"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("list queue");
+    let queue = body_json(response).await;
+    assert_eq!(queue[0]["id"], "que_second");
+    assert_eq!(queue[1]["id"], "que_first");
+    assert_eq!(queue[1]["texts"][0], "edited first");
+}
+
+#[tokio::test]
+async fn search_finds_session_titles_and_message_text() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory, "title": "Needle session"})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let session_id = SessionId(session["id"].as_str().expect("id").to_string());
+
+    let message = Message {
+        id: MessageId::new(),
+        session_id: session_id.clone(),
+        role: Role::User,
+        seq: fixture.state.store.next_seq(&session_id).expect("seq"),
+        time_created: rcode_schema::now_ms(),
+        time_updated: rcode_schema::now_ms(),
+        model: None,
+        agent: None,
+    };
+    fixture.state.store.add_message(&message).expect("message");
+    let part = Part {
+        id: PartId::new(),
+        message_id: message.id,
+        session_id: session_id.clone(),
+        ordinal: 0,
+        data: PartData::Text {
+            text: "the auth token is refreshed here".into(),
+        },
+        time_created: rcode_schema::now_ms(),
+        time_updated: rcode_schema::now_ms(),
+    };
+    fixture.state.store.put_part(&part).expect("part");
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/api/search?q=needle",
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("search");
+    let hits = body_json(response).await;
+    assert!(hits.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|hit| hit["session"]["id"] == session_id.as_str())
+    }));
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/api/search?q=auth%20token",
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("search parts");
+    let hits = body_json(response).await;
+    assert!(hits.as_array().is_some_and(|items| {
+        items.iter().any(|hit| {
+            hit["session"]["id"] == session_id.as_str()
+                && hit["snippet"]
+                    .as_str()
+                    .is_some_and(|snippet| snippet.to_lowercase().contains("auth"))
+        })
+    }));
+}
+
+#[tokio::test]
+async fn image_parts_are_persisted_as_file_parts() {
+    let fixture = fixture();
+    let directory = fixture._dir.path().to_string_lossy().to_string();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            Some(&fixture.token),
+            Some(json!({"directory": directory})),
+        ))
+        .await
+        .expect("session");
+    let session = body_json(response).await;
+    let id = session["id"].as_str().expect("id").to_string();
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/session/{id}/message"),
+            Some(&fixture.token),
+            Some(json!({
+                "parts": [{
+                    "type": "image",
+                    "mime": "image/png",
+                    "data": "aGVsbG8=",
+                    "name": "shot.png"
+                }],
+                "model": "fake/echo"
+            })),
+        ))
+        .await
+        .expect("send image");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let messages = fixture
+        .state
+        .store
+        .list_messages(&SessionId(id))
+        .expect("messages");
+    assert!(!messages.is_empty());
+    let parts = fixture
+        .state
+        .store
+        .list_parts(&messages[0].id)
+        .expect("parts");
+    assert!(parts.iter().any(|part| matches!(
+        &part.data,
+        PartData::File { mime: Some(mime), url: Some(url), .. }
+            if mime == "image/png" && url.starts_with("data:image/png;base64,")
+    )));
 }
 
 #[tokio::test]

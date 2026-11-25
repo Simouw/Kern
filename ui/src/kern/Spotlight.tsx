@@ -1,5 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
-import type { Session } from "../api";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { api, type SearchHit, type Session } from "../api";
 import { Icon } from "./icons";
 import {
   current,
@@ -31,6 +31,7 @@ type Row = {
 
 export default function Spotlight() {
   const [active, setActive] = createSignal(0);
+  const [remote, setRemote] = createSignal<SearchHit[]>([]);
   let input: HTMLInputElement | undefined;
 
   createEffect(() => {
@@ -38,6 +39,21 @@ export default function Spotlight() {
       setActive(0);
       queueMicrotask(() => input?.focus());
     }
+  });
+
+  createEffect(() => {
+    const query = spotlightQuery().trim();
+    if (!spotlightOpen() || query.length < 2) {
+      setRemote([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void api
+        .search(query, 12)
+        .then((hits) => setRemote(hits))
+        .catch(() => setRemote([]));
+    }, 180);
+    onCleanup(() => window.clearTimeout(timer));
   });
 
   const rows = createMemo<Row[]>(() => {
@@ -55,6 +71,19 @@ export default function Spotlight() {
         icon: "message-square",
         run: () => void openSession(session),
       }));
+    const localIds = new Set(chats.map((row) => row.id.replace("chat-", "")));
+    const remoteChats: Row[] = query
+      ? remote()
+          .filter((hit) => !localIds.has(hit.session.id))
+          .map((hit) => ({
+            id: `remote-${hit.session.id}`,
+            kind: "chat" as const,
+            label: hit.session.title || "Untitled chat",
+            meta: hit.snippet.replace(/\s+/g, " ").slice(0, 120),
+            icon: "search",
+            run: () => void openSession(hit.session),
+          }))
+      : [];
     const projectRows: Row[] = projects()
       .filter((project) => match(`${project.name ?? ""} ${project.worktree}`))
       .slice(0, query ? 8 : 4)
@@ -83,7 +112,7 @@ export default function Spotlight() {
       { id: "a-full", kind: "action", label: "Full Access", meta: "Permissions", icon: "shield", run: () => setFullAccessConfirm(true) },
       { id: "a-onboard", kind: "action", label: "Show onboarding", meta: "Guided setup", icon: "sparkles", run: () => setOnboarding(true) },
     ] as Row[]).filter((row) => match(`${row.label} ${row.meta}`));
-    return [...chats, ...projectRows, ...actions];
+    return [...remoteChats, ...chats, ...projectRows, ...actions];
   });
 
   const groups = createMemo(() => {

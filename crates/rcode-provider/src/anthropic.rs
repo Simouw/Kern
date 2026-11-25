@@ -117,6 +117,12 @@ fn content_blocks(message: &LlmMessage) -> Vec<Value> {
                 blocks.push(json!({"type": "text", "text": text}));
             }
             LlmContent::Reasoning { .. } => {}
+            LlmContent::Image { mime, data } => {
+                blocks.push(json!({
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": mime, "data": data},
+                }));
+            }
             LlmContent::ToolCall {
                 id,
                 name,
@@ -341,6 +347,26 @@ impl LanguageModel for AnthropicModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_images_use_the_messages_image_block() {
+        let message = LlmMessage {
+            role: LlmRole::User,
+            content: vec![
+                LlmContent::Text {
+                    text: "look".into(),
+                },
+                LlmContent::Image {
+                    mime: "image/png".into(),
+                    data: "aGVsbG8=".into(),
+                },
+            ],
+        };
+        let blocks = content_blocks(&message);
+        assert!(blocks.iter().any(|block| block["type"] == "image"
+            && block["source"]["media_type"] == "image/png"
+            && block["source"]["data"] == "aGVsbG8="));
+    }
 
     #[test]
     fn messages_merge_same_role_and_encode_tools() {

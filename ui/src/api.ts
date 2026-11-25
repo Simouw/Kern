@@ -29,6 +29,8 @@ export type SessionState = {
   updated: number;
 };
 
+export type SearchHit = { session: Session; snippet: string };
+
 export type InboxEntry = {
   session: Session;
   project?: { id: string; name?: string | null; worktree: string } | null;
@@ -190,6 +192,8 @@ export const api = {
       queued: number;
       state?: SessionState;
     }>(`/api/session/${id}/state`),
+  search: (query: string, limit = 20) =>
+    request<SearchHit[]>(`/api/search?q=${encodeURIComponent(query)}&limit=${limit}`),
   inbox: (options?: { archived?: boolean; limit?: number }) => {
     const params = new URLSearchParams();
     if (options?.archived) params.set("archived", "true");
@@ -206,6 +210,16 @@ export const api = {
   queue: (id: string) => request<QueueEntry[]>(`/api/session/${id}/queue`),
   deleteQueue: (id: string, queueId: string) =>
     request<{ deleted: boolean }>(`/api/session/${id}/queue/${queueId}`, { method: "DELETE" }),
+  updateQueue: (id: string, queueId: string, text: string) =>
+    request<{ updated: boolean }>(`/api/session/${id}/queue/${queueId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ text }),
+    }),
+  moveQueue: (id: string, queueId: string, index: number) =>
+    request<{ moved: boolean; index: number }>(`/api/session/${id}/queue/${queueId}/move`, {
+      method: "POST",
+      body: JSON.stringify({ index }),
+    }),
   resumeQueue: (id: string, queueId: string) =>
     request<{ accepted: boolean }>(`/api/session/${id}/queue/${queueId}/resume`, {
       method: "POST",
@@ -221,7 +235,7 @@ export const api = {
   send: (
     id: string,
     body: {
-      parts: { type: string; text: string }[];
+      parts: { type: string; text?: string; mime?: string; data?: string; name?: string }[];
       model?: string;
       agent?: string;
       attachmentIds?: string[];
