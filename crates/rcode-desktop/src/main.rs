@@ -82,7 +82,13 @@ fn start() -> Result<String> {
     let runtime = tokio::runtime::Runtime::new().context("create tokio runtime")?;
     let (state, listener) = runtime.block_on(async move {
         let mut tools = ToolRegistry::builtin();
-        for (name, result) in rcode_mcp::register_tools(&mut tools, &config.mcp).await {
+        let mcp_auth = Some(
+            Arc::new(rcode_mcp::CredentialTokenProvider::new(credentials.clone()))
+                as Arc<dyn rcode_mcp::McpTokenProvider>,
+        );
+        for (name, result) in
+            rcode_mcp::register_tools_with_auth(&mut tools, &config.mcp, mcp_auth).await
+        {
             match result {
                 Ok(count) => tracing::info!(server = %name, tools = count, "MCP tools registered"),
                 Err(error) => tracing::warn!(server = %name, %error, "MCP server unavailable"),

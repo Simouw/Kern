@@ -11,6 +11,7 @@ pub mod auth_api;
 pub mod events;
 pub mod git_api;
 pub mod git_tools;
+pub mod mcp_oauth;
 pub mod mission;
 pub mod models;
 pub mod snapshot;
@@ -91,6 +92,7 @@ pub struct AppState {
     pub config: Arc<RwLock<rcode_schema::Config>>,
     pub studio: Arc<StudioManager>,
     pub mission_root: PathBuf,
+    pub mcp_oauth: Arc<tokio::sync::Mutex<HashMap<String, serde_json::Value>>>,
     pub device_flows: auth_api::DeviceFlows,
     pub ui_dir: Option<PathBuf>,
     pub started: Instant,
@@ -113,6 +115,7 @@ impl AppState {
                 rcode_core::Paths::discover().workspaces(),
             )),
             mission_root: rcode_core::Paths::discover().workspaces().join("missions"),
+            mcp_oauth: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             device_flows: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             ui_dir: None,
             started: Instant::now(),
@@ -243,6 +246,9 @@ pub fn router(state: AppState) -> Router {
             get(api::get_config).patch(api::update_config),
         )
         .route("/api/usage", get(api::usage))
+        .route("/api/mcp/oauth/start", post(mcp_oauth::start))
+        .route("/api/mcp/oauth/status", get(mcp_oauth::status))
+        .route("/api/mcp/oauth/disconnect", post(mcp_oauth::disconnect))
         .route("/api/auth", get(auth_api::list))
         .route(
             "/api/auth/opencode/device/start",

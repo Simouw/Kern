@@ -2,6 +2,9 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import {
   api,
   authApi,
+  mcpApi,
+  type McpOAuthStatus,
+  type McpServerConfig,
   loadToken,
   providerApi,
   type AuthState,
@@ -14,7 +17,7 @@ import type { Lang, T } from "../i18n";
 import { notify } from "../toast";
 import { Icon } from "../kern/icons";
 
-export type SettingsSection = "general" | "spaces" | "permissions" | "providers" | "connection" | "usage" | "shortcuts";
+export type SettingsSection = "general" | "spaces" | "permissions" | "mcp" | "providers" | "connection" | "usage" | "shortcuts";
 
 type Props = {
   t: T;
@@ -42,6 +45,7 @@ const SECTION_LABELS: Record<SettingsSection, string> = {
   spaces: "Spaces",
   permissions: "Permissions",
   providers: "Providers",
+  mcp: "MCP",
   connection: "Connection",
   usage: "Usage",
   shortcuts: "Shortcuts",
@@ -68,6 +72,9 @@ export default function Settings(props: Props) {
   const [neverAsk, setNeverAsk] = createSignal(false);
   const [savingPermissions, setSavingPermissions] = createSignal(false);
   const [spaces, setSpaces] = createSignal<Project[]>([]);
+  const [mcpServers, setMcpServers] = createSignal<Record<string, McpServerConfig>>({});
+  const [mcpStatus, setMcpStatus] = createSignal<Record<string, McpOAuthStatus>>({});
+  const [mcpBusy, setMcpBusy] = createSignal<string | null>(null);
   let pollTimer: number | undefined;
 
   createEffect(() => {
@@ -80,6 +87,82 @@ export default function Settings(props: Props) {
     if (section() !== "spaces") return;
     void api.projects().then(setSpaces).catch(() => setSpaces([]));
   });
+
+  async function loadMcp() {
+    try {
+      const servers = await mcpApi.servers();
+      setMcpServers(servers);
+      const statuses: Record<string, McpOAuthStatus> = {};
+      await Promise.all(
+        Object.entries(servers)
+          .filter(([, server]) => server.type === "remote" && server.oauth)
+          .map(async ([name]) => {
+            statuses[name] = await mcpApi.oauthStatus(name).catch(() => ({ status: "idle" }));
+          }),
+      );
+      setMcpStatus(statuses);
+    } catch {
+      setMcpServers({});
+    }
+  }
+
+  createEffect(() => {
+    if (section() === "mcp") void loadMcp();
+  });
+
+  onMount(() => {
+    const timer = window.setInterval(() => {
+      if (section() !== "mcp") return;
+      for (const [name, server] of Object.entries(mcpServers())) {
+        if (server.type !== "remote" || !server.oauth) continue;
+        void mcpApi.oauthStatus(name).then((status) => {
+          setMcpStatus((all) => ({ ...all, [name]: status }));
+        });
+      }
+    }, 2000);
+    onCleanup(() => window.clearInterval(timer));
+  });
+
+  async function connectMcp(name: string) {
+    setMcpBusy(name);
+    try {
+      await mcpApi.oauthStart(name);
+      let opened = false;
+      for (let attempt = 0; attempt < 120; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const status = await mcpApi.oauthStatus(name);
+        setMcpStatus((all) => ({ ...all, [name]: status }));
+        if (status.url && !opened) {
+          opened = true;
+          window.open(status.url, "_blank", "noopener,noreferrer");
+        }
+        if (status.status === "connected" || status.status === "error") {
+          notify(
+            status.status === "connected" ? `${name} connected.` : status.message ?? `${name} failed.`,
+            { tone: status.status === "connected" ? "success" : "error", timeout: 3000 },
+          );
+          break;
+        }
+      }
+    } catch (cause) {
+      notify(String(cause), { tone: "error" });
+    } finally {
+      setMcpBusy(null);
+    }
+  }
+
+  async function disconnectMcp(name: string) {
+    setMcpBusy(name);
+    try {
+      await mcpApi.oauthDisconnect(name);
+      setMcpStatus((all) => ({ ...all, [name]: { status: "idle" } }));
+      notify(`${name} disconnected.`, { tone: "info", timeout: 1800 });
+    } catch (cause) {
+      notify(String(cause), { tone: "error" });
+    } finally {
+      setMcpBusy(null);
+    }
+  }
 
   const providerList = createMemo(() => {
     const query = providerQuery().trim().toLowerCase();
@@ -248,6 +331,8 @@ export default function Settings(props: Props) {
         return props.t("settings.permissions");
       case "providers":
         return props.t("settings.providers");
+      case "mcp":
+        return "MCP servers";
       case "connection":
         return props.t("settings.connection");
       case "usage":
@@ -277,6 +362,9 @@ export default function Settings(props: Props) {
           </button>
           <button classList={{ active: section() === "shortcuts" }} onClick={() => setSection("shortcuts")}>
             <Icon name="keyboard" size={15} /> Shortcuts
+          </button>
+          <button classList={{ active: section() === "mcp" }} onClick={() => setSection("mcp")}>
+            <Icon name="cpu" size={15} /> MCP
           </button>
           <button classList={{ active: section() === "providers" }} onClick={() => setSection("providers")}>
             <Icon name="zap" size={15} /> {props.t("settings.providers")}
@@ -400,6 +488,53 @@ export default function Settings(props: Props) {
                 <div><Icon name="check" size={13} /><span>{props.t("settings.neverAskFactDeny")}</span></div>
                 <div><Icon name="check" size={13} /><span>{props.t("settings.neverAskFactPath")}</span></div>
                 <div><Icon name="check" size={13} /><span>{props.t("settings.neverAskFactSecrets")}</span></div>
+              </div>
+            </section>
+          </Show>
+
+          <Show when={section() === "mcp"}>
+            <section class="settings-block">
+              <div class="section-head">
+                <p class="micro">MCP servers</p>
+                <button class="btn ghost small" onClick={() => void loadMcp()}>
+                  <Icon name="refresh" size={13} /> Refresh
+                </button>
+              </div>
+              <p class="settings-copy">
+                Remote servers with OAuth are authorized in your browser. Tokens stay in the local credential vault.
+              </p>
+              <div class="provider-list">
+                <For each={Object.entries(mcpServers())} fallback={<p class="notification-empty">No MCP servers configured.</p>}>
+                  {([name, server]) => (
+                    <div class="provider-row">
+                      <div class="provider-meta">
+                        <span class="provider-name">{name}</span>
+                        <span class="micro faint">
+                          {server.type === "remote" ? server.url : "local stdio"}
+                        </span>
+                      </div>
+                      <Show when={server.type === "remote" && server.oauth}>
+                        <span class={`mission-badge ${mcpStatus()[name]?.status === "connected" ? "success" : mcpStatus()[name]?.status === "error" ? "attention" : "idle"}`}>
+                          {mcpStatus()[name]?.status ?? "idle"}
+                        </span>
+                        <button
+                          class="btn ghost small"
+                          disabled={mcpBusy() === name}
+                          onClick={() =>
+                            mcpStatus()[name]?.status === "connected"
+                              ? void disconnectMcp(name)
+                              : void connectMcp(name)
+                          }
+                        >
+                          {mcpStatus()[name]?.status === "connected" ? "Disconnect" : "Connect"}
+                        </button>
+                      </Show>
+                      <Show when={server.type === "local"}>
+                        <span class="micro faint">stdio</span>
+                      </Show>
+                    </div>
+                  )}
+                </For>
               </div>
             </section>
           </Show>

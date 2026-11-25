@@ -7,6 +7,7 @@
 
 pub mod console;
 pub mod credential;
+pub mod oauth;
 
 pub use console::{
     ConsoleClient, ConsoleConfig, ConsoleError, DeviceCode, GoMeter, GoUsage, Org, PollOutcome,

@@ -50,7 +50,7 @@ applicable to this increment.
 | MCP tools exposed to the agent | `tool/mcp.ts` | `rcode-mcp` | Done | adapter test | registered as `mcp__server__tool`, permission `ask` |
 | MCP config wiring in `rcode serve` / `rcode run` | `config/mcp.ts` | `rcode-cli` | Done | manual | local servers only; failures logged |
 | MCP remote (streamable HTTP + SSE responses) | `mcp/connection.ts` | `rcode-mcp` | Done | HTTP mock tests | static headers + session id; OAuth discovery planned |
-| MCP OAuth | `mcp/oauth.ts` | — | Planned | — | 401 returned as explicit auth error |
+| MCP OAuth | `mcp/oauth.ts` | `rcode-auth::oauth`, `rcode-server/src/mcp_oauth.rs`, `ui/` | Done | mock OAuth test | discovery, DCR, PKCE, loopback callback, refresh |
 | Internal MCP gateway (Unix socket) | `mcp/pool.ts` | — | Planned | — | no listener by default |
 | Plugin triage gate | `plugin/*` | `rcode-plugin` | Done | plugin tests | no runtime yet |
 | Plugin runtimes T0/T1/T2/T3 | `tool/plugin/*` | — | Planned | — | |
@@ -95,8 +95,9 @@ applicable to this increment.
    supported tools; native UI targets (Qt, GTK, egui, JavaFX, games) are out of scope.
 4. **Desktop installers are not produced.** The Tauri shell builds and runs from
    source; AppImage/deb/dmg/msi packaging and signing are still to do.
-5. **MCP OAuth is not implemented.** Remote streamable HTTP works with static
-   headers; OAuth discovery remains planned.
+5. **MCP OAuth requires dynamic client registration.** Servers without a
+   registration endpoint need a manual client-id configuration surface, which is
+   still planned.
 6. **Browser smoke is not in CI.** The Kern UI is checked with `tsc`, a production
    build and `npm run smoke`; the smoke script needs a Chromium binary and a running
    server, so it is not part of the GitLab job yet.

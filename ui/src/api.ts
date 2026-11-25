@@ -817,3 +817,32 @@ export const missionApi = {
     request<{ ok: boolean }>(`/api/mission/${id}/archive`, { method: "POST", body: JSON.stringify({}) }),
   delete: (id: string) => request<{ deleted: boolean }>(`/api/mission/${id}`, { method: "DELETE" }),
 };
+
+export type McpServerConfig =
+  | { type: "local"; command: string[]; enabled?: boolean }
+  | { type: "remote"; url: string; oauth?: boolean; enabled?: boolean; headers?: Record<string, string> };
+
+export type McpOAuthStatus = {
+  status: "idle" | "pending" | "connected" | "error" | string;
+  url?: string | null;
+  message?: string | null;
+};
+
+export const mcpApi = {
+  servers: async () => {
+    const config = await request<{ mcp?: { servers?: Record<string, McpServerConfig> } }>("/api/config");
+    return config.mcp?.servers ?? {};
+  },
+  oauthStart: (server: string) =>
+    request<{ started: boolean }>("/api/mcp/oauth/start", {
+      method: "POST",
+      body: JSON.stringify({ server }),
+    }),
+  oauthStatus: (server: string) =>
+    request<McpOAuthStatus>(`/api/mcp/oauth/status?server=${encodeURIComponent(server)}`),
+  oauthDisconnect: (server: string) =>
+    request<{ ok: boolean }>("/api/mcp/oauth/disconnect", {
+      method: "POST",
+      body: JSON.stringify({ server }),
+    }),
+};

@@ -18,6 +18,78 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex};
 
+/// Supplies a bearer token for remote MCP requests. Tokens are refreshed lazily.
+#[async_trait::async_trait]
+pub trait McpTokenProvider: Send + Sync {
+    async fn token(&self, server: &str, resource: &str, force_refresh: bool) -> Option<String>;
+}
+
+/// Credential-backed provider used by the CLI and desktop app.
+pub struct CredentialTokenProvider {
+    credentials: Arc<rcode_auth::CredentialManager>,
+    http: reqwest::Client,
+}
+
+impl CredentialTokenProvider {
+    pub fn new(credentials: Arc<rcode_auth::CredentialManager>) -> Self {
+        Self {
+            credentials,
+            http: reqwest::Client::new(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl McpTokenProvider for CredentialTokenProvider {
+    async fn token(&self, server: &str, resource: &str, force_refresh: bool) -> Option<String> {
+        let integration = format!("mcp:{server}");
+        let record = self.credentials.load(&integration).ok().flatten()?;
+        let secret = record.secret;
+        let now = rcode_schema::now_ms();
+        let expires_soon = secret
+            .expires_at
+            .is_some_and(|expires| expires <= now + 60_000);
+        if !force_refresh && !expires_soon {
+            return Some(secret.access_token);
+        }
+        let refresh = secret.refresh_token.as_deref()?;
+        let config = self
+            .credentials
+            .store()
+            .kv_get(&format!("mcp_oauth:{server}"))
+            .ok()
+            .flatten()?;
+        let client_id = config.get("clientId")?.as_str()?.to_string();
+        let client_secret = config
+            .get("clientSecret")
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned);
+        let token_endpoint = config.get("tokenEndpoint")?.as_str()?.to_string();
+        let metadata = rcode_auth::oauth::AuthorizationServer {
+            token_endpoint,
+            ..Default::default()
+        };
+        let tokens = rcode_auth::oauth::refresh(
+            &self.http,
+            &metadata,
+            &client_id,
+            client_secret.as_deref(),
+            refresh,
+            resource,
+        )
+        .await
+        .ok()?;
+        let mut updated = secret;
+        updated.access_token = tokens.access_token.clone();
+        if tokens.refresh_token.is_some() {
+            updated.refresh_token = tokens.refresh_token;
+        }
+        updated.expires_at = tokens.expires_at;
+        let _ = self.credentials.update_secret(&record.id, updated);
+        Some(tokens.access_token)
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum McpError {
     #[error("transport: {0}")]
@@ -449,9 +521,17 @@ pub async fn register_tools(
     registry: &mut rcode_tools::ToolRegistry,
     config: &rcode_schema::McpConfig,
 ) -> Vec<(String, Result<usize, String>)> {
+    register_tools_with_auth(registry, config, None).await
+}
+
+pub async fn register_tools_with_auth(
+    registry: &mut rcode_tools::ToolRegistry,
+    config: &rcode_schema::McpConfig,
+    auth: Option<Arc<dyn McpTokenProvider>>,
+) -> Vec<(String, Result<usize, String>)> {
     let mut report = Vec::new();
     for (name, server) in &config.servers {
-        match connect(name, server).await {
+        match connect_with_auth(name, server, auth.clone()).await {
             Ok(client) => match client.list_tools().await {
                 Ok(tools) => {
                     let count = tools.len();
@@ -485,6 +565,8 @@ pub struct HttpMcpClient {
     next_id: AtomicU64,
     timeout: Duration,
     protocol_version: String,
+    auth: Option<Arc<dyn McpTokenProvider>>,
+    server: String,
 }
 
 impl HttpMcpClient {
@@ -493,6 +575,16 @@ impl HttpMcpClient {
         url: &str,
         headers: &std::collections::BTreeMap<String, String>,
         timeout: Duration,
+    ) -> Result<Self, McpError> {
+        Self::connect_with_auth(name, url, headers, timeout, None).await
+    }
+
+    pub async fn connect_with_auth(
+        name: &str,
+        url: &str,
+        headers: &std::collections::BTreeMap<String, String>,
+        timeout: Duration,
+        auth: Option<Arc<dyn McpTokenProvider>>,
     ) -> Result<Self, McpError> {
         let client = Self {
             http: reqwest::Client::builder()
@@ -505,6 +597,8 @@ impl HttpMcpClient {
             next_id: AtomicU64::new(1),
             timeout,
             protocol_version: String::new(),
+            auth,
+            server: name.to_string(),
         };
         let result = client
             .request(
@@ -558,6 +652,23 @@ impl HttpMcpClient {
     }
 
     async fn post(&self, body: Value) -> Result<Value, McpError> {
+        let token = match &self.auth {
+            Some(auth) => auth.token(&self.server, &self.url, false).await,
+            None => None,
+        };
+        let result = self.post_once(body.clone(), token).await;
+        if matches!(&result, Err(McpError::Auth(_))) {
+            if let Some(auth) = &self.auth {
+                let forced = auth.token(&self.server, &self.url, true).await;
+                if forced.is_some() {
+                    return self.post_once(body, forced).await;
+                }
+            }
+        }
+        result
+    }
+
+    async fn post_once(&self, body: Value, token: Option<String>) -> Result<Value, McpError> {
         let mut request = self
             .http
             .post(&self.url)
@@ -566,6 +677,9 @@ impl HttpMcpClient {
             .json(&body);
         for (name, value) in &self.headers {
             request = request.header(name, value);
+        }
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
         }
         if let Some(session) = self.session.lock().await.clone() {
             request = request.header("mcp-session-id", session);
@@ -707,6 +821,14 @@ pub async fn connect(
     name: &str,
     config: &rcode_schema::McpServerConfig,
 ) -> Result<AnyMcpClient, McpError> {
+    connect_with_auth(name, config, None).await
+}
+
+pub async fn connect_with_auth(
+    name: &str,
+    config: &rcode_schema::McpServerConfig,
+    auth: Option<Arc<dyn McpTokenProvider>>,
+) -> Result<AnyMcpClient, McpError> {
     match config {
         rcode_schema::McpServerConfig::Local { .. } => {
             Ok(AnyMcpClient::Stdio(McpClient::connect(name, config).await?))
@@ -726,7 +848,7 @@ pub async fn connect(
                 .map(Duration::from_millis)
                 .unwrap_or(Duration::from_secs(60));
             Ok(AnyMcpClient::Http(std::sync::Arc::new(
-                HttpMcpClient::connect(name, url, headers, timeout).await?,
+                HttpMcpClient::connect_with_auth(name, url, headers, timeout, auth).await?,
             )))
         }
     }
@@ -810,6 +932,42 @@ for line in sys.stdin:
             .expect("adapter call");
         assert_eq!(output.output, "adapter");
         client.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn credential_provider_returns_a_live_token() {
+        use rcode_auth::credential::{CredentialManager, MemoryBackend};
+        use rcode_auth::Secret;
+        let store = std::sync::Arc::new(rcode_storage::Store::open_memory().expect("store"));
+        let credentials = std::sync::Arc::new(CredentialManager::new(
+            store.clone(),
+            std::sync::Arc::new(MemoryBackend::default()),
+        ));
+        credentials
+            .save(&rcode_auth::CredentialRecord {
+                id: "mcp-token".into(),
+                integration_id: "mcp:demo".into(),
+                label: "demo".into(),
+                method_id: Some("oauth".into()),
+                active: true,
+                secret: Secret {
+                    access_token: "live-token".into(),
+                    refresh_token: None,
+                    expires_at: Some(rcode_schema::now_ms() + 3_600_000),
+                    org_id: None,
+                    org_name: None,
+                    server: Some("https://mcp.example/mcp".into()),
+                },
+            })
+            .expect("save");
+        let provider = CredentialTokenProvider::new(credentials);
+        assert_eq!(
+            provider
+                .token("demo", "https://mcp.example/mcp", false)
+                .await
+                .as_deref(),
+            Some("live-token")
+        );
     }
 
     #[tokio::test]

@@ -4,6 +4,38 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] — 2026-11-25
+
+Remote MCP OAuth release. OAuth-protected MCP servers can now be connected from
+Settings without copying tokens into config files.
+
+### Added
+
+- OAuth 2.0 discovery from protected-resource metadata.
+- Authorization-server metadata discovery with OpenID fallback.
+- Dynamic client registration.
+- PKCE authorization-code flow with a one-shot loopback callback.
+- Token exchange, refresh and expiry handling.
+- OAuth tokens stored in the existing encrypted credential vault/keyring.
+- Per-server MCP token provider with forced refresh after a 401.
+- MCP Settings section: server list, status, Connect/Disconnect.
+- `get_config` now redacts MCP headers as well as provider headers.
+- Mock OAuth server test for discovery, registration, exchange and refresh.
+
+### Changed
+
+- `register_tools` keeps its old signature; `register_tools_with_auth` is used
+  by the CLI and desktop app.
+- Remote MCP authorization failures retry once with a refreshed token.
+
+### Known limitations
+
+- Servers that do not expose dynamic client registration still need a manually
+  registered client; that configuration surface is not exposed yet.
+- The OAuth flow opens a browser; headless CLI authorization is not exposed.
+- No subagents, LSP, terminal or plugin runtime yet.
+- GitLab CI jobs remain blocked by account identity verification.
+
 ## [0.5.1] — 2026-11-25
 
 ### Fixed

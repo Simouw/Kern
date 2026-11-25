@@ -2218,6 +2218,11 @@ pub async fn get_config(State(state): State<AppState>) -> ApiResult<Json<Value>>
     for provider in config.providers.values_mut() {
         provider.headers.clear();
     }
+    for server in config.mcp.servers.values_mut() {
+        if let rcode_schema::McpServerConfig::Remote { headers, .. } = server {
+            headers.clear();
+        }
+    }
     Ok(Json(json!(config)))
 }
 
