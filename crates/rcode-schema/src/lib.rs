@@ -12,7 +12,7 @@ pub mod permission;
 pub mod project;
 pub mod session;
 
-pub use config::{Config, McpConfig, McpServerConfig, McpTimeout};
+pub use config::{Config, McpConfig, McpServerConfig, McpTimeout, PluginConfig};
 pub use event::{Event, EventPayload};
 pub use llm::{FinishReason, LlmEvent, LlmRequest, ProviderError};
 pub use message::{Message, Part, PartData, Role, Tokens, ToolStatus, Usage};

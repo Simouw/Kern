@@ -893,3 +893,15 @@ export const lspApi = {
       body: JSON.stringify({ path, line, character }),
     }),
 };
+
+export type PluginInfo = {
+  id: string;
+  enabled: boolean;
+  runtime?: string | null;
+  capabilities: string[];
+  manifest?: string | null;
+};
+
+export const pluginApi = {
+  list: () => request<PluginInfo[]>("/api/plugin"),
+};

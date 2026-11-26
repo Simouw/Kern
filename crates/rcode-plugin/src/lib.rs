@@ -4,6 +4,8 @@
 //! additionally requires explicit opt-in and may never request access to the
 //! system prompt, credentials, the database, the keyring, or unrestricted network.
 
+pub mod runtime;
+
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -57,6 +59,25 @@ pub struct PluginManifest {
     /// Explicit user opt-in for a T3 Node bridge.
     #[serde(default)]
     pub bridge_opt_in: bool,
+    /// Executable and arguments for the T3 bridge, for example ["node", "index.js"].
+    #[serde(default)]
+    pub entrypoint: Vec<String>,
+    /// Tools declared by the plugin and exposed to the agent.
+    #[serde(default)]
+    pub tools: Vec<PluginTool>,
+    /// Hooks the plugin wants to receive.
+    #[serde(default)]
+    pub hooks: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginTool {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub input_schema: serde_json::Value,
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +180,9 @@ pub fn triage(manifest: &PluginManifest, t3_enabled: bool) -> Result<RuntimeLeve
     }
 
     if level == RuntimeLevel::T3 {
+        if manifest.entrypoint.is_empty() {
+            return Err("T3 plugin has no entrypoint".into());
+        }
         if !t3_enabled {
             return Err("Node bridge is disabled in this profile".into());
         }
@@ -187,6 +211,9 @@ mod tests {
                 reviewed: "2026-11-11".into(),
             }),
             bridge_opt_in: opt_in,
+            entrypoint: vec!["node".into(), "index.js".into()],
+            tools: Vec::new(),
+            hooks: Vec::new(),
         }
     }
 

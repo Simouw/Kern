@@ -251,6 +251,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/event", get(events::events))
         .route("/api/agent", get(api::list_agents))
+        .route("/api/plugin", get(api::list_plugins))
         .route("/api/provider", get(api::list_providers))
         .route("/api/provider/custom", post(api::add_provider))
         .route("/api/provider/{id}", delete(api::delete_provider))

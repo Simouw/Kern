@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rcode-tools = { workspace = true }
+rcode-core = { workspace = true }
+tokio = { workspace = true }
+async-trait = { workspace = true }
 rcode-schema = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

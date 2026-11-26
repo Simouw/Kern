@@ -3,8 +3,10 @@ import {
   api,
   authApi,
   mcpApi,
+  pluginApi,
   type McpOAuthStatus,
   type McpServerConfig,
+  type PluginInfo,
   loadToken,
   providerApi,
   type AuthState,
@@ -17,7 +19,7 @@ import type { Lang, T } from "../i18n";
 import { notify } from "../toast";
 import { Icon } from "../kern/icons";
 
-export type SettingsSection = "general" | "spaces" | "permissions" | "mcp" | "providers" | "connection" | "usage" | "shortcuts";
+export type SettingsSection = "general" | "spaces" | "permissions" | "mcp" | "plugins" | "providers" | "connection" | "usage" | "shortcuts";
 
 type Props = {
   t: T;
@@ -46,6 +48,7 @@ const SECTION_LABELS: Record<SettingsSection, string> = {
   permissions: "Permissions",
   providers: "Providers",
   mcp: "MCP",
+  plugins: "Plugins",
   connection: "Connection",
   usage: "Usage",
   shortcuts: "Shortcuts",
@@ -75,6 +78,7 @@ export default function Settings(props: Props) {
   const [mcpServers, setMcpServers] = createSignal<Record<string, McpServerConfig>>({});
   const [mcpStatus, setMcpStatus] = createSignal<Record<string, McpOAuthStatus>>({});
   const [mcpBusy, setMcpBusy] = createSignal<string | null>(null);
+  const [plugins, setPlugins] = createSignal<PluginInfo[]>([]);
   let pollTimer: number | undefined;
 
   createEffect(() => {
@@ -108,6 +112,9 @@ export default function Settings(props: Props) {
 
   createEffect(() => {
     if (section() === "mcp") void loadMcp();
+    if (section() === "plugins") {
+      void pluginApi.list().then(setPlugins).catch(() => setPlugins([]));
+    }
   });
 
   onMount(() => {
@@ -333,6 +340,8 @@ export default function Settings(props: Props) {
         return props.t("settings.providers");
       case "mcp":
         return "MCP servers";
+      case "plugins":
+        return "Plugins";
       case "connection":
         return props.t("settings.connection");
       case "usage":
@@ -365,6 +374,9 @@ export default function Settings(props: Props) {
           </button>
           <button classList={{ active: section() === "mcp" }} onClick={() => setSection("mcp")}>
             <Icon name="cpu" size={15} /> MCP
+          </button>
+          <button classList={{ active: section() === "plugins" }} onClick={() => setSection("plugins")}>
+            <Icon name="layers" size={15} /> Plugins
           </button>
           <button classList={{ active: section() === "providers" }} onClick={() => setSection("providers")}>
             <Icon name="zap" size={15} /> {props.t("settings.providers")}
@@ -532,6 +544,35 @@ export default function Settings(props: Props) {
                       <Show when={server.type === "local"}>
                         <span class="micro faint">stdio</span>
                       </Show>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </section>
+          </Show>
+
+          <Show when={section() === "plugins"}>
+            <section class="settings-block">
+              <div class="section-head">
+                <p class="micro">Plugins</p>
+                <span class="micro faint">{plugins().filter((plugin) => plugin.enabled).length} enabled</span>
+              </div>
+              <p class="settings-copy">
+                Plugins are declared in rcode.json. T3 Node bridges require experimental.t3 = true and a signed-off portability sheet.
+              </p>
+              <div class="provider-list">
+                <For each={plugins()} fallback={<p class="notification-empty">No plugins configured.</p>}>
+                  {(plugin) => (
+                    <div class="provider-row">
+                      <div class="provider-meta">
+                        <span class="provider-name">{plugin.id}</span>
+                        <span class="micro faint">
+                          {plugin.runtime ?? "runtime?"} · {plugin.manifest ?? "no manifest"} · {plugin.capabilities.join(", ") || "no capabilities"}
+                        </span>
+                      </div>
+                      <span class={`mission-badge ${plugin.enabled ? "success" : "idle"}`}>
+                        {plugin.enabled ? "enabled" : "disabled"}
+                      </span>
                     </div>
                   )}
                 </For>

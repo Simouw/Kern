@@ -94,6 +94,27 @@ fn start() -> Result<String> {
                 Err(error) => tracing::warn!(server = %name, %error, "MCP server unavailable"),
             }
         }
+        let t3_enabled = config
+            .experimental
+            .get("t3")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let plugin_workspace = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        for (name, result) in rcode_plugin::runtime::register_tools(
+            &mut tools,
+            &config.plugins,
+            t3_enabled,
+            &plugin_workspace,
+        )
+        .await
+        {
+            match result {
+                Ok(count) => {
+                    tracing::info!(plugin = %name, tools = count, "plugin tools registered")
+                }
+                Err(error) => tracing::warn!(plugin = %name, %error, "plugin unavailable"),
+            }
+        }
         rcode_server::studio_tools::register(&mut tools, studio.clone());
         rcode_server::git_tools::register(&mut tools);
         let engine = Arc::new(rcode_agent::AgentEngine::new(

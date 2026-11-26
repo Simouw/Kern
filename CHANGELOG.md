@@ -4,6 +4,42 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] — 2026-11-26
+
+T3 Node plugin bridge release. This is the first of four plugin runtime levels;
+v1.0 waits for T0/T1/T2 as agreed.
+
+### Added
+
+- T3 Node bridge: one child process per plugin, newline-delimited JSON-RPC over
+  stdin/stdout.
+- Manifest fields: `entrypoint`, `tools` and `hooks`.
+- Config `plugins[].manifest` and per-plugin `config`.
+- Host `initialize`, `tool`, `hook` and `shutdown` methods.
+- Plugin-declared tools registered as `plugin__<id>__<tool>`.
+- Capability list passed to the plugin at initialization.
+- Cleared child environment (only PATH and RCODE_PLUGIN), workspace cwd,
+  stderr logging, 30-second request timeout and kill-on-drop.
+- `experimental.t3=true` + portability sheet + `bridgeOptIn` gate.
+- `GET /api/plugin` sanitized plugin list.
+- Settings → Plugins list.
+- Node plugin integration test.
+
+### Security notes
+
+- T3 is process-isolated, not OS-sandboxed. A Node plugin can still access what
+  Node itself can access; capabilities are declared and passed to the plugin, but
+  direct Node fs/net calls are not intercepted by the host.
+- Secrets are not inherited; the child environment is cleared.
+- A future T1 WASM runtime is the path to hard capability sandboxing.
+
+### Known limitations
+
+- Only T3 is implemented. T0 native, T1 WASM and T2 QuickJS remain.
+- No plugin install/update UI; plugins are configured in `rcode.json`.
+- No hook dispatch outside declared tool calls yet.
+- v1.0 remains gated on all four runtimes.
+
 ## [0.10.0] — 2026-11-26
 
 Distribution release. Tagged builds now produce native desktop installers on all

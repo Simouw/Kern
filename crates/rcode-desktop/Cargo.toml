@@ -24,5 +24,6 @@ rcode-auth = { workspace = true }
 rcode-provider = { workspace = true }
 rcode-agent = { workspace = true }
 rcode-tools = { workspace = true }
+rcode-plugin = { workspace = true }
 rcode-mcp = { workspace = true }
 rcode-server = { workspace = true }

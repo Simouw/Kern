@@ -51,12 +51,12 @@ incapable of reading secrets or the system prompt.
 
 | Candidate | Level | Justification | Reviewed | Status |
 |---|---|---|---|---|
-| *(none shipped in this increment)* | — | No third-party plugin is loaded by the current build. | 2026-11-11 | Registry + gate implemented; no runtime |
+| *(none shipped in this increment)* | — | No third-party plugin is loaded by the default build. | 2026-11-26 | Registry + gate + T3 Node bridge implemented |
 
 When a plugin is proposed, add a row **before** enabling it. T3 rows must also state
 which Node API is not emulable and why a Rust port is impossible.
 
-## T3 contract (enforced when the bridge lands)
+## T3 contract (implemented)
 
 - one process per plugin, launched on demand, killed at session end/inactivity;
 - JSON-RPC over stdio or a local socket; never a shell;

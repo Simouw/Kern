@@ -178,6 +178,9 @@ pub struct PluginConfig {
     pub id: String,
     #[serde(default)]
     pub enabled: bool,
+    /// Path to the plugin manifest (absolute or relative to the process cwd).
+    #[serde(default)]
+    pub manifest: Option<String>,
     /// `t0`, `t1`, `t2` or `t3`. `t3` requires a portability sheet and opt-in.
     #[serde(default)]
     pub runtime: Option<String>,

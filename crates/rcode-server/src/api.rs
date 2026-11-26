@@ -1872,6 +1872,27 @@ pub async fn reply_permission(
     Ok(Json(json!({"ok": true})))
 }
 
+pub async fn list_plugins(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let config = state
+        .config
+        .read()
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "config unavailable"))?;
+    let plugins = config
+        .plugins
+        .iter()
+        .map(|plugin| {
+            json!({
+                "id": plugin.id,
+                "enabled": plugin.enabled,
+                "runtime": plugin.runtime,
+                "capabilities": plugin.capabilities,
+                "manifest": plugin.manifest.as_deref().and_then(|path| std::path::Path::new(path).file_name()).and_then(|name| name.to_str()),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(Json(Value::Array(plugins)))
+}
+
 pub async fn list_agents(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let agents: Vec<Value> = state
         .engine
@@ -2229,6 +2250,9 @@ pub async fn get_config(State(state): State<AppState>) -> ApiResult<Json<Value>>
         if let rcode_schema::McpServerConfig::Remote { headers, .. } = server {
             headers.clear();
         }
+    }
+    for plugin in &mut config.plugins {
+        plugin.config = Value::Null;
     }
     Ok(Json(json!(config)))
 }
