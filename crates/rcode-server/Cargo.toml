@@ -26,6 +26,7 @@ rcode-provider = { workspace = true }
 rcode-auth = { workspace = true }
 rcode-studio = { workspace = true }
 rcode-git = { workspace = true }
+rcode-lsp = { path = "../rcode-lsp" }
 ulid = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }

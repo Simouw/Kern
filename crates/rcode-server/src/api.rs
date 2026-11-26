@@ -985,6 +985,7 @@ pub async fn delete_session(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
+    state.lsp.stop_session(id.as_str()).await;
     if let Some(cancel) = state.runs.lock().await.remove(id.as_str()) {
         cancel.cancel();
     }

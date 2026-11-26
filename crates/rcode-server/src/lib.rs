@@ -11,6 +11,7 @@ pub mod auth_api;
 pub mod events;
 pub mod git_api;
 pub mod git_tools;
+pub mod lsp;
 pub mod mcp_oauth;
 pub mod mission;
 pub mod models;
@@ -95,6 +96,7 @@ pub struct AppState {
     pub studio: Arc<StudioManager>,
     pub mission_root: PathBuf,
     pub mcp_oauth: Arc<tokio::sync::Mutex<HashMap<String, serde_json::Value>>>,
+    pub lsp: Arc<lsp::LspManager>,
     pub device_flows: auth_api::DeviceFlows,
     pub ui_dir: Option<PathBuf>,
     pub started: Instant,
@@ -118,6 +120,7 @@ impl AppState {
             )),
             mission_root: rcode_core::Paths::discover().workspaces().join("missions"),
             mcp_oauth: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            lsp: Arc::new(lsp::LspManager::default()),
             device_flows: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             ui_dir: None,
             started: Instant::now(),
@@ -233,6 +236,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/session/{id}/revert", post(api::revert_snapshot))
         .route("/api/session/{id}/interrupt", post(api::interrupt))
         .route("/api/session/{id}/terminal", get(terminal::terminal))
+        .route("/api/session/{id}/lsp/start", post(lsp::start_handler))
+        .route("/api/session/{id}/lsp/stop", post(lsp::stop_handler))
+        .route(
+            "/api/session/{id}/lsp/diagnostics",
+            get(lsp::diagnostics_handler),
+        )
+        .route("/api/session/{id}/lsp/hover", post(lsp::hover))
+        .route("/api/session/{id}/lsp/definition", post(lsp::definition))
+        .route("/api/session/{id}/lsp/references", post(lsp::references))
         .route(
             "/api/session/{id}/permission/{permission_id}",
             post(api::reply_permission),

@@ -4,6 +4,7 @@ import { ToastStack } from "../toast";
 import ChatStage from "./ChatStage";
 import ModelPicker, { ModelCatalog } from "./ModelPicker";
 import Missions from "./Missions";
+import Problems from "./Problems";
 import TerminalWindow from "./TerminalWindow";
 import Notifications from "./Notifications";
 import {
@@ -35,6 +36,7 @@ import {
   openSettings,
   openStudio,
   projectColor,
+  problemsOpen,
   projectPickerOpen,
   ready,
   setError,
@@ -46,6 +48,7 @@ import {
   setNotifPanelOpen,
   setNotificationsOpen,
   setProjectPickerOpen,
+  setProblemsOpen,
   setSpotlightOpen,
   setTerminalOpen,
   spaceId,
@@ -126,6 +129,7 @@ export default function KernApp() {
       setModelCatalogOpen(false);
       setMissionsOpen(false);
       setTerminalOpen(false);
+      setProblemsOpen(false);
       setModelPickerOpen(false);
       setInfoOpen(false);
       setFullAccessConfirm(false);
@@ -190,6 +194,9 @@ export default function KernApp() {
           </Show>
           <Show when={terminalOpen() && current()}>
             <TerminalWindow session={current()!} />
+          </Show>
+          <Show when={problemsOpen() && current()}>
+            <Problems />
           </Show>
           <Show when={infoOpen()}>
             <InfoWindow />

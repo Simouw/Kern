@@ -23,6 +23,7 @@ import {
   setFullAccessConfirm,
   setInfoOpen,
   setMissionsOpen,
+  setProblemsOpen,
   setTerminalOpen,
   setNotificationsOpen,
   setOnboarding,
@@ -118,6 +119,9 @@ export default function ChatStage() {
             </button>
             <button class="icon-btn" aria-label="Git" title="Git" onClick={openGitForSession}>
               <Icon name="git-branch" size={18} />
+            </button>
+            <button class="icon-btn" aria-label="Problems" title="Problems" onClick={() => setProblemsOpen(true)}>
+              <Icon name="alert-triangle" size={18} />
             </button>
             <button class="icon-btn" aria-label="Info" title="Info" onClick={() => setInfoOpen(true)}>
               <Icon name="info" size={18} />

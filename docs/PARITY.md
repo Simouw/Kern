@@ -33,7 +33,7 @@ applicable to this increment.
 | Tool: webfetch (SSRF guard) | `tool/webfetch` | `rcode-tools` | Done | tools tests | private ranges blocked |
 | Tool: websearch | `websearch.ts` | — | Planned | — | Console endpoint client exists |
 | Tool: question / image / schedule / artifact | `tool/plugin/` | — | Planned | — | |
-| LSP / formatters | `lsp`, `formatter` | — | Planned | — | |
+| LSP / formatters | `lsp`, `formatter` | `rcode-lsp`, `rcode-server/src/lsp.rs`, `ui/` | Partial | mock LSP test | diagnostics + hover/definition/references; formatters planned |
 | PTY / terminal | `pty.ts` | `rcode-server/src/terminal.rs`, `ui/` | Done | PTY test + manual | WebSocket PTY, resize, kill, xterm UI |
 | VCS / worktrees | `vcs.ts`, `worktree.ts` | — | Planned | — | tables exist |
 | Model catalog + embedded fallback | `models-dev.ts` | `rcode-provider` | Done | provider tests | remote refresh + ETag |

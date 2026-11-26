@@ -846,3 +846,50 @@ export const mcpApi = {
       body: JSON.stringify({ server }),
     }),
 };
+
+export type LspDiagnostic = {
+  path: string;
+  range?: {
+    start?: { line: number; character: number };
+    end?: { line: number; character: number };
+  } | null;
+  severity?: number | null;
+  message?: string | null;
+  source?: string | null;
+};
+
+export type LspDiagnostics = {
+  running: boolean;
+  language?: string;
+  diagnostics: LspDiagnostic[];
+};
+
+export const lspApi = {
+  start: (id: string, path?: string) =>
+    request<{ language: string; files?: number; started?: boolean; command?: string[] }>(
+      `/api/session/${id}/lsp/start`,
+      { method: "POST", body: JSON.stringify({ path }) },
+    ),
+  stop: (id: string) =>
+    request<{ stopped: boolean }>(`/api/session/${id}/lsp/stop`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  diagnostics: (id: string) =>
+    request<LspDiagnostics>(`/api/session/${id}/lsp/diagnostics`),
+  hover: (id: string, path: string, line: number, character: number) =>
+    request<unknown>(`/api/session/${id}/lsp/hover`, {
+      method: "POST",
+      body: JSON.stringify({ path, line, character }),
+    }),
+  definition: (id: string, path: string, line: number, character: number) =>
+    request<unknown>(`/api/session/${id}/lsp/definition`, {
+      method: "POST",
+      body: JSON.stringify({ path, line, character }),
+    }),
+  references: (id: string, path: string, line: number, character: number) =>
+    request<unknown>(`/api/session/${id}/lsp/references`, {
+      method: "POST",
+      body: JSON.stringify({ path, line, character }),
+    }),
+};

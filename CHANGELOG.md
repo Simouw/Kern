@@ -4,6 +4,38 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] — 2026-11-26
+
+Language-server release. Kern can start a language server for a session workspace,
+collect diagnostics and expose hover/definition/references queries.
+
+### Added
+
+- `rcode-lsp` crate: stdio LSP client with Content-Length framing.
+- Initialize/initialized, didOpen, diagnostics, hover, definition and references.
+- Per-session LSP manager with workspace language detection.
+- Built-in commands:
+  - Rust: `rust-analyzer`;
+  - TypeScript/JavaScript: `typescript-language-server --stdio`;
+  - Python: `pyright-langserver --stdio`.
+- `RCODE_LSP_RUST`, `RCODE_LSP_TYPESCRIPT`, `RCODE_LSP_PYTHON` command overrides.
+- LSP APIs: start, stop, diagnostics, hover, definition, references.
+- Problems window with severity, message, file, line/column and source.
+- Header Problems button.
+- Mock language-server integration test.
+- LSP process stopped when its session is deleted.
+
+### Changed
+
+- Diagnostics are polled while the Problems window is open.
+
+### Known limitations
+
+- No completion, rename, code actions or formatters yet.
+- The Problems list is read-only; jumping to a file location is not implemented.
+- No plugin runtime yet.
+- GitLab CI jobs remain blocked; GitHub Actions is green.
+
 ## [0.8.0] — 2026-11-25
 
 Terminal release. Each session can open an interactive PTY in its real workspace.
