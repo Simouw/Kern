@@ -1,6 +1,6 @@
 # Kern
 
-**Version 0.11.0 — T3 plugin preview.** Voir le
+**Version 0.11.1 — T3 plugin preview.** Voir le
 [`CHANGELOG.md`](CHANGELOG.md) pour le périmètre exact et les limites connues.
 
 Agent de codage **écrit en Rust**, compatible avec les contrats d'OpenCode v2, avec

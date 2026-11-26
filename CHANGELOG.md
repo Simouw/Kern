@@ -4,6 +4,13 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.11.1] — 2026-11-26
+
+### Fixed
+
+- Synchronized `ui/package-lock.json` with the xterm dependency range so
+  `npm ci` works in CI and in the installer workflow.
+
 ## [0.11.0] — 2026-11-26
 
 T3 Node plugin bridge release. This is the first of four plugin runtime levels;
