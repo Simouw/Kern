@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Kern",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "identifier": "ai.rcode.desktop",
   "build": {
     "frontendDist": "./web"
@@ -14,8 +14,17 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "targets": "all",
-    "icon": ["icons/icon.ico", "icons/icon.png"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "Kern \u2014 local coding agent",
+    "longDescription": "Kern is a local coding agent with a Rust engine, chat, Git, Studio, terminal, LSP and a Tauri desktop shell."
   }
 }

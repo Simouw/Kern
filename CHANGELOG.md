@@ -4,6 +4,31 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] — 2026-11-26
+
+Distribution release. Tagged builds now produce native desktop installers on all
+three platforms.
+
+### Added
+
+- Tauri bundling enabled with AppImage/deb, app/dmg and msi/nsis targets.
+- Full Kern icon set: PNG, ICO and ICNS.
+- GitHub `release` workflow triggered by `v*` tags.
+- Installers are uploaded to the matching GitHub Release.
+- Local `scripts/release.sh` remains the Linux headless archive build.
+
+### Changed
+
+- Desktop bundle metadata: category, short and long descriptions.
+
+### Known limitations
+
+- Code signing and notarization require repository secrets and are not configured.
+- Auto-update is not configured because it requires a signing key and an update
+  endpoint; installers are currently manual downloads.
+- Plugin runtime (T0/T1/T2/T3) is still pending.
+- GitLab CI remains blocked by identity verification; GitHub Actions is green.
+
 ## [0.9.0] — 2026-11-26
 
 Language-server release. Kern can start a language server for a session workspace,
