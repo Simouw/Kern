@@ -4,6 +4,37 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.0] — 2026-11-27
+
+Kern 1.0. All four plugin runtime levels are implemented.
+
+### Added
+
+- T2 QuickJS runtime with a global `handle(inputJson)` contract.
+- 64 MiB memory cap, 512 KiB stack cap and a 5-second wall-clock interrupt.
+- No filesystem, network, process or environment APIs in T2.
+- T2 tool registration as `plugin__<id>__<tool>`.
+- QuickJS integration test.
+- T0 native, T1 WASM, T2 QuickJS and T3 Node are all selectable through the
+  manifest `runtime` field.
+
+### Runtime matrix
+
+| Level | Isolation | I/O |
+|---|---|---|
+| T0 native | separate process | native process access |
+| T1 WASM | hard sandbox | none without host functions |
+| T2 QuickJS | embedded JS, capped | none |
+| T3 Node | separate process | Node process access |
+
+### Known limitations
+
+- T1 host functions for declared capabilities are not exposed; T1 tools are pure
+  compute.
+- T0/T3 are process-isolated but not OS-sandboxed.
+- Code signing, notarization and auto-update still require external secrets.
+- GitLab CI remains blocked by identity verification; GitHub Actions is green.
+
 ## [0.13.0] — 2026-11-27
 
 T0 native plugin runtime release. T0 plugins run as native executables behind the

@@ -4,6 +4,7 @@
 //! additionally requires explicit opt-in and may never request access to the
 //! system prompt, credentials, the database, the keyring, or unrestricted network.
 
+pub mod quickjs;
 pub mod runtime;
 pub mod wasm;
 
@@ -180,7 +181,11 @@ pub fn triage(manifest: &PluginManifest, t3_enabled: bool) -> Result<RuntimeLeve
         }
     }
 
-    if matches!(level, RuntimeLevel::T0 | RuntimeLevel::T3) && manifest.entrypoint.is_empty() {
+    if matches!(
+        level,
+        RuntimeLevel::T0 | RuntimeLevel::T2 | RuntimeLevel::T3
+    ) && manifest.entrypoint.is_empty()
+    {
         return Err(format!("{level:?} plugin has no entrypoint"));
     }
 

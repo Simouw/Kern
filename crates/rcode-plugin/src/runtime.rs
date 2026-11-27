@@ -17,6 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
+use crate::quickjs::{QuickJsPluginRuntime, QuickJsToolAdapter};
 use crate::wasm::{WasmPluginRuntime, WasmToolAdapter};
 use crate::{triage, PluginManifest, RuntimeLevel};
 
@@ -279,6 +280,25 @@ pub async fn register_tools(
                     )));
                 }
             }
+            RuntimeLevel::T2 => {
+                let Some(script) = manifest.entrypoint.first() else {
+                    report.push((plugin.id.clone(), Err("T2 plugin has no script".into())));
+                    continue;
+                };
+                let script = if std::path::Path::new(script).is_absolute() {
+                    std::path::PathBuf::from(script)
+                } else {
+                    workspace.join(script)
+                };
+                let runtime = Arc::new(QuickJsPluginRuntime::start(script));
+                for tool in &manifest.tools {
+                    registry.register(Arc::new(QuickJsToolAdapter::new(
+                        runtime.clone(),
+                        &plugin.id,
+                        tool,
+                    )));
+                }
+            }
             RuntimeLevel::T1 => {
                 let runtime = match WasmPluginRuntime::start(&manifest, workspace) {
                     Ok(runtime) => Arc::new(runtime),
@@ -294,13 +314,6 @@ pub async fn register_tools(
                         tool,
                     )));
                 }
-            }
-            other => {
-                report.push((
-                    plugin.id.clone(),
-                    Err(format!("runtime {other:?} is not implemented yet")),
-                ));
-                continue;
             }
         }
         report.push((plugin.id.clone(), Ok(count)));

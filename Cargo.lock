@@ -4648,7 +4648,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "rcode-agent"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4670,7 +4670,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-auth"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "axum",
@@ -4696,7 +4696,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-cli"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4728,7 +4728,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-core"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "rcode-schema",
  "rcode-storage",
@@ -4743,7 +4743,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-desktop"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "rcode-agent",
@@ -4768,7 +4768,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-git"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "gix",
  "rcode-schema",
@@ -4783,7 +4783,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-lsp"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4796,7 +4796,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-mcp"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4819,12 +4819,13 @@ dependencies = [
 
 [[package]]
 name = "rcode-plugin"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "rcode-core",
  "rcode-schema",
  "rcode-tools",
+ "rquickjs",
  "serde",
  "serde_json",
  "tempfile",
@@ -4836,7 +4837,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-provider"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4857,7 +4858,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-schema"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "schemars 0.8.22",
@@ -4869,7 +4870,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-security-tests"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "rcode-core",
  "rcode-schema",
@@ -4882,7 +4883,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-server"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -4921,7 +4922,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-storage"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "rcode-schema",
@@ -4936,7 +4937,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-studio"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "bytes",
@@ -4954,7 +4955,7 @@ dependencies = [
 
 [[package]]
 name = "rcode-tools"
-version = "0.13.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "globset",
@@ -5056,6 +5057,15 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+
+[[package]]
+name = "relative-path"
+version = "2.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38540a682c6e9bca04a8bca9e5ec5a6ba168dfbb04c9998fe517a9befb92eb68"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "reqwest"
@@ -5181,6 +5191,35 @@ dependencies = [
  "libc",
  "rtoolbox",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rquickjs"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0a22bf72f515cc4189dd7c63d016f6de92a11eee98ddf7dd64794198f6eb34e"
+dependencies = [
+ "rquickjs-core",
+]
+
+[[package]]
+name = "rquickjs-core"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6657979a24d543e5fc66f32cef2f47ca82ce8eb55cec5f7d59a12b7b570bbf24"
+dependencies = [
+ "hashbrown 0.17.1",
+ "relative-path",
+ "rquickjs-sys",
+]
+
+[[package]]
+name = "rquickjs-sys"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
