@@ -180,10 +180,11 @@ pub fn triage(manifest: &PluginManifest, t3_enabled: bool) -> Result<RuntimeLeve
         }
     }
 
+    if matches!(level, RuntimeLevel::T0 | RuntimeLevel::T3) && manifest.entrypoint.is_empty() {
+        return Err(format!("{level:?} plugin has no entrypoint"));
+    }
+
     if level == RuntimeLevel::T3 {
-        if manifest.entrypoint.is_empty() {
-            return Err("T3 plugin has no entrypoint".into());
-        }
         if !t3_enabled {
             return Err("Node bridge is disabled in this profile".into());
         }

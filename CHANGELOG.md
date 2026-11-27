@@ -4,6 +4,33 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] — 2026-11-27
+
+T0 native plugin runtime release. T0 plugins run as native executables behind the
+same process-isolated JSON-RPC contract as T3.
+
+### Added
+
+- T0 native executable runtime using the line-delimited JSON-RPC bridge.
+- T0 entrypoint and tool registration as `plugin__<id>__<tool>`.
+- Triage now requires an entrypoint for T0 and T3.
+- Shell-script native plugin integration test.
+
+### Security notes
+
+- T0 is a separate native process, not a dynamically loaded library. This avoids
+  unsafe in-process ABIs.
+- The child environment is cleared (PATH + RCODE_PLUGIN only), cwd is the
+  workspace, and requests are timeout-bounded.
+- A malicious native plugin is still a native process with OS access; T0 is not a
+  hard sandbox. T1 WASM remains the hard-sandbox path.
+
+### Known limitations
+
+- T2 QuickJS remains.
+- T0 host API capabilities are not exposed yet; tools use the JSON-RPC contract.
+- v1.0 remains gated on T2.
+
 ## [0.12.0] — 2026-11-27
 
 T1 WASM plugin runtime release. WASM plugins are pure sandboxed modules with no

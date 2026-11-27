@@ -51,7 +51,7 @@ incapable of reading secrets or the system prompt.
 
 | Candidate | Level | Justification | Reviewed | Status |
 |---|---|---|---|---|
-| *(none shipped in this increment)* | — | No third-party plugin is loaded by the default build. | 2026-11-27 | Registry + gate + T1 WASM + T3 Node bridge implemented |
+| *(none shipped in this increment)* | — | No third-party plugin is loaded by the default build. | 2026-11-27 | Registry + gate + T0 native + T1 WASM + T3 Node bridge implemented |
 
 When a plugin is proposed, add a row **before** enabling it. T3 rows must also state
 which Node API is not emulable and why a Rust port is impossible.

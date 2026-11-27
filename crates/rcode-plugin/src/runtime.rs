@@ -1,4 +1,4 @@
-//! Process-isolated T3 Node bridge.
+//! Process-isolated bridge used by T0 native executables and the T3 Node bridge.
 //!
 //! Protocol: one JSON object per line over stdio. The host sends requests with
 //! an id and waits for the matching response. stdout is reserved for JSON-RPC;
@@ -257,7 +257,7 @@ pub async fn register_tools(
         };
         let count = manifest.tools.len();
         match level {
-            RuntimeLevel::T3 => {
+            RuntimeLevel::T0 | RuntimeLevel::T3 => {
                 let runtime = match PluginRuntime::start(
                     &manifest,
                     &workspace.to_path_buf(),

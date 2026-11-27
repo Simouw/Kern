@@ -53,7 +53,7 @@ applicable to this increment.
 | MCP OAuth | `mcp/oauth.ts` | `rcode-auth::oauth`, `rcode-server/src/mcp_oauth.rs`, `ui/` | Done | mock OAuth test | discovery, DCR, PKCE, loopback callback, refresh |
 | Internal MCP gateway (Unix socket) | `mcp/pool.ts` | — | Planned | — | no listener by default |
 | Plugin triage gate | `plugin/*` | `rcode-plugin` | Done | plugin tests | no runtime yet |
-| Plugin runtimes T0/T1/T2/T3 | `tool/plugin/*` | `rcode-plugin::runtime`, `wasm` | Partial | Node + WAT tests | T1 WASM and T3 Node done; T0/T2 pending |
+| Plugin runtimes T0/T1/T2/T3 | `tool/plugin/*` | `rcode-plugin::runtime`, `wasm` | Partial | Node + WAT + native tests | T0 native, T1 WASM and T3 Node done; T2 pending |
 | Git repository discovery and status (`gix`) | — | `rcode-git` | Done | `rcode-git` tests + server API test | branch, upstream, ahead/behind, staged/unstaged/untracked/conflicts |
 | Git operations (stage, commit, push, branches, stash, tags) | — | `rcode-git` | Done | server API test | history/network operations use the `git` executable |
 | Git view (toggle, back, project shortcut) | — | `ui/src/components/GitView.tsx` | Done | build + manual check | outside Studio |
