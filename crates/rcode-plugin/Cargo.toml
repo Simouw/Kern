@@ -9,6 +9,7 @@ rcode-tools = { workspace = true }
 rcode-core = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
 rcode-schema = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

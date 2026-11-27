@@ -17,6 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
+use crate::wasm::{WasmPluginRuntime, WasmToolAdapter};
 use crate::{triage, PluginManifest, RuntimeLevel};
 
 #[derive(Debug, thiserror::Error)]
@@ -217,7 +218,7 @@ impl Tool for PluginToolAdapter {
     }
 }
 
-/// Loads enabled T3 plugins from config and registers their declared tools.
+/// Loads enabled T1/T3 plugins from config and registers their declared tools.
 pub async fn register_tools(
     registry: &mut ToolRegistry,
     plugins: &[rcode_schema::PluginConfig],
@@ -247,37 +248,60 @@ pub async fn register_tools(
             ));
             continue;
         }
-        match triage(&manifest, t3_enabled) {
-            Ok(RuntimeLevel::T3) => {}
-            Ok(level) => {
-                report.push((
-                    plugin.id.clone(),
-                    Err(format!("runtime {level:?} is not implemented yet")),
-                ));
-                continue;
-            }
+        let level = match triage(&manifest, t3_enabled) {
+            Ok(level) => level,
             Err(error) => {
                 report.push((plugin.id.clone(), Err(error)));
                 continue;
             }
-        }
-        let runtime =
-            match PluginRuntime::start(&manifest, &workspace.to_path_buf(), plugin.config.clone())
-                .await
-            {
-                Ok(runtime) => Arc::new(runtime),
-                Err(error) => {
-                    report.push((plugin.id.clone(), Err(error.to_string())));
-                    continue;
-                }
-            };
+        };
         let count = manifest.tools.len();
-        for tool in &manifest.tools {
-            registry.register(Arc::new(PluginToolAdapter::new(
-                runtime.clone(),
-                &plugin.id,
-                tool,
-            )));
+        match level {
+            RuntimeLevel::T3 => {
+                let runtime = match PluginRuntime::start(
+                    &manifest,
+                    &workspace.to_path_buf(),
+                    plugin.config.clone(),
+                )
+                .await
+                {
+                    Ok(runtime) => Arc::new(runtime),
+                    Err(error) => {
+                        report.push((plugin.id.clone(), Err(error.to_string())));
+                        continue;
+                    }
+                };
+                for tool in &manifest.tools {
+                    registry.register(Arc::new(PluginToolAdapter::new(
+                        runtime.clone(),
+                        &plugin.id,
+                        tool,
+                    )));
+                }
+            }
+            RuntimeLevel::T1 => {
+                let runtime = match WasmPluginRuntime::start(&manifest, workspace) {
+                    Ok(runtime) => Arc::new(runtime),
+                    Err(error) => {
+                        report.push((plugin.id.clone(), Err(error.to_string())));
+                        continue;
+                    }
+                };
+                for tool in &manifest.tools {
+                    registry.register(Arc::new(WasmToolAdapter::new(
+                        runtime.clone(),
+                        &plugin.id,
+                        tool,
+                    )));
+                }
+            }
+            other => {
+                report.push((
+                    plugin.id.clone(),
+                    Err(format!("runtime {other:?} is not implemented yet")),
+                ));
+                continue;
+            }
         }
         report.push((plugin.id.clone(), Ok(count)));
     }

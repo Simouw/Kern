@@ -5,6 +5,7 @@
 //! system prompt, credentials, the database, the keyring, or unrestricted network.
 
 pub mod runtime;
+pub mod wasm;
 
 use std::path::Path;
 

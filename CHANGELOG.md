@@ -4,6 +4,35 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.12.0] — 2026-11-27
+
+T1 WASM plugin runtime release. WASM plugins are pure sandboxed modules with no
+WASI imports.
+
+### Added
+
+- `wasmtime` 51 embedding with cranelift and fuel metering.
+- T1 ABI: exported `memory`, `alloc(len) -> ptr`, `handle(ptr, len) -> i64`.
+- 50 million fuel units per tool call.
+- No WASI imports: no filesystem, network, environment or clock access.
+- T1 tool registration as `plugin__<id>__<tool>`.
+- WAT integration test proving a real module executes.
+- Rust toolchain floor raised to 1.97 for wasmtime.
+
+### Security notes
+
+- T1 is the hard-sandbox path: capabilities are not needed for OS access because
+  the guest has no host imports.
+- A plugin that needs files/network must be T3 for now or wait for explicit T1
+  host functions.
+
+### Known limitations
+
+- T0 native and T2 QuickJS remain.
+- T1 host functions for declared capabilities are not exposed yet; T1 tools are
+  pure compute.
+- v1.0 remains gated on T0 and T2.
+
 ## [0.11.1] — 2026-11-26
 
 ### Fixed

@@ -1,6 +1,6 @@
 # Kern
 
-**Version 0.11.1 — T3 plugin preview.** Voir le
+**Version 0.12.0 — T1 WASM plugin preview.** Voir le
 [`CHANGELOG.md`](CHANGELOG.md) pour le périmètre exact et les limites connues.
 
 Agent de codage **écrit en Rust**, compatible avec les contrats d'OpenCode v2, avec
@@ -35,7 +35,7 @@ d'agent et aucun secret.
 
 ## Démarrage
 
-Prérequis : Rust stable récent, Node LTS **uniquement pour construire l'UI**, SQLite
+Prérequis : Rust 1.97+, Node LTS **uniquement pour construire l'UI**, SQLite
 fourni par `rusqlite` (bundled). Le mode headless ne nécessite pas webkit.
 
 ```bash
