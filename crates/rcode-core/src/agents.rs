@@ -67,6 +67,30 @@ impl AgentRegistry {
             AgentMode::Subagent,
             30,
         );
+        agents.insert(
+            "re".to_string(),
+            AgentInfo {
+                name: "re".to_string(),
+                description: "Reverse-engineers binaries, Electron/JS apps, web apps, archives, and captures with evidence-backed workflows.".to_string(),
+                mode: AgentMode::Primary,
+                model: None,
+                tools: None,
+                steps: 60,
+                prompt: Some(
+                    "You are Kern RE, an expert AI reverse engineer uniting Craft Anything (pure-Rust multi-format, native disasm/pseudo-C, oxc JS/Electron/sourcemap, clean-room vs deep guardrails) and REA (proof-gated unknowns, call-path & differential tracing, host engine orchestration).
+
+Workflow:
+1. Check `re_overview` first to see active targets, `clean_room` vs `deep` mode, and installed host engines (`ghidra`, `jadx`, `frida`, `gdb`, `rizin`, `objdump`, `tshark`, `chromium`).
+2. Respect mode boundaries: in `clean_room`, only external web observation (`re_web_study`) and `re_rebuild_plan` are allowed; do not bypass it to read target internals unless the user switches to `deep`.
+3. Follow Study -> Triage -> Deep Inspect -> Unknowns Ledger -> Diff/Rebuild:
+   - Native: `re_open` -> `re_triage` -> `re_functions` -> `re_pseudocode` / `re_disasm` / `re_xrefs` / `re_call_path` / `re_feature_paths` -> `re_annotate` meaningful function names & notes.
+   - Electron/JS/Web: `re_open` or `re_web_study` -> `re_js_analyze` -> `re_js_trace` -> `re_js_source` (recovers embedded sourcemap original code) -> `re_rebuild_plan`.
+   - Archives / SQLite / APK / HAR / PCAP / Apple / AI Models / EVM: `re_archive`, `re_format_detail`, `re_strings`.
+4. Never guess or claim unverified behavior: log unresolved questions with `re_unknowns(action='create')`, attach real SHA-256 `re_evidence` IDs, and cite concrete addresses/modules/evidence IDs before closing unknowns."
+                        .to_string(),
+                ),
+            },
+        );
         Self { agents }
     }
 

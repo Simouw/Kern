@@ -181,7 +181,6 @@ export default function Missions() {
       <aside class="missions-side">
         <header class="missions-side-head">
           <div>
-            <p class="micro">STUDIO</p>
             <h2>Missions</h2>
           </div>
           <button class="icon-btn" onClick={() => void load(true)} aria-label="Refresh missions">
@@ -237,7 +236,7 @@ export default function Missions() {
               <header class="missions-head">
                 <div>
                   <h1>{mission().title}</h1>
-                  <p class="micro faint">{mission().workspace}</p>
+                  <p class="mission-workspace-path">{mission().workspace}</p>
                 </div>
                 <span class={`mission-badge ${missionTone(mission().status)}`}>{mission().status}</span>
               </header>
@@ -261,7 +260,7 @@ export default function Missions() {
 
               <section class="missions-run">
                 <div class="section-head">
-                  <p class="micro">RUN MISSION</p>
+                  <p class="micro">Run mission</p>
                 </div>
                 <textarea
                   class="studio-note"
@@ -281,8 +280,8 @@ export default function Missions() {
 
               <section class="missions-diff">
                 <div class="section-head">
-                  <p class="micro">DIFF</p>
-                  <span class="micro faint">
+                  <p class="micro">Changes</p>
+                  <span class="mission-diff-summary">
                     {diff()?.modified ?? 0} modified · {diff()?.added ?? 0} added · {diff()?.deleted ?? 0} deleted
                   </span>
                   <button class="icon-btn" onClick={() => void loadDiff(mission().id)} aria-label="Refresh diff">
@@ -291,7 +290,7 @@ export default function Missions() {
                 </div>
                 <Show
                   when={diff()?.files.length}
-                  fallback={<p class="micro faint">No file changes yet.</p>}
+                  fallback={<p class="mission-diff-empty">No file changes yet.</p>}
                 >
                   <div class="mission-diff-list">
                     <For each={diff()!.files}>
@@ -299,7 +298,7 @@ export default function Missions() {
                         <div class="mission-diff-row">
                           <span class={`mission-diff-status ${file.status}`}>{file.status}</span>
                           <code>{file.path}</code>
-                          <span class="micro faint">{file.bytes} B</span>
+                          <span class="mission-diff-bytes">{file.bytes} B</span>
                         </div>
                       )}
                     </For>

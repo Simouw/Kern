@@ -12,7 +12,9 @@ use rcode_auth::{CredentialManager, FileVault, KeyringBackend, SecretBackend};
 use rcode_core::{load_config, AgentRegistry, Paths};
 use rcode_provider::Catalog;
 use rcode_schema::Config;
-use rcode_server::{bind, generate_token, serve, AppState, CatalogModelFactory, StudioManager};
+use rcode_server::{
+    bind, generate_token, serve, AppState, CatalogModelFactory, ReManager, StudioManager,
+};
 use rcode_storage::Store;
 use rcode_tools::ToolRegistry;
 
@@ -51,6 +53,14 @@ fn main() {
             .title("Kern")
             .inner_size(1440.0, 900.0)
             .min_inner_size(960.0, 640.0)
+            .on_new_window(|url, _features| {
+                if let Err((_status, reason)) =
+                    rcode_server::workspace_api::open_external_url(url.as_str())
+                {
+                    tracing::warn!(%url, %reason, "failed to open external window URL");
+                }
+                tauri::webview::NewWindowResponse::Deny
+            })
             .build()?;
             Ok(())
         })
@@ -76,6 +86,7 @@ fn start() -> Result<String> {
         Some(credentials.clone()),
     ));
     let studio = Arc::new(StudioManager::new(paths.workspaces()));
+    let re = Arc::new(ReManager::new(paths.workspaces().join("re")));
     let token = generate_token();
     let token_for_state = token.clone();
 
@@ -116,6 +127,7 @@ fn start() -> Result<String> {
             }
         }
         rcode_server::studio_tools::register(&mut tools, studio.clone());
+        rcode_server::re_tools::register(&mut tools, re.clone());
         rcode_server::git_tools::register(&mut tools);
         let engine = Arc::new(rcode_agent::AgentEngine::new(
             store.clone(),
@@ -131,7 +143,8 @@ fn start() -> Result<String> {
             .with_catalog_arc(catalog.clone())
             .with_config(config.clone())
             .with_credentials(credentials)
-            .with_studio_arc(studio);
+            .with_studio_arc(studio)
+            .with_re_arc(re);
         tokio::spawn(rcode_server::refresh_catalog(catalog, store, config));
         let listener = bind("127.0.0.1", 0).await?;
         let address = listener.local_addr()?;

@@ -17,9 +17,25 @@ import {
 } from "../api";
 import type { Lang, T } from "../i18n";
 import { notify } from "../toast";
-import { Icon } from "../kern/icons";
+import { BrandIcon, BRAND_COLORS, Icon } from "../kern/icons";
+import { providerBrand } from "../kern/store";
+import {
+  ACCENT_OPTIONS,
+  kernAccent,
+  kernDensity,
+  kernLiveLogo,
+  kernMotion,
+  kernSound,
+  kernTheme,
+  setKernAccent,
+  setKernDensity,
+  setKernLiveLogo,
+  setKernMotion,
+  setKernSound,
+  setKernTheme,
+} from "../kern/themePrefs";
 
-export type SettingsSection = "general" | "spaces" | "permissions" | "mcp" | "plugins" | "providers" | "connection" | "usage" | "shortcuts";
+export type SettingsSection = "appearance" | "spaces" | "permissions" | "mcp" | "plugins" | "providers" | "connection" | "usage" | "shortcuts";
 
 type Props = {
   t: T;
@@ -43,7 +59,7 @@ type Usage = {
 };
 
 const SECTION_LABELS: Record<SettingsSection, string> = {
-  general: "General",
+  appearance: "Appearance",
   spaces: "Spaces",
   permissions: "Permissions",
   providers: "Providers",
@@ -55,7 +71,7 @@ const SECTION_LABELS: Record<SettingsSection, string> = {
 };
 
 export default function Settings(props: Props) {
-  const [section, setSection] = createSignal<SettingsSection>(props.initialSection ?? "general");
+  const [section, setSection] = createSignal<SettingsSection>(props.initialSection ?? "appearance");
   const [usage, setUsage] = createSignal<Usage | null>(null);
   const [auth, setAuth] = createSignal<AuthState | null>(null);
   const [device, setDevice] = createSignal<DeviceStart | null>(null);
@@ -75,15 +91,24 @@ export default function Settings(props: Props) {
   const [neverAsk, setNeverAsk] = createSignal(false);
   const [savingPermissions, setSavingPermissions] = createSignal(false);
   const [spaces, setSpaces] = createSignal<Project[]>([]);
+  const [editingSpaceId, setEditingSpaceId] = createSignal<string | null>(null);
+  const [spaceName, setSpaceName] = createSignal("");
+  const [spaceInstructions, setSpaceInstructions] = createSignal("");
+  const [spaceAgent, setSpaceAgent] = createSignal("");
+  const [spaceModel, setSpaceModel] = createSignal("");
+  const [savingSpace, setSavingSpace] = createSignal(false);
   const [mcpServers, setMcpServers] = createSignal<Record<string, McpServerConfig>>({});
   const [mcpStatus, setMcpStatus] = createSignal<Record<string, McpOAuthStatus>>({});
   const [mcpBusy, setMcpBusy] = createSignal<string | null>(null);
   const [plugins, setPlugins] = createSignal<PluginInfo[]>([]);
+  const isMacPlatform =
+    typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+  const [shortcutPlatform, setShortcutPlatform] = createSignal<"ctrl" | "mac">(isMacPlatform ? "mac" : "ctrl");
   let pollTimer: number | undefined;
 
   createEffect(() => {
-    const next = props.initialSection ?? "general";
-    setSection(next in SECTION_LABELS ? next : "general");
+    const next = props.initialSection ?? "appearance";
+    setSection(next in SECTION_LABELS ? next : "appearance");
     if (props.initialProvider) setProviderQuery(props.initialProvider);
   });
 
@@ -130,6 +155,39 @@ export default function Settings(props: Props) {
     onCleanup(() => window.clearInterval(timer));
   });
 
+  const [copiedField, setCopiedField] = createSignal<string | null>(null);
+  let copyTimer: number | undefined;
+
+  async function copyValue(value: string, field: string) {
+    if (!value) return;
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopiedField(field);
+      window.clearTimeout(copyTimer);
+      copyTimer = window.setTimeout(() => setCopiedField(null), 1800);
+      notify("Copied to clipboard", { tone: "success", timeout: 1400 });
+    } catch {
+      notify("Clipboard copy failed — copy it manually", { tone: "error", timeout: 2200 });
+    }
+  }
+
+  async function openExternalUrl(url: string) {
+    try {
+      await api.openUrl(url);
+      return;
+    } catch {
+      // Fallback for non-desktop browser dev mode
+    }
+    try {
+      const opened = window.open(url, "_blank", "noopener,noreferrer");
+      if (!opened) {
+        notify("Could not open browser automatically — use Copy URL.", { tone: "info", timeout: 2600 });
+      }
+    } catch {
+      notify("Could not open browser automatically — use Copy URL.", { tone: "info", timeout: 2600 });
+    }
+  }
+
   async function connectMcp(name: string) {
     setMcpBusy(name);
     try {
@@ -141,7 +199,7 @@ export default function Settings(props: Props) {
         setMcpStatus((all) => ({ ...all, [name]: status }));
         if (status.url && !opened) {
           opened = true;
-          window.open(status.url, "_blank", "noopener,noreferrer");
+          void openExternalUrl(status.url);
         }
         if (status.status === "connected" || status.status === "error") {
           notify(
@@ -265,7 +323,10 @@ export default function Settings(props: Props) {
     }
   }
 
-  onCleanup(() => window.clearTimeout(pollTimer));
+  onCleanup(() => {
+    window.clearTimeout(pollTimer);
+    window.clearTimeout(copyTimer);
+  });
 
   async function startDevice() {
     setAuthError("");
@@ -322,14 +383,16 @@ export default function Settings(props: Props) {
   function meterList(u: Usage) {
     if (!u.go) return [];
     return [
-      { key: "ROLLING", meter: u.go.rolling },
-      { key: "WEEKLY", meter: u.go.weekly },
-      { key: "MONTHLY", meter: u.go.monthly },
+      { key: "Rolling", meter: u.go.rolling },
+      { key: "Weekly", meter: u.go.weekly },
+      { key: "Monthly", meter: u.go.monthly },
     ];
   }
 
   const sectionLabel = createMemo(() => {
     switch (section()) {
+      case "appearance":
+        return "Appearance";
       case "spaces":
         return "Spaces";
       case "shortcuts":
@@ -347,21 +410,20 @@ export default function Settings(props: Props) {
       case "usage":
         return props.t("settings.usageNav");
       default:
-        return props.t("settings.general");
+        return props.t("settings.appearance");
     }
   });
 
   return (
     <div class="settings">
       <header class="settings-head">
-        <p class="micro">R-CODE · CONFIG</p>
         <h1 class="display small">{props.t("settings.title")}</h1>
       </header>
 
       <div class="settings-layout">
         <nav class="settings-nav" aria-label={props.t("settings.title")}>
-          <button classList={{ active: section() === "general" }} onClick={() => setSection("general")}>
-            <Icon name="sliders" size={15} /> {props.t("settings.general")}
+          <button classList={{ active: section() === "appearance" }} onClick={() => setSection("appearance")}>
+            <Icon name="sun" size={15} /> {props.t("settings.appearance")}
           </button>
           <button classList={{ active: section() === "spaces" }} onClick={() => setSection("spaces")}>
             <Icon name="folder" size={15} /> Spaces
@@ -393,29 +455,110 @@ export default function Settings(props: Props) {
         <div class="settings-content">
           <header class="settings-pane-head">
             <h2>{sectionLabel()}</h2>
-            <span class="settings-pane-sub">Kern local</span>
           </header>
-          <Show when={section() === "general"}>
+          <Show when={section() === "appearance"}>
             <section class="settings-block">
               <div class="section-head">
-                <p class="micro">{props.t("settings.appearance")}</p>
+                <p class="micro">Theme & Accent</p>
               </div>
               <div class="form-row">
-                <label class="micro" for="lang">
-                  {props.t("settings.language")}
-                </label>
+                <label class="micro">Theme</label>
                 <div class="segmented">
-                  <button classList={{ active: props.lang === "fr" }} onClick={() => props.onLanguage("fr")}>
-                    FR
+                  <button classList={{ active: kernTheme() === "obsidian" }} onClick={() => setKernTheme("obsidian")}>
+                    Obsidian
                   </button>
-                  <button classList={{ active: props.lang === "en" }} onClick={() => props.onLanguage("en")}>
-                    EN
+                  <button classList={{ active: kernTheme() === "bone" }} onClick={() => setKernTheme("bone")}>
+                    Bone
                   </button>
                 </div>
               </div>
               <div class="form-row">
-                <span class="micro">{props.t("settings.about")}</span>
-                <p class="micro faint">{props.t("settings.version")}</p>
+                <label class="micro">Accent color</label>
+                <div class="accent-picker" role="group" aria-label="Accent color">
+                  <For each={ACCENT_OPTIONS}>
+                    {(opt) => (
+                      <button
+                        type="button"
+                        class="accent-swatch"
+                        classList={{ active: kernAccent() === opt.id }}
+                        aria-label={`${opt.label} accent`}
+                        title={opt.label}
+                        style={{ background: kernTheme() === "bone" ? opt.lightHex : opt.darkHex }}
+                        onClick={() => setKernAccent(opt.id)}
+                      />
+                    )}
+                  </For>
+                </div>
+              </div>
+              <div class="form-row">
+                <label class="micro">Density</label>
+                <div class="segmented">
+                  <button classList={{ active: kernDensity() === "comfortable" }} onClick={() => setKernDensity("comfortable")}>
+                    Comfortable
+                  </button>
+                  <button classList={{ active: kernDensity() === "compact" }} onClick={() => setKernDensity("compact")}>
+                    Compact
+                  </button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label class="micro">Motion</label>
+                <div class="segmented">
+                  <button classList={{ active: kernMotion() === "full" }} onClick={() => setKernMotion("full")}>
+                    Full
+                  </button>
+                  <button classList={{ active: kernMotion() === "reduced" }} onClick={() => setKernMotion("reduced")}>
+                    Reduced
+                  </button>
+                  <button classList={{ active: kernMotion() === "off" }} onClick={() => setKernMotion("off")}>
+                    Off
+                  </button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label class="micro">Status-reactive emblem</label>
+                <div class="segmented">
+                  <button classList={{ active: kernLiveLogo() }} onClick={() => setKernLiveLogo(true)}>
+                    Active
+                  </button>
+                  <button classList={{ active: !kernLiveLogo() }} onClick={() => setKernLiveLogo(false)}>
+                    Static
+                  </button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label class="micro">Subtle settle chimes</label>
+                <div class="segmented">
+                  <button classList={{ active: kernSound() }} onClick={() => setKernSound(true)}>
+                    On
+                  </button>
+                  <button classList={{ active: !kernSound() }} onClick={() => setKernSound(false)}>
+                    Off
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-block">
+              <div class="section-head">
+                <p class="micro">{props.t("settings.language")}</p>
+                <span class="settings-count-label">{props.lang === "fr" ? "Français" : "English"}</span>
+              </div>
+              <div class="form-row">
+                <div>
+                  <label class="micro" for="lang">
+                    {props.t("settings.language")}
+                  </label>
+                  <p class="micro faint">{props.t("settings.languageHint")}</p>
+                </div>
+                <div id="lang" class="segmented">
+                  <button classList={{ active: props.lang === "fr" }} onClick={() => props.onLanguage("fr")}>
+                    Français
+                  </button>
+                  <button classList={{ active: props.lang === "en" }} onClick={() => props.onLanguage("en")}>
+                    English
+                  </button>
+                </div>
               </div>
             </section>
           </Show>
@@ -424,24 +567,128 @@ export default function Settings(props: Props) {
             <section class="settings-block">
               <div class="section-head">
                 <p class="micro">Spaces</p>
-                <span class="micro faint">{spaces().length} projects</span>
+                <span class="settings-count-label">{spaces().length} projects</span>
               </div>
               <p class="settings-copy">
-                A Space is a real folder. Kern reads and edits files there, inside the workspace only.
+                A Space is a real folder. Configure default model, agent, and Space instructions injected automatically into every session here.
               </p>
               <div class="provider-list">
                 <For each={spaces()} fallback={<p class="notification-empty">No projects yet.</p>}>
-                  {(project) => (
-                    <div class="provider-row">
-                      <div class="provider-meta">
-                        <span class="provider-name">{project.name ?? project.worktree.split(/[\\/]/).filter(Boolean).pop()}</span>
-                        <span class="micro faint">{project.worktree}</span>
+                  {(project) => {
+                    const editing = () => editingSpaceId() === project.id;
+                    const startEdit = () => {
+                      if (editing()) {
+                        setEditingSpaceId(null);
+                        return;
+                      }
+                      setEditingSpaceId(project.id);
+                      setSpaceName(project.name ?? "");
+                      setSpaceInstructions(project.instructions ?? "");
+                      setSpaceAgent(project.defaultAgent ?? "");
+                      setSpaceModel(
+                        project.defaultModel?.providerId && project.defaultModel?.modelId
+                          ? `${project.defaultModel.providerId}/${project.defaultModel.modelId}`
+                          : "",
+                      );
+                    };
+                    const saveEdit = async () => {
+                      setSavingSpace(true);
+                      try {
+                        const updated = await api.updateProject(project.id, {
+                          name: spaceName(),
+                          instructions: spaceInstructions(),
+                          defaultAgent: spaceAgent(),
+                          defaultModel: spaceModel(),
+                        });
+                        setSpaces((list) => list.map((p) => (p.id === updated.id ? updated : p)));
+                        setEditingSpaceId(null);
+                        notify("Space updated", { tone: "success", timeout: 1800 });
+                      } catch (cause) {
+                        notify(cause instanceof Error ? cause.message : String(cause), { tone: "error" });
+                      } finally {
+                        setSavingSpace(false);
+                      }
+                    };
+                    return (
+                      <div class="provider-row">
+                        <div class="provider-row-main">
+                          <div class="provider-meta">
+                            <div class="provider-name">
+                              <span>{project.name ?? project.worktree.split(/[\\/]/).filter(Boolean).pop()}</span>
+                              <Show when={project.instructions}>
+                                <span class="rc-status-pill ok">Custom instructions</span>
+                              </Show>
+                            </div>
+                            <div class="provider-subline">
+                              <code>{project.worktree}</code>
+                            </div>
+                          </div>
+                          <button class="btn ghost small" onClick={startEdit}>
+                            {editing() ? "Close" : "Configure"}
+                          </button>
+                          <button class="btn ghost small" onClick={() => props.onOpenSpace?.(project.id)}>
+                            Open
+                          </button>
+                        </div>
+                        <Show when={editing()}>
+                          <div style={{ display: "grid", gap: "8px", "padding-top": "8px", "border-top": "1px solid var(--border-faint)" }}>
+                            <label class="studio-field">
+                              <span class="micro">Space name</span>
+                              <input
+                                class="input"
+                                value={spaceName()}
+                                onInput={(e) => setSpaceName(e.currentTarget.value)}
+                                placeholder="Project display name"
+                              />
+                            </label>
+                            <div style={{ display: "grid", "grid-template-columns": "1fr 1fr", gap: "8px" }}>
+                              <label class="studio-field">
+                                <span class="micro">Default agent</span>
+                                <input
+                                  class="input"
+                                  value={spaceAgent()}
+                                  onInput={(e) => setSpaceAgent(e.currentTarget.value)}
+                                  placeholder="build or plan"
+                                />
+                              </label>
+                              <label class="studio-field">
+                                <span class="micro">Default model</span>
+                                <input
+                                  class="input"
+                                  value={spaceModel()}
+                                  onInput={(e) => setSpaceModel(e.currentTarget.value)}
+                                  placeholder="provider/model"
+                                />
+                              </label>
+                            </div>
+                            <label class="studio-field">
+                              <span class="micro">Space instructions</span>
+                              <textarea
+                                class="input"
+                                rows={3}
+                                style={{ height: "auto", padding: "8px 10px" }}
+                                value={spaceInstructions()}
+                                onInput={(e) => setSpaceInstructions(e.currentTarget.value)}
+                                placeholder="Conventions, stack choices, or rules injected into every chat in this Space…"
+                              />
+                            </label>
+                            <div style={{ display: "flex", "justify-content": "flex-end", gap: "6px" }}>
+                              <button class="btn ghost small" onClick={() => setEditingSpaceId(null)}>
+                                Cancel
+                              </button>
+                              <button
+                                class="btn primary small huly-glow"
+                                disabled={savingSpace()}
+                                onClick={() => void saveEdit()}
+                              >
+                                {savingSpace() ? "Saving…" : "Save Space"}
+                              </button>
+                            </div>
+                          </div>
+                        </Show>
                       </div>
-                      <button class="btn ghost small" onClick={() => props.onOpenSpace?.(project.id)}>
-                        Open
-                      </button>
-                    </div>
-                  )}
+                    );
+                  }}
                 </For>
               </div>
             </section>
@@ -451,15 +698,87 @@ export default function Settings(props: Props) {
             <section class="settings-block">
               <div class="section-head">
                 <p class="micro">Keyboard shortcuts</p>
-                <span class="micro faint">⌘ on macOS · Ctrl elsewhere</span>
+                <div class="segmented" role="group" aria-label="Shortcut modifier key">
+                  <button
+                    type="button"
+                    classList={{ active: shortcutPlatform() === "ctrl" }}
+                    onClick={() => setShortcutPlatform("ctrl")}
+                  >
+                    Ctrl (Win / Linux)
+                  </button>
+                  <button
+                    type="button"
+                    classList={{ active: shortcutPlatform() === "mac" }}
+                    onClick={() => setShortcutPlatform("mac")}
+                  >
+                    ⌘ (macOS)
+                  </button>
+                </div>
               </div>
-              <div class="form-row"><span class="micro">Search chats, projects and actions</span><kbd class="kbd">⌘ K</kbd></div>
-              <div class="form-row"><span class="micro">New chat</span><kbd class="kbd">⌘ N</kbd></div>
-              <div class="form-row"><span class="micro">Open Settings</span><kbd class="kbd">⌘ ,</kbd></div>
-              <div class="form-row"><span class="micro">Close the active chat tab</span><kbd class="kbd">⌘ W</kbd></div>
-              <div class="form-row"><span class="micro">Open Studio</span><kbd class="kbd">Shift ⌘ D</kbd></div>
-              <div class="form-row"><span class="micro">Send message</span><kbd class="kbd">Enter</kbd></div>
-              <div class="form-row"><span class="micro">New line in the composer</span><kbd class="kbd">⇧ Enter</kbd></div>
+              {(() => {
+                const modKey = () => (shortcutPlatform() === "mac" ? "⌘" : "Ctrl");
+                return (
+                  <>
+                    <div class="form-row">
+                      <span class="micro">Search chats, projects and actions</span>
+                      <span class="shortcut-keys">
+                        <kbd class="kbd">{modKey()}</kbd>
+                        <kbd class="kbd">K</kbd>
+                      </span>
+                    </div>
+                    <div class="form-row">
+                      <span class="micro">New chat</span>
+                      <span class="shortcut-keys">
+                        <kbd class="kbd">{modKey()}</kbd>
+                        <kbd class="kbd">N</kbd>
+                      </span>
+                    </div>
+                    <div class="form-row">
+                      <span class="micro">Open Settings</span>
+                      <span class="shortcut-keys">
+                        <kbd class="kbd">{modKey()}</kbd>
+                        <kbd class="kbd">,</kbd>
+                      </span>
+                    </div>
+                    <div class="form-row">
+                      <span class="micro">Close active chat tab</span>
+                      <span class="shortcut-keys">
+                        <kbd class="kbd">{modKey()}</kbd>
+                        <kbd class="kbd">W</kbd>
+                      </span>
+                    </div>
+                    <div class="form-row">
+                      <span class="micro">Toggle Studio split-view</span>
+                      <span class="shortcut-keys">
+                        <kbd class="kbd">Shift</kbd>
+                        <kbd class="kbd">{modKey()}</kbd>
+                        <kbd class="kbd">D</kbd>
+                      </span>
+                    </div>
+                    <div class="form-row">
+                      <span class="micro">Toggle Terminal</span>
+                      <span class="shortcut-keys">
+                        <kbd class="kbd">Shift</kbd>
+                        <kbd class="kbd">{modKey()}</kbd>
+                        <kbd class="kbd">T</kbd>
+                      </span>
+                    </div>
+                    <div class="form-row">
+                      <span class="micro">Send message</span>
+                      <span class="shortcut-keys">
+                        <kbd class="kbd">Enter</kbd>
+                      </span>
+                    </div>
+                    <div class="form-row">
+                      <span class="micro">New line in the composer</span>
+                      <span class="shortcut-keys">
+                        <kbd class="kbd">Shift</kbd>
+                        <kbd class="kbd">Enter</kbd>
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
             </section>
           </Show>
 
@@ -467,8 +786,8 @@ export default function Settings(props: Props) {
             <section class="settings-block">
               <div class="section-head">
                 <p class="micro">{props.t("settings.permissions")}</p>
-                <span class="badge" classList={{ warn: neverAsk() }}>
-                  <span class="status-dot" classList={{ ok: !neverAsk(), warn: neverAsk() }} />
+                <span class={`rc-status-pill ${neverAsk() ? "warn" : "ok"}`}>
+                  <Icon name={neverAsk() ? "alert-triangle" : "shield"} size={12} />
                   {neverAsk() ? props.t("settings.neverAskOn") : props.t("settings.neverAskOff")}
                 </span>
               </div>
@@ -519,30 +838,57 @@ export default function Settings(props: Props) {
                 <For each={Object.entries(mcpServers())} fallback={<p class="notification-empty">No MCP servers configured.</p>}>
                   {([name, server]) => (
                     <div class="provider-row">
-                      <div class="provider-meta">
-                        <span class="provider-name">{name}</span>
-                        <span class="micro faint">
-                          {server.type === "remote" ? server.url : "local stdio"}
-                        </span>
+                      <div class="provider-row-main">
+                        <div class="provider-meta">
+                          <span class="provider-name">{name}</span>
+                          <div class="provider-subline">
+                            <span>{server.type === "remote" ? server.url : "Local stdio bridge"}</span>
+                          </div>
+                        </div>
+                        <Show when={server.type === "remote" && server.oauth}>
+                          <span class={`rc-status-pill ${mcpStatus()[name]?.status === "connected" ? "ok" : mcpStatus()[name]?.status === "error" ? "warn" : ""}`}>
+                            {mcpStatus()[name]?.status === "connected"
+                              ? "Connected"
+                              : mcpStatus()[name]?.status === "error"
+                                ? "Error"
+                                : "Idle"}
+                          </span>
+                          <button
+                            class="btn ghost small"
+                            disabled={mcpBusy() === name}
+                            onClick={() =>
+                              mcpStatus()[name]?.status === "connected"
+                                ? void disconnectMcp(name)
+                                : void connectMcp(name)
+                            }
+                          >
+                            {mcpStatus()[name]?.status === "connected" ? "Disconnect" : "Connect"}
+                          </button>
+                        </Show>
+                        <Show when={server.type === "local"}>
+                          <span class="rc-status-pill">stdio</span>
+                        </Show>
                       </div>
-                      <Show when={server.type === "remote" && server.oauth}>
-                        <span class={`mission-badge ${mcpStatus()[name]?.status === "connected" ? "success" : mcpStatus()[name]?.status === "error" ? "attention" : "idle"}`}>
-                          {mcpStatus()[name]?.status ?? "idle"}
-                        </span>
-                        <button
-                          class="btn ghost small"
-                          disabled={mcpBusy() === name}
-                          onClick={() =>
-                            mcpStatus()[name]?.status === "connected"
-                              ? void disconnectMcp(name)
-                              : void connectMcp(name)
-                          }
-                        >
-                          {mcpStatus()[name]?.status === "connected" ? "Disconnect" : "Connect"}
-                        </button>
-                      </Show>
-                      <Show when={server.type === "local"}>
-                        <span class="micro faint">stdio</span>
+                      <Show when={mcpStatus()[name]?.url}>
+                        {(authUrl) => (
+                          <div class="device-actions">
+                            <button
+                              type="button"
+                              class="btn ghost small"
+                              onClick={() => void openExternalUrl(authUrl())}
+                            >
+                              <Icon name="external-link" size={12} /> {props.t("settings.openAuth")}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn ghost small"
+                              onClick={() => void copyValue(authUrl(), `mcp-${name}`)}
+                            >
+                              <Icon name={copiedField() === `mcp-${name}` ? "check" : "copy"} size={12} />
+                              {copiedField() === `mcp-${name}` ? "Copied" : "Copy URL"}
+                            </button>
+                          </div>
+                        )}
                       </Show>
                     </div>
                   )}
@@ -555,7 +901,7 @@ export default function Settings(props: Props) {
             <section class="settings-block">
               <div class="section-head">
                 <p class="micro">Plugins</p>
-                <span class="micro faint">{plugins().filter((plugin) => plugin.enabled).length} enabled</span>
+                <span class="settings-count-label">{plugins().filter((plugin) => plugin.enabled).length} enabled</span>
               </div>
               <p class="settings-copy">
                 Plugins are declared in rcode.json. T3 Node bridges require experimental.t3 = true and a signed-off portability sheet.
@@ -564,15 +910,20 @@ export default function Settings(props: Props) {
                 <For each={plugins()} fallback={<p class="notification-empty">No plugins configured.</p>}>
                   {(plugin) => (
                     <div class="provider-row">
-                      <div class="provider-meta">
-                        <span class="provider-name">{plugin.id}</span>
-                        <span class="micro faint">
-                          {plugin.runtime ?? "runtime?"} · {plugin.manifest ?? "no manifest"} · {plugin.capabilities.join(", ") || "no capabilities"}
+                      <div class="provider-row-main">
+                        <div class="provider-meta">
+                          <span class="provider-name">{plugin.id}</span>
+                          <div class="provider-subline">
+                            <span>
+                              {plugin.runtime ?? "Unknown runtime"} · {plugin.manifest ?? "No manifest"} ·{" "}
+                              {plugin.capabilities.join(", ") || "No capabilities"}
+                            </span>
+                          </div>
+                        </div>
+                        <span class={`rc-status-pill ${plugin.enabled ? "ok" : ""}`}>
+                          {plugin.enabled ? "Enabled" : "Disabled"}
                         </span>
                       </div>
-                      <span class={`mission-badge ${plugin.enabled ? "success" : "idle"}`}>
-                        {plugin.enabled ? "enabled" : "disabled"}
-                      </span>
                     </div>
                   )}
                 </For>
@@ -581,15 +932,12 @@ export default function Settings(props: Props) {
           </Show>
 
           <Show when={section() === "providers"}>
-            <section class="settings-block">
+            <section class="settings-block settings-providers-block">
               <div class="section-head">
                 <p class="micro">{props.t("settings.providers")}</p>
                 <div class="row">
-                  <span class="micro faint">
-                    {props.t("settings.connectedCount", {
-                      active: configuredCount(),
-                      total: Object.keys(props.providers).length,
-                    })}
+                  <span class="settings-count-label">
+                    {configuredCount()} connected · {Object.keys(props.providers).length} total
                   </span>
                   <button class="btn ghost small" onClick={() => void refreshCatalog()}>
                     <Icon name="refresh" size={13} /> {props.t("settings.refreshCatalog")}
@@ -606,61 +954,75 @@ export default function Settings(props: Props) {
                 />
               </div>
               <div class="provider-list">
-                <For each={providerList()} fallback={<p class="micro faint">{props.t("settings.noProviders")}</p>}>
-                  {(provider) => (
-                    <div class="provider-row provider-row-key" classList={{ configured: Boolean(provider.configured) }}>
-                      <div class="provider-meta">
-                        <span class="provider-name">
-                          <span class="status-dot" classList={{ ok: Boolean(provider.configured) }} />
-                          {provider.name || provider.id}
-                          <Show when={provider.configured}>
-                            <span class="provider-active-label">{props.t("provider.active")}</span>
-                          </Show>
-                        </span>
-                        <span class="micro faint">
-                          {provider.id} · {provider.modelCount} {props.t("settings.models")}
-                          {provider.env?.length ? ` · ${provider.env.join(", ")}` : ""}
-                        </span>
-                      </div>
-                      <button
-                        class="btn ghost small"
-                        onClick={() => {
-                          setKeyFor((value) => (value === provider.id ? null : provider.id));
-                          setProviderStatus((status) => ({ ...status, [provider.id]: "" }));
-                        }}
-                      >
-                        {keyFor() === provider.id ? props.t("common.cancel") : props.t("settings.configure")}
-                      </button>
-                      <Show when={keyFor() === provider.id}>
-                        <div class="provider-key provider-key-inline">
-                          <input
-                            class="input"
-                            type="password"
-                            autofocus
-                            placeholder={props.t("settings.apiKey")}
-                            value={providerKeys()[provider.id] ?? ""}
-                            onInput={(event) =>
-                              setProviderKeys((keys) => ({ ...keys, [provider.id]: event.currentTarget.value }))
-                            }
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter") void saveProviderKey(provider);
-                              if (event.key === "Escape") setKeyFor(null);
-                            }}
-                          />
+                <For each={providerList()} fallback={<p class="settings-copy">{props.t("settings.noProviders")}</p>}>
+                  {(provider) => {
+                    const isOpen = () => keyFor() === provider.id;
+                    const brand = () => providerBrand(provider.id);
+                    return (
+                      <div class="provider-row provider-row-key" classList={{ configured: Boolean(provider.configured) }}>
+                        <div class="provider-row-main">
+                          <span class="provider-logo">
+                            <BrandIcon name={brand()} size={15} color={BRAND_COLORS[brand()] ?? "currentColor"} />
+                          </span>
+                          <div class="provider-meta">
+                            <div class="provider-name">
+                              <span>{provider.name || provider.id}</span>
+                              <Show when={provider.configured}>
+                                <span class="rc-status-pill ok">
+                                  <Icon name="check" size={11} /> Connected
+                                </span>
+                              </Show>
+                            </div>
+                            <div class="provider-subline">
+                              <span>{provider.modelCount} {props.t("settings.models")}</span>
+                              <Show when={provider.env?.length}>
+                                <span> · </span>
+                                <code>{provider.env!.join(", ")}</code>
+                              </Show>
+                            </div>
+                          </div>
                           <button
-                            class="btn primary small"
-                            disabled={savingProvider() === provider.id || !(providerKeys()[provider.id] ?? "").trim()}
-                            onClick={() => void saveProviderKey(provider)}
+                            class="btn ghost small"
+                            onClick={() => {
+                              setKeyFor((value) => (value === provider.id ? null : provider.id));
+                              setProviderStatus((status) => ({ ...status, [provider.id]: "" }));
+                            }}
                           >
-                            {savingProvider() === provider.id ? "…" : props.t("settings.save")}
+                            {isOpen() ? props.t("common.cancel") : props.t("settings.configure")}
                           </button>
                         </div>
-                      </Show>
-                      <Show when={providerStatus()[provider.id]}>
-                        <span class="micro ok-text provider-status-line">{providerStatus()[provider.id]}</span>
-                      </Show>
-                    </div>
-                  )}
+                        <div class="rc-collapse" data-open={isOpen() ? "true" : "false"}>
+                          <div class="rc-collapse-inner">
+                            <div class="provider-key provider-key-inline">
+                              <input
+                                class="input"
+                                type="password"
+                                placeholder={props.t("settings.apiKey")}
+                                value={providerKeys()[provider.id] ?? ""}
+                                onInput={(event) =>
+                                  setProviderKeys((keys) => ({ ...keys, [provider.id]: event.currentTarget.value }))
+                                }
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter") void saveProviderKey(provider);
+                                  if (event.key === "Escape") setKeyFor(null);
+                                }}
+                              />
+                              <button
+                                class="btn primary small"
+                                disabled={savingProvider() === provider.id || !(providerKeys()[provider.id] ?? "").trim()}
+                                onClick={() => void saveProviderKey(provider)}
+                              >
+                                {savingProvider() === provider.id ? "Saving…" : props.t("settings.save")}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        <Show when={providerStatus()[provider.id]}>
+                          <span class="provider-status-line">{providerStatus()[provider.id]}</span>
+                        </Show>
+                      </div>
+                    );
+                  }}
                 </For>
               </div>
 
@@ -709,8 +1071,8 @@ export default function Settings(props: Props) {
             <section class="settings-block">
               <div class="section-head">
                 <p class="micro">{props.t("settings.auth")}</p>
-                <span class="badge" classList={{ live: opencodeConnected() }}>
-                  <span class="status-dot" classList={{ ok: opencodeConnected() }} />
+                <span class={`rc-status-pill ${opencodeConnected() ? "ok" : ""}`}>
+                  <Icon name={opencodeConnected() ? "check" : "info"} size={12} />
                   {opencodeConnected() ? props.t("settings.connected") : props.t("settings.disconnected")}
                 </span>
               </div>
@@ -722,9 +1084,18 @@ export default function Settings(props: Props) {
                     <For each={auth()?.credentials ?? []}>
                       {(credential) => (
                         <div class="provider-row">
-                          <span class="provider-name">{credential.label}</span>
-                          <span class="micro faint">{credential.method ?? "device"}</span>
-                          <span class="micro">{credential.org ?? credential.integrationID}</span>
+                          <div class="provider-row-main">
+                            <div class="provider-meta">
+                              <span class="provider-name">{credential.label}</span>
+                              <div class="provider-subline">
+                                <span>{credential.method ?? "device"}</span>
+                                <Show when={credential.org || credential.integrationID}>
+                                  <span>·</span>
+                                  <span>{credential.org ?? credential.integrationID}</span>
+                                </Show>
+                              </div>
+                            </div>
+                          </div>
                         </div>
                       )}
                     </For>
@@ -736,12 +1107,12 @@ export default function Settings(props: Props) {
               >
                 <div class="auth-grid">
                   <div class="auth-card">
-                    <p class="micro">OPENCODE CONSOLE</p>
+                    <p class="micro">OpenCode Console</p>
                     <p class="micro faint">{props.t("settings.consoleHint")}</p>
                     <Show
                       when={device()}
                       fallback={
-                        <button class="btn primary small" onClick={() => void startDevice()}>
+                        <button class="btn primary small auth-connect-btn" onClick={() => void startDevice()}>
                           {props.t("settings.connect")}
                         </button>
                       }
@@ -749,10 +1120,37 @@ export default function Settings(props: Props) {
                       {(start) => (
                         <div class="device">
                           <p class="micro">{props.t("settings.deviceCode")}</p>
-                          <p class="device-code">{start().userCode}</p>
-                          <a class="btn ghost small" href={start().verificationUri} target="_blank" rel="noreferrer">
-                            {props.t("settings.openAuth")}
-                          </a>
+                          <div class="device-code-row">
+                            <p class="device-code">{start().userCode}</p>
+                            <button
+                              type="button"
+                              class="btn ghost small"
+                              onClick={() => void copyValue(start().userCode, "device-code")}
+                            >
+                              <Icon name={copiedField() === "device-code" ? "check" : "copy"} size={12} />
+                              {copiedField() === "device-code" ? "Copied" : "Copy code"}
+                            </button>
+                          </div>
+                          <div class="device-actions">
+                            <button
+                              type="button"
+                              class="btn primary small"
+                              onClick={() => void openExternalUrl(start().verificationUri)}
+                            >
+                              <Icon name="external-link" size={12} /> {props.t("settings.openAuth")}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn ghost small"
+                              onClick={() => void copyValue(start().verificationUri, "device-url")}
+                            >
+                              <Icon name={copiedField() === "device-url" ? "check" : "copy"} size={12} />
+                              {copiedField() === "device-url" ? "Copied" : "Copy URL"}
+                            </button>
+                          </div>
+                          <div class="device-url-row">
+                            <span>{start().verificationUri}</span>
+                          </div>
                           <p class="micro faint">{props.t("settings.deviceWaiting")}</p>
                         </div>
                       )}
@@ -761,7 +1159,7 @@ export default function Settings(props: Props) {
                   <div class="auth-card">
                     <p class="micro">{props.t("settings.apiKeyCard")}</p>
                     <p class="micro faint">{props.t("settings.apiKeyHint")}</p>
-                    <div class="row">
+                    <div class="row auth-key-row">
                       <input
                         class="input"
                         type="password"
@@ -769,7 +1167,11 @@ export default function Settings(props: Props) {
                         value={apiKey()}
                         onInput={(event) => setApiKey(event.currentTarget.value)}
                       />
-                      <button class="btn ghost small" onClick={() => void saveKey()}>
+                      <button
+                        class="btn small"
+                        disabled={!apiKey().trim()}
+                        onClick={() => void saveKey()}
+                      >
                         {props.t("settings.save")}
                       </button>
                     </div>
@@ -786,31 +1188,57 @@ export default function Settings(props: Props) {
             <section class="settings-block">
               <div class="section-head">
                 <p class="micro">{props.t("settings.usage")}</p>
-                <span class="badge" classList={{ live: usage()?.connected }}>
-                  <span class="status-dot" classList={{ ok: usage()?.connected }} />
-                  {usage()?.connected ? props.t("settings.connected") : props.t("settings.disconnected")}
-                </span>
+                <div class="row">
+                  <button
+                    type="button"
+                    class="btn ghost small"
+                    onClick={() => void api.usage().then(setUsage).catch(() => undefined)}
+                  >
+                    <Icon name="refresh" size={12} /> Refresh
+                  </button>
+                  <span class={`rc-status-pill ${usage()?.connected ? "ok" : ""}`}>
+                    <Icon name={usage()?.connected ? "check" : "info"} size={12} />
+                    {usage()?.connected ? props.t("settings.connected") : props.t("settings.disconnected")}
+                  </span>
+                </div>
               </div>
               <Show when={usage()?.connected}>
-                <p class="micro faint">{usage()?.org?.name ?? usage()?.org?.id ?? ""}</p>
-                <div class="meters">
-                  <For each={usage() ? meterList(usage()!) : []}>
-                    {(entry) => (
-                      <div class="meter-row">
-                        <span class="micro">{entry.key}</span>
-                        <div class="meter">
-                          <span style={{ width: `${Math.min(100, entry.meter.percent)}%` }} />
+                <Show when={usage()?.org?.name ?? usage()?.org?.id}>
+                  {(orgLabel) => (
+                    <div class="usage-org-row">
+                      <span class="usage-org-name">{orgLabel()}</span>
+                      <span class="settings-count-label">Workspace</span>
+                    </div>
+                  )}
+                </Show>
+                <Show
+                  when={usage() && meterList(usage()!).length > 0}
+                  fallback={
+                    <p class="usage-empty-hint">
+                      No active usage quota meters reported for this workspace
+                      {usage()?.budgets?.length ? ` · ${usage()!.budgets!.length} budget rule(s) configured` : "."}
+                    </p>
+                  }
+                >
+                  <div class="meters">
+                    <For each={usage() ? meterList(usage()!) : []}>
+                      {(entry) => (
+                        <div class="meter-row">
+                          <span class="micro">{entry.key}</span>
+                          <div class="meter">
+                            <span style={{ width: `${Math.min(100, entry.meter.percent)}%` }} />
+                          </div>
+                          <span class="micro tabular">{entry.meter.percent.toFixed(1)}%</span>
+                          <span class="micro faint">{entry.meter.status}</span>
                         </div>
-                        <span class="micro tabular">{entry.meter.percent.toFixed(1)}%</span>
-                        <span class="micro faint">{entry.meter.status}</span>
-                      </div>
-                    )}
-                  </For>
-                </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
               </Show>
               <Show when={usage() && !usage()?.connected}>
-                <p class="micro faint">{props.t("settings.usageHint")}</p>
-                <button class="btn primary small" onClick={() => setSection("connection")}>
+                <p class="usage-empty-hint">{props.t("settings.usageHint")}</p>
+                <button class="btn primary small" style={{ "align-self": "flex-start", "margin-bottom": "14px" }} onClick={() => setSection("connection")}>
                   {props.t("settings.connect")}
                 </button>
               </Show>

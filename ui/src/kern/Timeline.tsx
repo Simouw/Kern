@@ -1,7 +1,16 @@
-import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { Message, Part, TimelineItem } from "../api";
 import { Icon } from "./icons";
-import { beginEditMessage, branchMessage, retryMessage, revertSnapshot, send } from "./store";
+import { RollingNumber, StatusGlyph, inferGlyphMode } from "./StatusGlyph";
+import {
+  beginEditMessage,
+  branchMessage,
+  openFilePeek,
+  retryMessage,
+  revertSnapshot,
+  send,
+  sessionState,
+} from "./store";
 
 type Turn = {
   id: string;
@@ -199,6 +208,7 @@ function turnStats(turn: Turn) {
   let testsPassed = false;
   let testsFailed = false;
   let last = 0;
+  const touched = new Map<string, { path: string; add: number; del: number }>();
   for (const assistant of turn.assistants) {
     last = Math.max(last, assistant.message.timeUpdated ?? assistant.message.timeCreated ?? 0);
     for (const part of assistant.parts) {
@@ -210,6 +220,13 @@ function turnStats(turn: Turn) {
         const stats = diffStats(part.output);
         add += stats.add;
         del += stats.del;
+        const p = toolPath(part);
+        if (p) {
+          const prev = touched.get(p) ?? { path: p, add: 0, del: 0 };
+          prev.add += stats.add;
+          prev.del += stats.del;
+          touched.set(p, prev);
+        }
       }
       if (SHELL.has(name)) {
         commands += 1;
@@ -228,6 +245,7 @@ function turnStats(turn: Turn) {
     add,
     del,
     files,
+    touchedFiles: Array.from(touched.values()),
     commands,
     failed,
     testsPassed,
@@ -317,8 +335,12 @@ function Group(props: { row: Extract<Row, { kind: "group" }>; onOpenGit: () => v
             <Switch>
               <Match when={item.kind === "file" ? item : undefined}>
                 {(file) => (
-                  <button class="tool-row" onClick={props.onOpenGit}>
-                    <span class="rc-file-badge">M</span>
+                  <button
+                    class="tool-row"
+                    title="Quick file peek"
+                    onClick={() => openFilePeek(file().path)}
+                  >
+                    <span class="rc-file-badge" aria-hidden="true"><Icon name="pencil" size={10} /></span>
                     <code>{file().path}</code>
                     <span class="stat" style={{ "margin-left": "auto" }}>
                       <span class="add">+{file().add}</span> <span class="del">−{file().del}</span>
@@ -360,6 +382,49 @@ function Group(props: { row: Extract<Row, { kind: "group" }>; onOpenGit: () => v
         </For>
       </div>
     </details>
+  );
+}
+
+function ActiveTurnStatus(props: { turn: Turn }) {
+  const startedAt = () => props.turn.user?.timeCreated ?? props.turn.assistants[0]?.message.timeCreated ?? Date.now();
+  const [elapsedMs, setElapsedMs] = createSignal(0);
+
+  createEffect(() => {
+    const start = startedAt();
+    setElapsedMs(Math.max(0, Date.now() - start));
+    const timer = window.setInterval(() => {
+      setElapsedMs(Math.max(0, Date.now() - start));
+    }, 500);
+    onCleanup(() => window.clearInterval(timer));
+  });
+
+  const actionText = () => sessionState()?.currentAction || "Working…";
+  const tokens = () =>
+    props.turn.assistants.reduce(
+      (sum, a) =>
+        sum +
+        a.parts.reduce((ps, p) => ps + (p.tokens?.output ?? 0), 0),
+      0,
+    );
+
+  return (
+    <div class="turn-status-bar">
+      <StatusGlyph mode={inferGlyphMode(actionText())} size={15} />
+      <span class="turn-status-shimmer">{actionText()}</span>
+      <Show when={elapsedMs() >= 1000 || tokens() > 0}>
+        <span class="turn-status-meta">
+          <Show when={elapsedMs() >= 1000}>
+            <span>{duration(0, elapsedMs())}</span>
+          </Show>
+          <Show when={tokens() > 0}>
+            <span>·</span>
+            <span>
+              <RollingNumber value={tokens()} /> tok
+            </span>
+          </Show>
+        </span>
+      </Show>
+    </div>
   );
 }
 
@@ -423,7 +488,7 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
           <For each={files()}>
             {(path) => (
               <span class="rc-chip">
-                <span>FILE</span>
+                <Icon name="file" size={11} />
                 {path}
               </span>
             )}
@@ -475,9 +540,31 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
         </For>
 
         <Show when={props.busy && props.last}>
-          <div class="rc-status-line">
-            <span class="working-mark"><i /><i /><i /></span>
-            <span>Working…</span>
+          <ActiveTurnStatus turn={props.turn} />
+        </Show>
+
+        <Show when={(!props.busy || !props.last) && stats().touchedFiles.length > 0}>
+          <div class="touched-files-strip">
+            <span class="touched-files-label">
+              <Icon name="file-diff" size={11} /> Touched
+            </span>
+            <For each={stats().touchedFiles}>
+              {(file) => (
+                <button
+                  type="button"
+                  class="touched-file-chip"
+                  title={file.path}
+                  onClick={() => openFilePeek(file.path)}
+                >
+                  <span>{file.path.split(/[\\/]/).pop()}</span>
+                  <Show when={file.add > 0 || file.del > 0}>
+                    <span class="stat">
+                      <span class="add">+{file.add}</span> <span class="del">−{file.del}</span>
+                    </span>
+                  </Show>
+                </button>
+              )}
+            </For>
           </div>
         </Show>
 

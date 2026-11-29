@@ -195,6 +195,73 @@ pub async fn create_project(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateProject {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub icon_color: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub instructions: Option<String>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub default_agent: Option<String>,
+}
+
+fn clean_opt_update(
+    value: Option<String>,
+    current: Option<String>,
+    max_len: usize,
+) -> Option<String> {
+    match value {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.chars().take(max_len).collect())
+            }
+        }
+        None => current,
+    }
+}
+
+pub async fn update_project(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateProject>,
+) -> ApiResult<Json<Value>> {
+    let project_id = rcode_schema::ProjectId::parse(&id)
+        .ok_or_else(|| ApiError::bad_request("invalid project id"))?;
+    let mut project = state
+        .store
+        .get_project(&project_id)?
+        .ok_or_else(|| ApiError::not_found("project not found"))?;
+    project.name = clean_opt_update(body.name, project.name, 120);
+    project.icon_color = clean_opt_update(body.icon_color, project.icon_color, 32);
+    project.icon = clean_opt_update(body.icon, project.icon, 32);
+    project.instructions = clean_opt_update(body.instructions, project.instructions, 16_000);
+    project.default_agent = clean_opt_update(body.default_agent, project.default_agent, 64);
+    if let Some(model) = body.default_model {
+        let trimmed = model.trim();
+        project.default_model = if trimmed.is_empty() {
+            None
+        } else {
+            Some(
+                rcode_schema::Config::parse_model_ref(trimmed)
+                    .ok_or_else(|| ApiError::bad_request("model must be `provider/model`"))?,
+            )
+        };
+    }
+    project.time_updated = rcode_schema::now_ms();
+    state.store.upsert_project(&project)?;
+    Ok(Json(json!(project)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateSession {
     pub project_id: Option<String>,
     pub directory: Option<String>,
@@ -228,12 +295,14 @@ pub async fn create_session(
     };
     let mut session = Session::new(project.id.clone(), project.worktree.clone());
     session.title = body.title;
-    session.agent = body.agent;
+    session.agent = body.agent.or_else(|| project.default_agent.clone());
     if let Some(model) = body.model {
         session.model = Some(
             rcode_schema::Config::parse_model_ref(&model)
                 .ok_or_else(|| ApiError::bad_request("model must be `provider/model`"))?,
         );
+    } else if let Some(default_model) = &project.default_model {
+        session.model = Some(default_model.clone());
     }
     if let Some(parent) = body.parent_id {
         session.parent_id = Some(
@@ -497,6 +566,8 @@ pub async fn list_inbox(
                 "id": project.id,
                 "name": project.name,
                 "worktree": project.worktree,
+                "icon": project.icon,
+                "iconColor": project.icon_color,
             })),
             "state": state_row,
             "pending": pending.get(session.id.as_str()),
@@ -574,6 +645,21 @@ pub async fn mark_session_reviewed(
     }
     state.store.upsert_session_state(&row)?;
     Ok(Json(json!(row)))
+}
+
+pub async fn dismiss_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let row = state.store.dismiss_session(&id, rcode_schema::now_ms())?;
+    publish_state_hint(&state, id.as_str());
+    Ok(Json(json!(row)))
+}
+
+pub async fn dismiss_all_inbox(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let dismissed = state.store.dismiss_all_inbox(rcode_schema::now_ms())?;
+    Ok(Json(json!({ "dismissed": dismissed })))
 }
 
 fn prompt_json(prompt: &crate::QueuedPrompt) -> Value {
@@ -1537,16 +1623,29 @@ pub(crate) async fn start_run_with(
         approver,
     )));
     options.depth = 0;
-    let mut instructions = read_instructions(&session.directory).unwrap_or_default();
+    let mut instruction_parts = Vec::new();
+    if let Ok(Some(project)) = state.store.get_project(&session.project_id) {
+        if let Some(space_instructions) = project
+            .instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            instruction_parts.push(format!("## Space instructions\n{space_instructions}"));
+        }
+    }
+    if let Some(repo_instructions) = read_instructions(&session.directory) {
+        if !repo_instructions.trim().is_empty() {
+            instruction_parts.push(repo_instructions);
+        }
+    }
     if let Some(workspace) = studio_workspace {
         options.workspace = Some(workspace);
     }
     if let Some(context) = state.studio.model_context(id.as_str()).await {
-        if !instructions.is_empty() {
-            instructions.push_str("\n\n");
-        }
-        instructions.push_str(&context);
+        instruction_parts.push(context);
     }
+    let instructions = instruction_parts.join("\n\n");
     options.instructions = (!instructions.trim().is_empty()).then_some(instructions);
     options.never_ask = state
         .config
@@ -2452,6 +2551,19 @@ pub async fn studio_recrafter(
 ) -> ApiResult<Json<Value>> {
     let id = session_id(&id)?;
     Ok(Json(json!(state.studio.recrafter(id.as_str()).await?)))
+}
+
+pub async fn studio_compatibility(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = session_id(&id)?;
+    let session = state
+        .store
+        .get_session(&id)?
+        .ok_or_else(|| ApiError::not_found("session not found"))?;
+    let compat = rcode_studio::detect_compatibility(std::path::Path::new(&session.directory));
+    Ok(Json(json!(compat)))
 }
 
 /// Interactive approval: waits for the UI, defaults to deny on timeout.

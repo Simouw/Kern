@@ -2,11 +2,14 @@ import { Match, Show, Switch, createSignal, onCleanup, onMount } from "solid-js"
 import { DialogHost } from "../dialog";
 import { ToastStack } from "../toast";
 import ChatStage from "./ChatStage";
+import ContextMenu from "./ContextMenu";
 import ModelPicker, { ModelCatalog } from "./ModelPicker";
 import Missions from "./Missions";
 import Problems from "./Problems";
 import TerminalWindow from "./TerminalWindow";
 import Notifications from "./Notifications";
+import FilePeek from "./FilePeek";
+import StickiesDrawer from "./StickiesDrawer";
 import {
   FullAccessDialog,
   InfoWindow,
@@ -19,7 +22,10 @@ import {
   TokenGate,
 } from "./Overlays";
 import Sidebar from "./Sidebar";
+import HulyShell from "./HulyShell";
 import Spotlight from "./Spotlight";
+import { initGlobalMotionEffects } from "./effects";
+import { initThemeSync } from "./themePrefs";
 import { GitShell, SettingsView, StudioShell } from "./ShellViews";
 import {
   boot,
@@ -28,18 +34,22 @@ import {
   closeTab,
   current,
   error,
+  filePeek,
   infoOpen,
   hasToken,
   missionsOpen,
   setMissionsOpen,
   mobileTab,
+  openGit,
   openSettings,
   openStudio,
   projectColor,
   problemsOpen,
   projectPickerOpen,
   ready,
+  sendPromptToComposer,
   setError,
+  setFilePeek,
   setFullAccessConfirm,
   setInfoOpen,
   setMobileTab,
@@ -50,8 +60,10 @@ import {
   setProjectPickerOpen,
   setProblemsOpen,
   setSpotlightOpen,
+  setStickiesOpen,
   setTerminalOpen,
   spaceId,
+  stickiesOpen,
   terminalOpen,
   view,
   bootError,
@@ -63,9 +75,11 @@ import { createEffect } from "solid-js";
 
 export default function KernApp() {
   const [mobile, setMobile] = createSignal(window.innerWidth <= 819);
+  initThemeSync();
 
   onMount(() => {
     if (hasToken()) void boot();
+    const stopMotion = initGlobalMotionEffects();
     const onResize = () => setMobile(window.innerWidth <= 819);
     const onSpotlight = () => setSpotlightOpen(true);
     const onMobileChats = () => setMobileTab("chats");
@@ -74,6 +88,7 @@ export default function KernApp() {
     window.addEventListener("kern:mobile-chats", onMobileChats);
     window.addEventListener("keydown", globalKeys);
     onCleanup(() => {
+      stopMotion();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("kern:spotlight", onSpotlight);
       window.removeEventListener("kern:mobile-chats", onMobileChats);
@@ -100,7 +115,7 @@ export default function KernApp() {
     }
     if (mod && event.key === ",") {
       event.preventDefault();
-      openSettings("general");
+      openSettings("appearance");
       return;
     }
     if (mod && event.key.toLowerCase() === "w") {
@@ -134,6 +149,8 @@ export default function KernApp() {
       setInfoOpen(false);
       setFullAccessConfirm(false);
       setSpotlightOpen(false);
+      setStickiesOpen(false);
+      setFilePeek(null);
       setNotifPanelOpen(false);
       setNotificationsOpen(false);
     }
@@ -142,12 +159,12 @@ export default function KernApp() {
   return (
     <Show when={hasToken()} fallback={<TokenGate />}>
       <Show when={ready()} fallback={<BootScreen />}>
-        <div class="app" style={{ "--space-accent": projectColor(spaceId()) }}>
-          <Sidebar />
-          <main class="stage">
-            <Show
-              when={!mobile()}
-              fallback={
+        <Show
+          when={!mobile()}
+          fallback={
+            <div class="app" style={{ "--space-accent": projectColor(spaceId()) }}>
+              <Sidebar />
+              <main class="stage">
                 <Switch>
                   <Match when={mobileTab() === "chats"}>
                     <MobileChats />
@@ -165,52 +182,61 @@ export default function KernApp() {
                     <MobileChats />
                   </Match>
                 </Switch>
-              }
-            >
-              <ChatStage />
-            </Show>
-            <Show when={error()}>
-              <div class="rc-error-banner" role="alert">
-                <Icon name="alert-triangle" size={14} />
-                <span>{error()}</span>
-                <button class="link-btn" onClick={() => setError("")}>Dismiss</button>
-              </div>
-            </Show>
-          </main>
+                <Show when={error()}>
+                  <div class="rc-error-banner" role="alert">
+                    <Icon name="alert-triangle" size={14} />
+                    <span>{error()}</span>
+                    <button class="link-btn" onClick={() => setError("")}>Dismiss</button>
+                  </div>
+                </Show>
+              </main>
 
-          <Show when={view() === "settings"}>
-            <SettingsView />
-          </Show>
-          <Show when={view() === "git"}>
-            <GitShell />
-          </Show>
+              <Show when={view() === "settings"}>
+                <SettingsView />
+              </Show>
+              <Show when={view() === "git"}>
+                <GitShell />
+              </Show>
 
-          <Notifications />
-          <Spotlight />
-          <ModelPicker />
-          <ModelCatalog />
-          <Show when={missionsOpen()}>
-            <Missions />
-          </Show>
-          <Show when={terminalOpen() && current()}>
-            <TerminalWindow session={current()!} />
-          </Show>
-          <Show when={problemsOpen() && current()}>
-            <Problems />
-          </Show>
-          <Show when={infoOpen()}>
-            <InfoWindow />
-          </Show>
-          <StudioShell />
-          <Show when={projectPickerOpen()}>
-            <ProjectPicker />
-          </Show>
-          <FullAccessDialog />
-          <Onboarding />
-          <MobileTabBar />
-          <ToastStack />
-          <DialogHost />
-        </div>
+              <Notifications />
+              <StickiesDrawer
+                open={stickiesOpen()}
+                onClose={() => setStickiesOpen(false)}
+                onSendPrompt={(text) => sendPromptToComposer(text)}
+              />
+              <Show when={missionsOpen()}>
+                <Missions />
+              </Show>
+              <Show when={terminalOpen() && current()}>
+                <TerminalWindow session={current()!} />
+              </Show>
+              <Show when={problemsOpen() && current()}>
+                <Problems />
+              </Show>
+              <StudioShell />
+              <MobileTabBar />
+            </div>
+          }
+        >
+          <HulyShell />
+        </Show>
+
+        <Spotlight />
+        <ContextMenu />
+        <FilePeek
+          target={filePeek()}
+          onClose={() => setFilePeek(null)}
+          onMention={(refText) => sendPromptToComposer(refText)}
+          onOpenGit={() => current() && openGit(current()!.directory)}
+        />
+        <ModelPicker />
+        <ModelCatalog />
+        <InfoWindow />
+        <ProjectPicker />
+        <FullAccessDialog />
+        <Onboarding />
+        <ToastStack />
+        <DialogHost />
       </Show>
     </Show>
   );

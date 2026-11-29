@@ -1,5 +1,6 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import { Portal } from "solid-js/web";
+import { createPresence } from "./kern/effects";
 import { Icon } from "./kern/icons";
 
 type ConfirmOptions = {
@@ -94,12 +95,15 @@ export function DialogHost() {
     settle(true);
   }
 
+  const presence = createPresence(state, 180);
+
   return (
-    <Show when={state()}>
+    <Show when={presence.mounted() && presence.value()}>
       {(current) => (
         <Portal>
           <div
             class="dialog-backdrop"
+            data-state={presence.phase()}
             role="presentation"
             onPointerDown={(event) => {
               if (event.target === event.currentTarget) settle(current().kind === "confirm" ? false : null);
@@ -107,6 +111,7 @@ export function DialogHost() {
           >
             <div
               class="dialog-card"
+              data-state={presence.phase()}
               role="dialog"
               aria-modal="true"
               aria-labelledby="dialog-title"

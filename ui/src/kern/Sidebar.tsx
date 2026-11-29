@@ -1,31 +1,25 @@
-import { For, Show, createSignal, onCleanup } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 import type { Project, Session } from "../api";
-import { api } from "../api";
 import { dateGroup, relativeTime } from "../lib";
+import { createPresence } from "./effects";
 import { Icon } from "./icons";
 import { StateGlyph, StatusAvatar } from "./StatusAvatar";
 import {
   activeProject,
-  archiveSession,
   current,
-  deleteSession,
   favorites,
   openSession,
   openSettings,
   projectColor,
   projectSessions,
   projects,
-  renameSession,
   sessions,
   setProjectPickerOpen,
   setSortMode,
   setSpaceId,
   sortMode,
   spaceId,
-  toggleFavorite,
 } from "./store";
-
-type MenuState = { session: Session; x: number; y: number } | null;
 
 export function projectName(project: Project) {
   return project.name ?? project.worktree.split(/[\\/]/).filter(Boolean).pop() ?? "Project";
@@ -42,16 +36,9 @@ export function ChatRow(props: { session: Session; showPin?: boolean }) {
       class="chat-row"
       classList={{ active: current()?.id === props.session.id, pinned: favorite() }}
       data-chat={props.session.id}
+      data-ctx-thread={props.session.id}
       title={props.session.title ?? props.session.directory}
       onClick={() => void openSession(props.session)}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        window.dispatchEvent(
-          new CustomEvent("kern:chat-menu", {
-            detail: { session: props.session, x: event.clientX, y: event.clientY },
-          }),
-        );
-      }}
     >
       <StatusAvatar session={props.session} size={30} />
       <span class="chat-row-title">{props.session.title || "Untitled chat"}</span>
@@ -69,7 +56,7 @@ export function ChatRow(props: { session: Session; showPin?: boolean }) {
   );
 }
 
-function DateGroups(props: { onMenu: (state: MenuState) => void }) {
+function DateGroups() {
   const project = () => activeProject();
   const projectChats = () => (project() ? projectSessions(project()!.id) : []);
   const pinned = () => projectChats().filter((session) => favorites().includes(session.id));
@@ -102,7 +89,7 @@ function DateGroups(props: { onMenu: (state: MenuState) => void }) {
   );
 }
 
-export function ProjectGroups(props: { onMenu: (state: MenuState) => void }) {
+export function ProjectGroups() {
   const groups = () =>
     projects()
       .map((project) => ({
@@ -131,10 +118,10 @@ export function ProjectGroups(props: { onMenu: (state: MenuState) => void }) {
   );
 }
 
-export function ChatGroups(props: { onMenu: (state: MenuState) => void }) {
+export function ChatGroups() {
   return (
-    <Show when={sortMode() === "date"} fallback={<ProjectGroups onMenu={props.onMenu} />}>
-      <DateGroups onMenu={props.onMenu} />
+    <Show when={sortMode() === "date"} fallback={<ProjectGroups />}>
+      <DateGroups />
     </Show>
   );
 }
@@ -166,14 +153,6 @@ export function SortSwitch() {
 
 export default function Sidebar() {
   const [spaceMenu, setSpaceMenu] = createSignal(false);
-  const [menu, setMenu] = createSignal<MenuState>(null);
-
-  const onWindowMenu = (event: Event) => {
-    const detail = (event as CustomEvent<{ session: Session; x: number; y: number }>).detail;
-    setMenu(detail);
-  };
-  window.addEventListener("kern:chat-menu", onWindowMenu);
-  onCleanup(() => window.removeEventListener("kern:chat-menu", onWindowMenu));
 
   const selectProject = (project: Project) => {
     setSpaceId(project.id);
@@ -182,14 +161,7 @@ export default function Sidebar() {
     if (first) void openSession(first);
   };
 
-  const markRead = async (session: Session) => {
-    try {
-      await api.markRead(session.id);
-    } catch {
-      /* best effort */
-    }
-    setMenu(null);
-  };
+  const spacePresence = createPresence(spaceMenu, 150);
 
   return (
     <aside class="sidebar" aria-label="Sidebar">
@@ -232,7 +204,7 @@ export default function Sidebar() {
             when={sortMode() === "date" ? projectSessions(spaceId()).length : sessions().length}
             fallback={<div class="sidebar-empty">No chats yet.</div>}
           >
-            <ChatGroups onMenu={setMenu} />
+            <ChatGroups />
           </Show>
         </Show>
       </div>
@@ -244,9 +216,9 @@ export default function Sidebar() {
         </span>
       </div>
 
-      <Show when={spaceMenu()}>
-        <div class="menu-scrim" onClick={() => setSpaceMenu(false)} />
-        <div class="menu-popover space-menu" role="menu" aria-label="Spaces">
+      <Show when={spacePresence.mounted()}>
+        <div class="menu-scrim" data-state={spacePresence.phase()} onClick={() => setSpaceMenu(false)} />
+        <div class="menu-popover space-menu" data-state={spacePresence.phase()} role="menu" aria-label="Spaces">
           <div class="menu-head">Spaces</div>
           <For each={projects()}>
             {(project) => (
@@ -278,44 +250,6 @@ export default function Sidebar() {
             <span class="menu-row-copy"><b>Manage Spaces…</b></span>
           </button>
         </div>
-      </Show>
-
-      <Show when={menu()}>
-        {(state) => (
-          <>
-            <div class="menu-scrim" onClick={() => setMenu(null)} />
-            <div
-              class="menu-popover context-menu"
-              role="menu"
-              style={{
-                left: `${Math.max(10, Math.min(state().x, window.innerWidth - 240))}px`,
-                top: `${Math.max(10, Math.min(state().y, window.innerHeight - 280))}px`,
-              }}
-            >
-              <button class="menu-row" onClick={() => { toggleFavorite(state().session); setMenu(null); }}>
-                <Icon name="pin" size={15} />
-                <span class="menu-row-copy"><b>{favorites().includes(state().session.id) ? "Unpin" : "Pin"}</b></span>
-              </button>
-              <button class="menu-row" onClick={() => { void renameSession(state().session); setMenu(null); }}>
-                <Icon name="pencil" size={15} />
-                <span class="menu-row-copy"><b>Rename</b></span>
-              </button>
-              <button class="menu-row" onClick={() => void markRead(state().session)}>
-                <Icon name="eye" size={15} />
-                <span class="menu-row-copy"><b>Mark as read</b></span>
-              </button>
-              <button class="menu-row" onClick={() => { void archiveSession(state().session); setMenu(null); }}>
-                <Icon name="archive" size={15} />
-                <span class="menu-row-copy"><b>Archive</b></span>
-              </button>
-              <div class="menu-sep" />
-              <button class="menu-row danger" onClick={() => { void deleteSession(state().session); setMenu(null); }}>
-                <Icon name="trash-2" size={15} />
-                <span class="menu-row-copy"><b>Delete</b></span>
-              </button>
-            </div>
-          </>
-        )}
       </Show>
     </aside>
   );

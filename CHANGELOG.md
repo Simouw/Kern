@@ -4,6 +4,27 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] — 2026-11-28
+
+Kern 1.0.1 replaces the Tauri/web desktop shell with a native Rust + GPUI control room.
+
+### Changed
+
+- New native GPUI interface: navigation rail, sessions/Space sidebar, tabs, transcript,
+  composer, run inspector, Studio, Git and Settings surfaces.
+- Full Dark (Obsidian) / Bone light themes with six accent palettes, density, text-size,
+  motion and glass preferences persisted in `~/.config/rcode/kern-ui.json`.
+- Animated status-reactive Kern K monogram: idle snap on hover, slow breathing pulse while
+  any agent is running, respecting reduced-motion settings.
+- Real provider/model metadata, live token and cost telemetry, Git working tree, LSP
+  diagnostics, MCP/plugin inventory, Console auth, usage meters and real approval cards.
+- Native command palette, model picker, project picker, notifications sheet, dialogs and
+  toasts. No WebView, HTML, CSS or JavaScript is used.
+
+### Removed
+
+- Tauri runtime, webview shell and the web UI bundle from the desktop process.
+
 ## [1.0.0] — 2026-11-27
 
 Kern 1.0. All four plugin runtime levels are implemented.

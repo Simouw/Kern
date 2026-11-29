@@ -74,7 +74,13 @@ export default function Problems() {
   return (
     <div class="problems-shell" role="dialog" aria-modal="true" aria-label="Problems">
       <header class="problems-head">
-        <span class="terminal-dot" classList={{ bad: !running() }} />
+        <span
+          class="problems-status-icon"
+          style={{ color: running() ? "var(--state-success)" : "var(--text-tertiary)" }}
+          aria-hidden="true"
+        >
+          <Icon name={running() ? "circle-check" : "info"} size={15} />
+        </span>
         <div class="terminal-copy">
           <b>Problems</b>
           <span>
@@ -102,8 +108,8 @@ export default function Problems() {
             <div class="problems-empty">
               <Icon name="circle-check" size={20} />
               <p>{running() ? "No diagnostics reported." : "No language server is running."}</p>
-              <p class="micro faint">
-                Supported: rust-analyzer, typescript-language-server, pyright-langserver.
+              <p class="problems-hint">
+                Supported: rust-analyzer, typescript-language-server, pyright-langserver
               </p>
             </div>
           }

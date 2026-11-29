@@ -11,20 +11,30 @@ members = [
   "crates/rcode-plugin",
   "crates/rcode-mcp",
   "crates/rcode-studio",
+  "crates/rcode-re",
   "crates/rcode-git",
   "crates/rcode-lsp",
   "crates/rcode-server",
   "crates/rcode-cli",
   "crates/rcode-desktop",
+  "crates/re/evidence",
+  "crates/re/formats",
+  "crates/re/disasm",
+  "crates/re/js",
+  "crates/re/analysis",
+  "crates/re/testkit",
   "tests/security",
 ]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 rust-version = "1.97"
 license = "MIT"
 repository = "https://gitlab.com/simolorotor/R-Code"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [workspace.dependencies]
 anyhow = "1"
@@ -41,7 +51,7 @@ http = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 schemars = "0.8"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 sha2 = "0.10"
 similar = "2"
@@ -57,6 +67,51 @@ ulid = { version = "1", features = ["serde"] }
 portable-pty = "0.9"
 url = "2"
 
+# Pure-Rust reverse engineering crates (Craft Anything, MIT OR Apache-2.0)
+craft-anything-evidence = { path = "crates/re/evidence" }
+craft-anything-formats = { path = "crates/re/formats" }
+craft-anything-disasm = { path = "crates/re/disasm" }
+craft-anything-js = { path = "crates/re/js" }
+craft-anything-analysis = { path = "crates/re/analysis" }
+craft-anything-testkit = { path = "crates/re/testkit" }
+
+craft-evm = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-java-class = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-android-res = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-har = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-pcap = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-mime = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72", features = ["lenient", "lenient-bzip2", "lenient-lzma", "lenient-zstd", "serde"] }
+craft-tar = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72", features = ["serde"] }
+craft-elf = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72", features = ["serde"] }
+craft-pe = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72", features = ["serde"] }
+craft-macho = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72", features = ["serde"] }
+craft-jsonc = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-sourcemap = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-wasm = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-plist = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-dex = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-pkcs7 = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-sqlite = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+craft-dds = { git = "https://github.com/storytold/craft-libs", rev = "cdee9b8ab61832314609563d8a5b6fc19b555b72" }
+
+miniz_oxide = "0.8"
+object = { version = "0.36", default-features = false, features = ["read", "std"] }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+yaxpeax-arm = { version = "0.5", default-features = false, features = ["std", "alloc", "fmt"] }
+yaxpeax-arch = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+rustc-demangle = "0.1"
+wasmparser = { version = "0.261", default-features = false, features = ["std", "validate", "features", "component-model", "simd"] }
+wasmprinter = { version = "0.261", default-features = false, features = ["component-model"] }
+oxc_allocator = "0.153"
+oxc_ast = "0.153"
+oxc_ast_visit = "0.153"
+oxc_parser = "0.153"
+oxc_span = "0.153"
+oxc_syntax = "0.153"
+oxc_codegen = "0.153"
+oxc_semantic = "0.153"
+
 rcode-schema = { path = "crates/rcode-schema" }
 rcode-core = { path = "crates/rcode-core" }
 rcode-storage = { path = "crates/rcode-storage" }
@@ -67,6 +122,7 @@ rcode-tools = { path = "crates/rcode-tools" }
 rcode-plugin = { path = "crates/rcode-plugin" }
 rcode-mcp = { path = "crates/rcode-mcp" }
 rcode-studio = { path = "crates/rcode-studio" }
+rcode-re = { path = "crates/rcode-re" }
 rcode-git = { path = "crates/rcode-git" }
 rcode-server = { path = "crates/rcode-server" }
 
@@ -74,3 +130,7 @@ rcode-server = { path = "crates/rcode-server" }
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[patch.crates-io]
+# libc 0.2.190 removed ENOATTR on Linux; xattr 0.2.3 (via zed-async-tar) still names it.
+xattr = { path = "third_party/xattr" }

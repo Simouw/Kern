@@ -316,6 +316,161 @@ fn count_assets(root: &Path, depth: usize) -> usize {
     count
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioCompatibility {
+    pub compatible: bool,
+    pub has_static_preview: bool,
+    pub frameworks: Vec<String>,
+    pub dev_command: Option<String>,
+    pub default_port: Option<u16>,
+    pub preview_root: String,
+    pub reason: String,
+}
+
+/// Fast check (<1ms) establishing whether a workspace is a web/UI project
+/// suited for the Onlook-style Studio split view.
+pub fn detect_compatibility(workspace: &Path) -> StudioCompatibility {
+    let preview_root = crate::detect_preview_root(workspace);
+    let has_static_preview = preview_root.join("index.html").is_file();
+
+    let mut frameworks: Vec<String> = Vec::new();
+    let mut dev_command: Option<String> = None;
+    let mut default_port: Option<u16> = None;
+
+    for subdir in ["", "ui", "web", "frontend", "app", "apps/web", "client"] {
+        let dir = if subdir.is_empty() {
+            workspace.to_path_buf()
+        } else {
+            workspace.join(subdir)
+        };
+        let pkg_path = dir.join("package.json");
+        let Ok(raw) = std::fs::read_to_string(&pkg_path) else {
+            continue;
+        };
+        let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        for section in ["dependencies", "devDependencies", "peerDependencies"] {
+            if let Some(deps) = pkg.get(section).and_then(|v| v.as_object()) {
+                for (dep, fw, port) in [
+                    ("next", "Next.js", 3000u16),
+                    ("nuxt", "Nuxt", 3000u16),
+                    ("@sveltejs/kit", "SvelteKit", 5173u16),
+                    ("svelte", "Svelte", 5173u16),
+                    ("astro", "Astro", 4321u16),
+                    ("solid-js", "Solid", 5173u16),
+                    ("react", "React", 5173u16),
+                    ("vue", "Vue", 5173u16),
+                    ("vite", "Vite", 5173u16),
+                    ("@angular/core", "Angular", 4200u16),
+                ] {
+                    if deps.contains_key(dep) && !frameworks.iter().any(|f| f == fw) {
+                        frameworks.push(fw.to_string());
+                        if default_port.is_none() {
+                            default_port = Some(port);
+                        }
+                    }
+                }
+            }
+        }
+        if dev_command.is_none() {
+            if let Some(scripts) = pkg.get("scripts").and_then(|v| v.as_object()) {
+                for script_name in ["dev", "start", "preview"] {
+                    if let Some(cmd) = scripts.get(script_name).and_then(|v| v.as_str()) {
+                        let runner = detect_runner(&dir, workspace);
+                        let full = if subdir.is_empty() {
+                            format!("{runner} {script_name}")
+                        } else if runner.starts_with("npm") {
+                            format!("npm --prefix {subdir} run {script_name}")
+                        } else if runner.starts_with("pnpm") {
+                            format!("pnpm --dir {subdir} {script_name}")
+                        } else if runner.starts_with("yarn") {
+                            format!("yarn --cwd {subdir} {script_name}")
+                        } else {
+                            format!("cd {subdir} && {runner} {script_name}")
+                        };
+                        if let Some(explicit_port) = extract_port_flag(cmd) {
+                            default_port = Some(explicit_port);
+                        }
+                        dev_command = Some(full);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let compatible = has_static_preview || !frameworks.is_empty() || dev_command.is_some();
+    let reason = if has_static_preview {
+        format!(
+            "Static preview ready ({})",
+            preview_root
+                .strip_prefix(workspace)
+                .ok()
+                .map(|p| p.display().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "root".into())
+        )
+    } else if !frameworks.is_empty() {
+        format!("Detected web stack: {}", frameworks.join(", "))
+    } else if dev_command.is_some() {
+        "Detected dev server script in package.json".into()
+    } else {
+        "No static HTML or web frontend framework detected".into()
+    };
+
+    let resolved_port = default_port.or_else(|| dev_command.as_ref().map(|_| 5173));
+
+    StudioCompatibility {
+        compatible,
+        has_static_preview,
+        frameworks,
+        dev_command,
+        default_port: resolved_port,
+        preview_root: preview_root.to_string_lossy().to_string(),
+        reason,
+    }
+}
+
+fn detect_runner(dir: &Path, root: &Path) -> &'static str {
+    for base in [dir, root] {
+        if base.join("pnpm-lock.yaml").exists() {
+            return "pnpm";
+        }
+        if base.join("yarn.lock").exists() {
+            return "yarn";
+        }
+        if base.join("bun.lockb").exists() || base.join("bun.lock").exists() {
+            return "bun run";
+        }
+    }
+    "npm run"
+}
+
+fn extract_port_flag(script: &str) -> Option<u16> {
+    let parts: Vec<&str> = script.split_whitespace().collect();
+    for pair in parts.windows(2) {
+        if matches!(pair[0], "--port" | "-p") {
+            if let Ok(port) = pair[1].parse::<u16>() {
+                if port >= 1024 {
+                    return Some(port);
+                }
+            }
+        }
+    }
+    for part in parts {
+        if let Some(val) = part.strip_prefix("--port=") {
+            if let Ok(port) = val.parse::<u16>() {
+                if port >= 1024 {
+                    return Some(port);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +495,29 @@ mod tests {
             .iter()
             .any(|path| path.ends_with("Button.tsx")));
         assert_eq!(report.scripts.get("dev").map(String::as_str), Some("vite"));
+    }
+
+    #[test]
+    fn compatibility_detects_ui_subdir_and_port() {
+        let dir = tempfile::tempdir().expect("tmp");
+        std::fs::create_dir_all(dir.path().join("ui/dist")).expect("dist");
+        std::fs::write(dir.path().join("ui/dist/index.html"), "<html></html>").expect("html");
+        std::fs::write(
+            dir.path().join("ui/package.json"),
+            r#"{"scripts":{"dev":"vite --port 4173"},"dependencies":{"solid-js":"1.9"}}"#,
+        )
+        .expect("pkg");
+        let compat = detect_compatibility(dir.path());
+        assert!(compat.compatible);
+        assert!(compat.has_static_preview);
+        assert_eq!(compat.default_port, Some(4173));
+        assert_eq!(
+            compat.dev_command.as_deref(),
+            Some("npm --prefix ui run dev")
+        );
+
+        let empty = tempfile::tempdir().expect("empty");
+        let none = detect_compatibility(empty.path());
+        assert!(!none.compatible);
     }
 }

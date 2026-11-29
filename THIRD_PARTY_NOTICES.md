@@ -59,9 +59,15 @@ Provider and model logos are generated from `@lobehub/icons-static-svg`.
 - Full license text: [`ui/src/assets/licenses/lobehub-MIT.txt`](ui/src/assets/licenses/lobehub-MIT.txt).
 - Brand marks are trademarks of their respective owners and are used only to identify a provider or model.
 
+## GPUI — Apache License 2.0
+
+The native desktop shell embeds [GPUI](https://github.com/zed-industries/zed), the
+GPU-accelerated UI framework from Zed Industries, under the Apache License 2.0.
+
 ## Fonts — SIL Open Font License 1.1
 
 - **Instrument Sans**, Copyright (c) 2022 The Instrument Sans Project Authors.
+- **Instrument Serif**, Copyright (c) 2022 The Instrument Serif Project Authors.
 - **JetBrains Mono**, Copyright (c) 2020 The JetBrains Mono Project Authors.
 - **Inter**, Copyright (c) 2016 The Inter Project Authors.
 

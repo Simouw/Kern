@@ -1,5 +1,7 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { BrandIcon, BRAND_COLORS, Icon } from "./icons";
+import { ContextRing } from "./ContextRing";
+import { createPresence, useCursorGlow } from "./effects";
 import {
   adoptSession,
   agents,
@@ -15,7 +17,9 @@ import {
   editingMessage,
   modelBrand,
   moveQueue,
+  openFilePeek,
   openModelPicker,
+  openRe,
   openSettings,
   openStudio,
   queue,
@@ -29,6 +33,7 @@ import {
   setStudioSelectRequested,
   stop,
   studioAttachments,
+  timeline,
 } from "./store";
 import { notify } from "../toast";
 
@@ -43,13 +48,66 @@ const MAX_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024;
 export default function Composer() {
   const [text, setText] = createSignal("");
   const [plusOpen, setPlusOpen] = createSignal(false);
+  const plusPresence = createPresence(plusOpen, 150);
   const [attachedFiles, setAttachedFiles] = createSignal<AttachedFile[]>([]);
   const [attachedImages, setAttachedImages] = createSignal<AttachedImage[]>([]);
+  const [armedDelete, setArmedDelete] = createSignal(false);
   let area: HTMLTextAreaElement | undefined;
+  let sendBtn: HTMLButtonElement | undefined;
   let fileInput: HTMLInputElement | undefined;
   let imageInput: HTMLInputElement | undefined;
   let lastId = "";
   let wasEditing = false;
+
+  useCursorGlow(() => sendBtn);
+
+  onMount(() => {
+    const onInsert = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (typeof detail !== "string" || !detail.trim()) return;
+      const cur = text().trim();
+      const next = cur ? `${cur}\n${detail.trim()}` : detail.trim();
+      setText(next);
+      setArmedDelete(false);
+      queueMicrotask(() => {
+        if (area) {
+          area.style.height = "auto";
+          area.style.height = `${Math.min(area.scrollHeight, 200)}px`;
+          area.focus();
+        }
+      });
+    };
+    window.addEventListener("kern:insert-prompt", onInsert);
+    onCleanup(() => window.removeEventListener("kern:insert-prompt", onInsert));
+  });
+
+  const contextUsage = createMemo(() => {
+    const session = current();
+    const items = timeline();
+    let lastStep: { input: number; output: number } | undefined;
+    for (let i = items.length - 1; i >= 0 && !lastStep; i--) {
+      const parts = items[i].parts;
+      for (let j = parts.length - 1; j >= 0; j--) {
+        if (parts[j].tokens) {
+          lastStep = parts[j].tokens;
+          break;
+        }
+      }
+    }
+    const input = lastStep?.input ?? session?.tokens?.input ?? 0;
+    const output = lastStep?.output ?? session?.tokens?.output ?? 0;
+    const reasoning = session?.tokens?.reasoning ?? 0;
+    const cacheRead = session?.tokens?.cacheRead ?? 0;
+    const limit = currentModel()?.context || 128_000;
+    return {
+      input,
+      output,
+      reasoning,
+      cacheRead,
+      limit,
+      cost: session?.cost ?? 0,
+    };
+  });
 
   createEffect(() => {
     const edit = editingMessage();
@@ -280,8 +338,18 @@ export default function Composer() {
               </span>
             </Show>
             <For each={attachedFiles()}>
-              {(file) => (
-                <span class="attachment-chip" title={`${file.name} · ${Math.ceil(file.bytes / 1024)} KB`}>
+              {(file, idx) => (
+                <span
+                  class="attachment-chip composer-tag"
+                  classList={{
+                    "glass-armed":
+                      armedDelete() &&
+                      attachedImages().length === 0 &&
+                      studioAttachments().length === 0 &&
+                      idx() === attachedFiles().length - 1,
+                  }}
+                  title={`${file.name} · ${Math.ceil(file.bytes / 1024)} KB`}
+                >
                   <Icon name="file" size={11} />
                   <span>{file.name}</span>
                   <span class="chip-sub">{Math.ceil(file.bytes / 1024)} KB</span>
@@ -296,8 +364,17 @@ export default function Composer() {
               )}
             </For>
             <For each={attachedImages()}>
-              {(image) => (
-                <span class="attachment-chip" title={`${image.name} · ${Math.ceil(image.bytes / 1024)} KB`}>
+              {(image, idx) => (
+                <span
+                  class="attachment-chip composer-tag"
+                  classList={{
+                    "glass-armed":
+                      armedDelete() &&
+                      studioAttachments().length === 0 &&
+                      idx() === attachedImages().length - 1,
+                  }}
+                  title={`${image.name} · ${Math.ceil(image.bytes / 1024)} KB`}
+                >
                   <img class="attachment-thumb" src={`data:${image.mime};base64,${image.data}`} alt="" />
                   <span>{image.name}</span>
                   <button
@@ -311,10 +388,28 @@ export default function Composer() {
               )}
             </For>
             <For each={studioAttachments()}>
-              {(attachment) => (
-                <span class="attachment-chip" title={attachment.title}>
+              {(attachment, idx) => (
+                <span
+                  class="attachment-chip composer-tag"
+                  classList={{
+                    "glass-armed": armedDelete() && idx() === studioAttachments().length - 1,
+                  }}
+                  title={attachment.title}
+                >
                   <Icon name="target" size={11} />
                   <span>{attachment.title}</span>
+                  <Show when={attachment.selection?.sourceHint}>
+                    {(hint) => (
+                      <button
+                        type="button"
+                        class="studio-source-pill"
+                        title={`Peek ${hint().path}:${hint().line} (${hint().reason})`}
+                        onClick={() => openFilePeek(hint().path, hint().line)}
+                      >
+                        {hint().path.split("/").pop()}:{hint().line}
+                      </button>
+                    )}
+                  </Show>
                   <button
                     class="icon-btn"
                     onClick={() => {
@@ -388,9 +483,9 @@ export default function Composer() {
           </div>
         </Show>
 
-        <Show when={plusOpen()}>
-          <div class="menu-scrim" onClick={() => setPlusOpen(false)} />
-          <div class="menu-popover composer-menu" role="menu" aria-label="Add">
+        <Show when={plusPresence.mounted()}>
+          <div class="menu-scrim" data-state={plusPresence.phase()} onClick={() => setPlusOpen(false)} />
+          <div class="menu-popover composer-menu" data-state={plusPresence.phase()} role="menu" aria-label="Add">
             <button
               class="menu-row"
               onClick={() => {
@@ -437,8 +532,12 @@ export default function Composer() {
             <div class="menu-sep" />
             <button class="menu-row" onClick={() => { setRecrafter(!recrafter()); setPlusOpen(false); }}>
               <Icon name="scan-search" size={15} />
-              <span class="menu-row-copy"><b>Recrafter</b><span>Project / site inventory</span></span>
+              <span class="menu-row-copy"><b>Recrafter · AI RE</b><span>Inspect via Craft + REA tools</span></span>
               <span class="menu-switch" classList={{ on: recrafter() }} />
+            </button>
+            <button class="menu-row" onClick={() => { setPlusOpen(false); openRe(current()?.directory); }}>
+              <Icon name="scan-search" size={15} />
+              <span class="menu-row-copy"><b>RE Workbench</b><span>Open Craft + REA visual analyzer</span></span>
             </button>
             <button class="menu-row" onClick={selectStudio}>
               <Icon name="target" size={15} />
@@ -489,11 +588,34 @@ export default function Composer() {
             value={text()}
             disabled={readOnly()}
             onInput={(event) => {
+              setArmedDelete(false);
               update(event.currentTarget.value);
               event.currentTarget.style.height = "auto";
               event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 200)}px`;
             }}
             onKeyDown={(event) => {
+              if (event.key === "Backspace" && !text()) {
+                const studios = studioAttachments();
+                const imgs = attachedImages();
+                const files = attachedFiles();
+                if (studios.length > 0 || imgs.length > 0 || files.length > 0) {
+                  if (!armedDelete()) {
+                    setArmedDelete(true);
+                    return;
+                  }
+                  setArmedDelete(false);
+                  if (studios.length > 0) {
+                    void removeStudioAttachment(studios[studios.length - 1].id);
+                  } else if (imgs.length > 0) {
+                    setAttachedImages((list) => list.slice(0, -1));
+                  } else if (files.length > 0) {
+                    setAttachedFiles((list) => list.slice(0, -1));
+                  }
+                  return;
+                }
+              } else {
+                setArmedDelete(false);
+              }
               if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
                 event.preventDefault();
                 submit();
@@ -501,7 +623,7 @@ export default function Composer() {
             }}
           />
           <div class="composer-bar">
-            <button class="model-inline" onClick={() => openModelPicker()} title="Change model">
+            <button class="model-inline" onClick={(e) => openModelPicker(e.currentTarget)} title="Change model">
               <span class="model-inline-logo">
                 <BrandIcon name={brand()} size={13} color={color()} />
               </span>
@@ -518,24 +640,35 @@ export default function Composer() {
               <Icon name="plus" size={16} />
             </button>
             <span class="composer-spacer" />
+            <ContextRing
+              inputTokens={contextUsage().input}
+              outputTokens={contextUsage().output}
+              reasoningTokens={contextUsage().reasoning}
+              cacheReadTokens={contextUsage().cacheRead}
+              contextLimit={contextUsage().limit}
+              cost={contextUsage().cost}
+            />
             <Show when={readOnly()}>
               <button class="btn small" onClick={() => void adoptSession(session()!)}>
                 Adopt
               </button>
             </Show>
             <Show when={busy()}>
-              <button class="stop-btn" onClick={() => void stop()}>
+              <button class="stop-btn" onClick={() => void stop()} title="Stop current run">
                 <Icon name="square" size={12} /> Stop
               </button>
             </Show>
-            <span class="composer-hint">↵ send · ⇧↵ line</span>
+            <span class="composer-hint">
+              {busy() && text().trim() ? "↵ queue" : "↵ send · ⇧↵ line"}
+            </span>
             <button
+              ref={sendBtn}
               class="send-btn"
               onClick={submit}
-              aria-label="Send"
+              aria-label={busy() && text().trim() ? "Queue message" : "Send"}
               disabled={readOnly() || (!text().trim() && attachedFiles().length === 0 && attachedImages().length === 0)}
             >
-              <Icon name="arrow-up" size={16} />
+              <Icon name={busy() && text().trim() ? "plus" : "arrow-up"} size={16} class="icon-nudge-up" />
             </button>
           </div>
         </div>

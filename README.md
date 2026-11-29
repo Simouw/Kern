@@ -1,24 +1,24 @@
 # Kern
 
-**Version 1.0.0 — local developer release.** Voir le
+**Version 1.0.1 — native desktop release.** Voir le
 [`CHANGELOG.md`](CHANGELOG.md) pour le périmètre exact et les limites connues.
 
 Agent de codage **écrit en Rust**, compatible avec les contrats d'OpenCode v2, avec
 l'interface locale Kern : carbone, blanc chaud, verre liquide et mode sombre uniquement.
 
 Kern lit, modifie et vérifie du code dans un workspace réel. Le moteur, les providers,
-le stockage, les outils, le client MCP et le serveur HTTP sont en Rust. L'interface est
-une webview SolidJS construite à la compilation ; elle ne contient aucune logique
-d'agent et aucun secret.
+le stockage, les outils, le client MCP et le serveur HTTP sont en Rust. L'interface
+desktop est **native Rust + GPUI** : aucun WebView, HTML, CSS ni JavaScript n'est
+embarqué dans le processus desktop.
 
 > **État :** moteur, stockage, serveur, providers (OpenAI Chat Completions +
 > Anthropic Messages), outils, auth Console/Go, client MCP stdio + streamable HTTP, Studio complet
 > (Design Live, attachments de chat, Recrafter), une vue Git complète
 > (gix + git, commit IA, GitHub PR/issues/releases),
-> file d'attente des messages, l'interface Kern et le **shell desktop Tauri** sont
-> implémentés et testés. Le binaire `rcode` embarque l'UI Kern.
-> Les runtimes de plugins, le MCP OAuth, les missions Studio et les installeurs desktop
-> restent à faire. Voir [`docs/PARITY.md`](docs/PARITY.md).
+> file d'attente des messages, l'interface native GPUI et le **shell desktop Kern** sont
+> implémentés et testés. Le binaire `rcode` reste utilisable en headless.
+> Les installeurs desktop (AppImage/deb/dmg/msi) ne sont pas encore générés. Voir
+> [`docs/PARITY.md`](docs/PARITY.md).
 
 ## Sommaire
 
@@ -35,14 +35,15 @@ d'agent et aucun secret.
 
 ## Démarrage
 
-Prérequis : Rust 1.97+, Node LTS **uniquement pour construire l'UI**, SQLite
-fourni par `rusqlite` (bundled). Le mode headless ne nécessite pas webkit.
+Prérequis : Rust 1.97+, SQLite fourni par `rusqlite` (bundled). Le desktop natif
+utilise GPUI et ne nécessite ni webkit, ni Node. Node LTS n'est utile que pour
+reconstruire l'ancienne UI web optionnelle servie par le mode headless.
 
 ```bash
 git clone https://gitlab.com/simolorotor/R-Code && cd R-Code
 
-# UI (build-time only)
-cd ui && npm install && npm run build && cd ..
+# binaire headless (optionnel : UI web historique)
+# cd ui && npm install && npm run build && cd ..
 
 # binaire headless
 cargo build --release -p rcode-cli
@@ -63,12 +64,14 @@ cargo build -p rcode-desktop
 ./target/debug/rcode-desktop
 ```
 
-Le shell Tauri v2 démarre le serveur embarqué sur un port loopback aléatoire et ouvre
-la webview. Un seul processus, aucun Node/Electron. Les installeurs
-(AppImage/deb/dmg/msi) ne sont pas encore générés (bundle désactivé).
+Le shell desktop natif démarre le serveur embarqué sur un port loopback aléatoire puis
+ouvre une fenêtre GPUI. Un seul processus, aucun Node/Electron/WebView. Les installeurs
+(AppImage/deb/dmg/msi) ne sont pas encore générés.
 
-L'UI est embarquée dans le binaire au build : `ui/dist` est intégré par
-`rcode-server`. Un `rcode` compilé sans UI construite affiche la page minimale.
+L'interface native vit dans `crates/rcode-desktop/src` (thème, logo, rail, sessions,
+transcript, composer, inspecteur, Studio, Git, Workspace, Settings, palette, overlays).
+L'ancienne UI web `ui/` reste disponible pour `rcode serve` en mode navigateur, mais
+n'est plus chargée par le desktop.
 
 ## Providers et OpenCode Console / Go
 
@@ -240,7 +243,8 @@ crates/
   rcode-git/        statut gix, opérations git, GitHub
   rcode-server/     axum REST/SSE, auth, SSE replay
   rcode-cli/        binaire `rcode`
-ui/                 SolidJS + Vite (webview)
+  rcode-desktop/    shell desktop natif Rust + GPUI
+ui/                 ancienne UI web SolidJS + Vite (headless, optionnelle)
 docs/               parité, décisions, portage, menace, tests, migration
 tests/security/     tests de non-régression sécurité
 ```

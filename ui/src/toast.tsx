@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Icon } from "./kern/icons";
+import { kernMotion } from "./kern/themePrefs";
 
 export type ToastTone = "info" | "success" | "error";
 
@@ -14,6 +15,7 @@ type Toast = {
   message: string;
   tone: ToastTone;
   action?: ToastAction;
+  exiting?: boolean;
 };
 
 const [toasts, setToasts] = createSignal<Toast[]>([]);
@@ -33,7 +35,17 @@ export function notify(message: string, options: { tone?: ToastTone; action?: To
 }
 
 export function dismissToast(id: number) {
-  setToasts((list) => list.filter((toast) => toast.id !== id));
+  const exitMs = kernMotion() === "off" ? 0 : 180;
+  if (exitMs === 0) {
+    setToasts((list) => list.filter((toast) => toast.id !== id));
+    return;
+  }
+  setToasts((list) =>
+    list.map((toast) => (toast.id === id ? { ...toast, exiting: true } : toast)),
+  );
+  window.setTimeout(() => {
+    setToasts((list) => list.filter((toast) => toast.id !== id));
+  }, exitMs);
 }
 
 export function ToastStack() {
@@ -42,7 +54,11 @@ export function ToastStack() {
       <div class="toast-stack" aria-live="polite" aria-atomic="false">
         <For each={toasts()}>
           {(toast) => (
-            <div class="toast" classList={{ success: toast.tone === "success", error: toast.tone === "error" }}>
+            <div
+              class="toast"
+              classList={{ success: toast.tone === "success", error: toast.tone === "error" }}
+              data-state={toast.exiting ? "exiting" : "open"}
+            >
               <span class="toast-icon" aria-hidden="true">
                 <Icon
                   name={toast.tone === "success" ? "check-circle" : toast.tone === "error" ? "x-circle" : "info"}

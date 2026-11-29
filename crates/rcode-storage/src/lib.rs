@@ -12,8 +12,8 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use rcode_schema::{
-    Event, EventId, EventPayload, Message, MessageId, Part, PartData, PartId, Project, ProjectId,
-    Role, Session, SessionId, SessionState, Tokens,
+    Event, EventId, EventPayload, Message, MessageId, ModelRef, Part, PartData, PartId, Project,
+    ProjectId, Role, Session, SessionId, SessionState, StickyNote, Tokens,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::Value;
@@ -77,11 +77,18 @@ impl Store {
 
     pub fn upsert_project(&self, project: &Project) -> Result<()> {
         let db = self.db()?;
+        let default_model = project
+            .default_model
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         db.execute(
-            "INSERT INTO project (id, worktree, vcs, name, icon_color, time_created, time_updated, time_active, time_archived, sandboxes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '[]')
+            "INSERT INTO project (id, worktree, vcs, name, icon_color, icon, instructions, default_model, default_agent, time_created, time_updated, time_active, time_archived, sandboxes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, '[]')
              ON CONFLICT(id) DO UPDATE SET worktree=excluded.worktree, vcs=excluded.vcs,
-               name=excluded.name, icon_color=excluded.icon_color, time_updated=excluded.time_updated,
+               name=excluded.name, icon_color=excluded.icon_color, icon=excluded.icon,
+               instructions=excluded.instructions, default_model=excluded.default_model,
+               default_agent=excluded.default_agent, time_updated=excluded.time_updated,
                time_active=excluded.time_active, time_archived=excluded.time_archived",
             params![
                 project.id.as_str(),
@@ -89,6 +96,10 @@ impl Store {
                 project.vcs,
                 project.name,
                 project.icon_color,
+                project.icon,
+                project.instructions,
+                default_model,
+                project.default_agent,
                 project.time_created,
                 project.time_updated,
                 project.time_active,
@@ -112,7 +123,8 @@ impl Store {
     pub fn get_project(&self, id: &ProjectId) -> Result<Option<Project>> {
         let db = self.db()?;
         let mut stmt = db.prepare(
-            "SELECT id, worktree, vcs, name, icon_color, time_created, time_updated, time_active, time_archived
+            "SELECT id, worktree, vcs, name, icon_color, icon, instructions, default_model, default_agent,
+                    time_created, time_updated, time_active, time_archived
              FROM project WHERE id = ?1",
         )?;
         let mut project = stmt
@@ -127,7 +139,8 @@ impl Store {
     pub fn list_projects(&self) -> Result<Vec<Project>> {
         let db = self.db()?;
         let mut stmt = db.prepare(
-            "SELECT id, worktree, vcs, name, icon_color, time_created, time_updated, time_active, time_archived
+            "SELECT id, worktree, vcs, name, icon_color, icon, instructions, default_model, default_agent,
+                    time_created, time_updated, time_active, time_archived
              FROM project ORDER BY time_active DESC, time_updated DESC",
         )?;
         let projects = stmt
@@ -164,6 +177,10 @@ impl Store {
                 .map(|name| name.to_string_lossy().to_string()),
             vcs: canonical.join(".git").exists().then(|| "git".to_string()),
             icon_color: None,
+            icon: None,
+            instructions: None,
+            default_model: None,
+            default_agent: None,
             directories: vec![worktree],
             time_created: now,
             time_updated: now,
@@ -368,7 +385,7 @@ impl Store {
         let db = self.db()?;
         let mut stmt = db.prepare(
             "SELECT session_id, state, attention, since, current_action, last_outcome,
-                    unread, reviewed_at, updated
+                    unread, reviewed_at, dismissed_at, updated
              FROM session_state WHERE session_id = ?1",
         )?;
         Ok(stmt
@@ -380,12 +397,13 @@ impl Store {
         let db = self.db()?;
         db.execute(
             "INSERT INTO session_state
-               (session_id, state, attention, since, current_action, last_outcome, unread, reviewed_at, updated)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+               (session_id, state, attention, since, current_action, last_outcome, unread, reviewed_at, dismissed_at, updated)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(session_id) DO UPDATE SET
                state=excluded.state, attention=excluded.attention, since=excluded.since,
                current_action=excluded.current_action, last_outcome=excluded.last_outcome,
-               unread=excluded.unread, reviewed_at=excluded.reviewed_at, updated=excluded.updated",
+               unread=excluded.unread, reviewed_at=excluded.reviewed_at, dismissed_at=excluded.dismissed_at,
+               updated=excluded.updated",
             params![
                 state.session_id.as_str(),
                 state.state,
@@ -395,6 +413,7 @@ impl Store {
                 state.last_outcome,
                 state.unread as i64,
                 state.reviewed_at,
+                state.dismissed_at,
                 state.updated,
             ],
         )?;
@@ -419,12 +438,17 @@ impl Store {
         let db = self.db()?;
         db.execute(
             "INSERT INTO session_state
-               (session_id, state, attention, since, current_action, last_outcome, unread, reviewed_at, updated)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+               (session_id, state, attention, since, current_action, last_outcome, unread, reviewed_at, dismissed_at, updated)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,NULL,?9)
              ON CONFLICT(session_id) DO UPDATE SET
                state=excluded.state, attention=excluded.attention, since=excluded.since,
                current_action=excluded.current_action, last_outcome=excluded.last_outcome,
-               unread=excluded.unread, reviewed_at=excluded.reviewed_at, updated=excluded.updated",
+               unread=excluded.unread, reviewed_at=excluded.reviewed_at,
+               dismissed_at=CASE
+                 WHEN excluded.state IN ('working', 'needs_approval', 'needs_answer') THEN NULL
+                 ELSE session_state.dismissed_at
+               END,
+               updated=excluded.updated",
             params![
                 id.as_str(),
                 state,
@@ -438,6 +462,43 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// Marks one session's inbox notification as dismissed and read without losing history.
+    pub fn dismiss_session(&self, id: &SessionId, now: i64) -> Result<SessionState> {
+        let mut row = self
+            .get_session_state(id)?
+            .unwrap_or_else(|| SessionState::idle(id.clone(), now));
+        row.unread = false;
+        if row.attention != "needs_you" {
+            row.attention = "none".into();
+        }
+        if matches!(row.state.as_str(), "done" | "idle") {
+            row.state = "reviewed".into();
+        }
+        row.reviewed_at = row.reviewed_at.or(Some(now));
+        row.dismissed_at = Some(now);
+        row.updated = now;
+        self.upsert_session_state(&row)?;
+        Ok(row)
+    }
+
+    /// Quick-dismisses all non-blocking inbox notifications in one transaction.
+    pub fn dismiss_all_inbox(&self, now: i64) -> Result<usize> {
+        let db = self.db()?;
+        let changed = db.execute(
+            "UPDATE session_state
+             SET unread = 0,
+                 attention = 'none',
+                 state = CASE WHEN state IN ('done', 'idle') THEN 'reviewed' ELSE state END,
+                 reviewed_at = COALESCE(reviewed_at, ?1),
+                 dismissed_at = ?1,
+                 updated = ?1
+             WHERE state NOT IN ('working', 'needs_approval', 'needs_answer', 'read_only', 'archived')
+               AND (unread = 1 OR state IN ('done', 'failed') OR dismissed_at IS NULL)",
+            params![now],
+        )?;
+        Ok(changed)
     }
 
     // --------------------------------------------------------------- run queue
@@ -1021,6 +1082,57 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+
+    // ------------------------------------------------------------- sticky notes
+
+    pub fn list_stickies(&self, project: Option<&ProjectId>) -> Result<Vec<StickyNote>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, project_id, title, body, color, pinned, time_created, time_updated
+             FROM sticky_note
+             WHERE (?1 IS NULL OR project_id = ?1)
+             ORDER BY pinned DESC, time_updated DESC",
+        )?;
+        let rows = stmt.query_map(params![project.map(|p| p.as_str())], row_to_sticky)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn get_sticky(&self, id: &str) -> Result<Option<StickyNote>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare(
+            "SELECT id, project_id, title, body, color, pinned, time_created, time_updated
+             FROM sticky_note WHERE id = ?1",
+        )?;
+        Ok(stmt.query_row(params![id], row_to_sticky).optional()?)
+    }
+
+    pub fn upsert_sticky(&self, note: &StickyNote) -> Result<()> {
+        let db = self.db()?;
+        db.execute(
+            "INSERT INTO sticky_note (id, project_id, title, body, color, pinned, time_created, time_updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+               title=excluded.title, body=excluded.body, color=excluded.color,
+               pinned=excluded.pinned, time_updated=excluded.time_updated",
+            params![
+                note.id,
+                note.project_id.as_str(),
+                note.title,
+                note.body,
+                note.color,
+                note.pinned as i64,
+                note.time_created,
+                note.time_updated,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_sticky(&self, id: &str) -> Result<bool> {
+        let db = self.db()?;
+        let deleted = db.execute("DELETE FROM sticky_note WHERE id = ?1", params![id])?;
+        Ok(deleted > 0)
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1064,7 +1176,8 @@ fn row_to_session_state(row: &Row<'_>) -> rusqlite::Result<SessionState> {
         last_outcome: row.get(5)?,
         unread: row.get::<_, i64>(6)? != 0,
         reviewed_at: row.get(7)?,
-        updated: row.get(8)?,
+        dismissed_at: row.get(8)?,
+        updated: row.get(9)?,
     })
 }
 
@@ -1100,17 +1213,35 @@ fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
 }
 
 fn row_to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
+    let model_raw: Option<String> = row.get(7)?;
     Ok(Project {
         id: ProjectId(row.get(0)?),
         worktree: row.get(1)?,
         vcs: row.get(2)?,
         name: row.get(3)?,
         icon_color: row.get(4)?,
+        icon: row.get(5)?,
+        instructions: row.get(6)?,
+        default_model: model_raw.and_then(|raw| serde_json::from_str::<ModelRef>(&raw).ok()),
+        default_agent: row.get(8)?,
         directories: Vec::new(),
-        time_created: row.get(5)?,
-        time_updated: row.get(6)?,
-        time_active: row.get(7)?,
-        time_archived: row.get(8)?,
+        time_created: row.get(9)?,
+        time_updated: row.get(10)?,
+        time_active: row.get(11)?,
+        time_archived: row.get(12)?,
+    })
+}
+
+fn row_to_sticky(row: &Row<'_>) -> rusqlite::Result<StickyNote> {
+    Ok(StickyNote {
+        id: row.get(0)?,
+        project_id: ProjectId(row.get(1)?),
+        title: row.get(2)?,
+        body: row.get(3)?,
+        color: row.get(4)?,
+        pinned: row.get::<_, i64>(5)? != 0,
+        time_created: row.get(6)?,
+        time_updated: row.get(7)?,
     })
 }
 

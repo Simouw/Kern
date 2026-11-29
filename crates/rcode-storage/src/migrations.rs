@@ -297,6 +297,29 @@ const MIGRATIONS: &[(&str, &str)] = &[
       AND length(COALESCE(json_extract(p.data, '$.text'), '')) > 0;
     "#,
     ),
+    (
+        "0004_kern_v2_workspace",
+        r#"
+    ALTER TABLE project ADD COLUMN icon TEXT;
+    ALTER TABLE project ADD COLUMN instructions TEXT;
+    ALTER TABLE project ADD COLUMN default_model TEXT;
+    ALTER TABLE project ADD COLUMN default_agent TEXT;
+    ALTER TABLE session_state ADD COLUMN dismissed_at INTEGER;
+
+    CREATE TABLE IF NOT EXISTS sticky_note (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT 'amber',
+      pinned INTEGER NOT NULL DEFAULT 0,
+      time_created INTEGER NOT NULL,
+      time_updated INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS sticky_note_project_idx
+      ON sticky_note(project_id, pinned DESC, time_updated DESC);
+    "#,
+    ),
 ];
 
 pub(crate) fn migrate(store: &Store) -> Result<()> {

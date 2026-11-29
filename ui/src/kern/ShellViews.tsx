@@ -1,13 +1,12 @@
-import { Show } from "solid-js";
+import { createEffect } from "solid-js";
 import GitView from "../components/GitView";
 import Settings from "../components/Settings";
-import StudioPanel from "../components/StudioPanel";
 import type { SettingsSection } from "../components/Settings";
+import ReWorkbench from "./ReWorkbench";
 import { Icon } from "./icons";
 import {
   closeGit,
   closeSettings,
-  closeStudio,
   current,
   gitPath,
   models,
@@ -16,17 +15,14 @@ import {
   providers,
   refreshConfig,
   refreshProvidersAndModels,
-  refreshStudioAttachments,
   setSpaceId,
   setStudioSelectRequested,
   settingsSection,
-  studioOpen,
   studioSelectRequested,
   studioSession,
   t,
   unlock,
 } from "./store";
-import { createEffect } from "solid-js";
 
 export function SettingsView() {
   return (
@@ -69,6 +65,14 @@ export function GitShell() {
   );
 }
 
+export function ReShell() {
+  return (
+    <div class="re-full" role="dialog" aria-modal="true" aria-label="Reverse Engineering">
+      <ReWorkbench />
+    </div>
+  );
+}
+
 export function StudioShell() {
   createEffect(() => {
     if (!studioSelectRequested()) return;
@@ -81,20 +85,7 @@ export function StudioShell() {
     return () => window.clearTimeout(timer);
   });
 
-  return (
-    <Show when={studioOpen() && studioSession()}>
-      <div class="floating studio-window-shell">
-        <StudioPanel
-          t={t}
-          session={studioSession()!}
-          focus={false}
-          chatVisible
-          onToggleFocus={() => undefined}
-          onToggleChat={() => undefined}
-          onClose={closeStudio}
-          onAttachmentsChanged={() => void refreshStudioAttachments()}
-        />
-      </div>
-    </Show>
-  );
+  // Studio is now embedded natively as an Onlook-first Split View inside ChatStage / HulyShell,
+  // never as a floating overlay covering the UI.
+  return null;
 }

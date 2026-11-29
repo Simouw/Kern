@@ -59,6 +59,8 @@ pub struct SessionState {
     pub unread: bool,
     #[serde(default)]
     pub reviewed_at: Option<i64>,
+    #[serde(default)]
+    pub dismissed_at: Option<i64>,
     pub updated: i64,
 }
 
@@ -73,6 +75,7 @@ impl SessionState {
             last_outcome: None,
             unread: false,
             reviewed_at: None,
+            dismissed_at: None,
             updated: now,
         }
     }

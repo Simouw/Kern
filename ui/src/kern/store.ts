@@ -16,16 +16,19 @@ import {
   type Session,
   type SessionState,
   type StudioAttachment,
+  type StudioCompatibility,
   type TimelineItem,
 } from "../api";
 import { askText, confirmDialog } from "../dialog";
+import { playSettleChime } from "./effects";
+import type { FilePeekTarget } from "./FilePeek";
 import { readStore, writeStore } from "../lib";
 import { notify } from "../toast";
 import { translator } from "../i18n";
 
 export const t = translator("en");
 
-export type View = "chat" | "settings" | "git";
+export type View = "chat" | "settings" | "git" | "re";
 export type SortMode = "date" | "project";
 export type MobileTab = "chats" | "chat" | "inbox" | "spaces" | "settings";
 export type InboxFilter = "needs" | "working" | "review" | "all";
@@ -73,9 +76,11 @@ export const [queued, setQueued] = createSignal(false);
 export const [permission, setPermission] = createSignal<PermissionRequest | null>(null);
 
 export const [view, setView] = createSignal<View>("chat");
-export const [settingsSection, setSettingsSection] = createSignal("general");
+export const [settingsSection, setSettingsSection] = createSignal("appearance");
 export const [gitPath, setGitPath] = createSignal("");
 export const [studioOpenByProject, setStudioOpenByProject] = createSignal<Record<string, boolean>>({});
+export const [studioCompatBySession, setStudioCompatBySession] = createSignal<Record<string, StudioCompatibility>>({});
+export const [studioPreviewTick, setStudioPreviewTick] = createSignal(0);
 export const [studioAttachments, setStudioAttachments] = createSignal<StudioAttachment[]>([]);
 export const [studioSelectRequested, setStudioSelectRequested] = createSignal(false);
 export const [recrafter, setRecrafter] = createSignal(false);
@@ -89,13 +94,24 @@ export const [notifFilter, setNotifFilter] = createSignal<InboxFilter>("all");
 export const [notifPanelOpen, setNotifPanelOpen] = createSignal(false);
 export const [spotlightOpen, setSpotlightOpen] = createSignal(false);
 export const [spotlightQuery, setSpotlightQuery] = createSignal("");
+export type AnchorRect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+};
+
 export const [modelPickerOpen, setModelPickerOpen] = createSignal(false);
+export const [modelPickerAnchor, setModelPickerAnchor] = createSignal<AnchorRect | null>(null);
 export const [modelCatalogOpen, setModelCatalogOpen] = createSignal(false);
 export const [infoOpen, setInfoOpen] = createSignal(false);
 export const [projectPickerOpen, setProjectPickerOpen] = createSignal(false);
 export const [missionsOpen, setMissionsOpen] = createSignal(false);
 export const [terminalOpen, setTerminalOpen] = createSignal(false);
 export const [problemsOpen, setProblemsOpen] = createSignal(false);
+export const [stickiesOpen, setStickiesOpen] = createSignal(false);
+export const [filePeek, setFilePeek] = createSignal<FilePeekTarget | null>(null);
 export const [fullAccessConfirm, setFullAccessConfirm] = createSignal(false);
 export const [onboarding, setOnboarding] = createSignal(false);
 export const [mobileTab, setMobileTab] = createSignal<MobileTab>("chats");
@@ -167,8 +183,17 @@ export const projectTabs = (projectId: string) => {
   return ids.map((id) => sessions().find((session) => session.id === id)).filter((session): session is Session => Boolean(session));
 };
 
+export const activeInboxEntries = () =>
+  inbox().filter(
+    (entry) =>
+      ["needs_approval", "needs_answer", "working"].includes(entry.state.state) ||
+      !entry.state.dismissedAt,
+  );
+
 export const blockingEntries = () =>
-  inbox().filter((entry) => ["needs_approval", "needs_answer", "failed"].includes(entry.state.state));
+  activeInboxEntries().filter((entry) =>
+    ["needs_approval", "needs_answer", "failed"].includes(entry.state.state),
+  );
 
 export const pendingApproval = () => permission();
 
@@ -383,6 +408,7 @@ function connect(id: string) {
             : row,
         );
         desktopNotify("Approval needed", current()?.title || event.properties.title || "Kern needs you");
+        playSettleChime("attention");
         scheduleInbox();
         break;
       case "permission.replied":
@@ -404,6 +430,7 @@ function connect(id: string) {
         break;
       case "session.idle":
         desktopNotify("Turn complete", current()?.title || "Ready to review");
+        playSettleChime("done");
         setBusy(false);
         setQueued(false);
         setPermission(null);
@@ -412,6 +439,9 @@ function connect(id: string) {
         void refreshState(id);
         void refreshQueue(id);
         void refreshInbox();
+        if (studioOpen()) {
+          setStudioPreviewTick((tick) => tick + 1);
+        }
         break;
       case "session.error":
         setError(event.properties.message ?? "Session error");
@@ -495,6 +525,7 @@ export async function openSession(session: Session, options: { mobile?: boolean 
   writeStore(LAST_SESSION_KEY, session.id);
   setTimeline([]);
   void refreshStudioAttachments();
+  void detectStudioForSession(session);
   const [cursor, state] = await Promise.all([
     api.eventCursor(session.id).catch(() => ({ seq: 0 })),
     api.sessionState(session.id).catch(() => ({ busy: false, permission: null, queued: 0, state: undefined })),
@@ -581,7 +612,9 @@ export async function send(
       if (preferred) effectiveModel = `${preferred.providerID}/${preferred.modelID}`;
     }
     const base = text.trim() || "Describe the attached image.";
-    const prompt = recrafter() ? `Recrafter: inventory this project before answering.\n\n${base}` : base;
+    const prompt = recrafter()
+      ? `Recrafter / Reverse Engineering mode active: inspect target artifacts and evidence using the \`re_*\` tools (\`re_overview\`, \`re_open\`, \`re_triage\`, \`re_js_analyze\`, \`re_functions\`, \`re_pseudocode\`, \`re_web_study\`, \`re_unknowns\`, \`re_rebuild_plan\`) before answering or building.\n\n${base}`
+      : base;
     const result = await api.send(session.id, {
       parts: [
         { type: "text", text: prompt },
@@ -900,7 +933,20 @@ export async function adoptSession(session: Session) {
   }
 }
 
-export function openModelPicker() {
+export function openModelPicker(anchorEl?: HTMLElement | null) {
+  const el = anchorEl ?? document.querySelector<HTMLElement>(".model-inline");
+  if (el) {
+    const r = el.getBoundingClientRect();
+    setModelPickerAnchor({
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      width: r.width,
+    });
+  } else {
+    setModelPickerAnchor(null);
+  }
   setModelPickerOpen(true);
   setModelCatalogOpen(false);
 }
@@ -942,7 +988,7 @@ export async function setFullAccess(enabled: boolean) {
   }
 }
 
-export function openSettings(section = "general") {
+export function openSettings(section = "appearance") {
   setSettingsSection(section);
   setView("settings");
   setModelPickerOpen(false);
@@ -965,6 +1011,18 @@ export function openGit(path: string) {
 }
 
 export function closeGit() {
+  setView("chat");
+}
+
+export const [reInitialPath, setReInitialPath] = createSignal("");
+
+export function openRe(path?: string) {
+  if (path) setReInitialPath(path);
+  setView("re");
+  if (window.innerWidth <= 819) setMobileTab("chat");
+}
+
+export function closeRe() {
   setView("chat");
 }
 
@@ -1007,6 +1065,25 @@ export function closeStudio() {
 
 export function studioOpen() {
   return Boolean(studioOpenByProject()[spaceId()]);
+}
+
+export function studioCompat() {
+  const session = current();
+  return session ? studioCompatBySession()[session.id] ?? null : null;
+}
+
+export async function detectStudioForSession(session: Session) {
+  try {
+    const compat = await studioApi.compatibility(session.id);
+    setStudioCompatBySession((all) => ({ ...all, [session.id]: compat }));
+    // Onlook-first UX: auto-open Studio split-view on compatible projects unless
+    // the user explicitly dismissed Studio for this Space.
+    if (compat.compatible && studioOpenByProject()[session.projectId] === undefined) {
+      setStudioOpenByProject((all) => ({ ...all, [session.projectId]: true }));
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 export async function logout() {
@@ -1101,6 +1178,64 @@ export function scheduleInboxRefresh() {
 
 export function connectEvents() {
   if (current()) connect(current()!.id);
+}
+
+export function openFilePeek(path: string, line?: number) {
+  const session = current();
+  const project = activeProject();
+  setFilePeek({
+    path,
+    line,
+    sessionId: session?.id,
+    directory: session?.directory ?? project?.worktree,
+  });
+}
+
+export function sendPromptToComposer(text: string) {
+  window.dispatchEvent(new CustomEvent("kern:insert-prompt", { detail: text }));
+}
+
+export async function dismissInboxEntry(id: string) {
+  const now = Date.now();
+  setInbox((list) =>
+    list.map((entry) =>
+      entry.session.id === id
+        ? {
+            ...entry,
+            state: {
+              ...entry.state,
+              unread: false,
+              attention: entry.state.attention === "needs_you" ? "needs_you" : "none",
+              dismissedAt: now,
+            },
+          }
+        : entry,
+    ),
+  );
+  await api.dismissSession(id).catch(() => {});
+  void refreshInbox();
+}
+
+export async function dismissAllNotifications() {
+  const now = Date.now();
+  setInbox((list) =>
+    list.map((entry) =>
+      entry.state.attention === "needs_you" || entry.state.state === "working"
+        ? entry
+        : {
+            ...entry,
+            state: {
+              ...entry.state,
+              unread: false,
+              attention: "none",
+              dismissedAt: now,
+            },
+          },
+    ),
+  );
+  const res = await api.dismissAllInbox().catch(() => ({ dismissed: 0 }));
+  void refreshInbox();
+  return res.dismissed;
 }
 
 createEffect(() => {

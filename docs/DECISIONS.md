@@ -76,3 +76,17 @@ replay with `?after=<seq>`. This gives crash-safe timelines and gap-free reconne
 **Accepted.** Console requests use `User-Agent: R-Code/<version> (OpenCode-compatible)`
 and the public `opencode-cli` client id. Tokens are never scraped from another process
 or database. Quotas, SSO and rate limits are respected, not bypassed.
+
+## ADR-010 — Native GPUI desktop, no WebView (supersedes ADR-003)
+
+**Accepted in 1.0.1.** `rcode-desktop` is a native Rust + GPUI application. The
+embedded axum server remains the single engine boundary, started on a random loopback
+port inside the desktop process. The window renders every surface — rail, sessions,
+tabs, transcript, approval cards, composer, inspector, Studio, Git, Workspace,
+Settings, palette, dialogs and animations — with GPUI primitives. No HTML, CSS,
+JavaScript, Tauri or WebView is loaded by the desktop process.
+
+Consequences: the desktop does not depend on webkit; a GPU-capable display is required.
+The historical SolidJS client in `ui/` remains available only to the headless HTTP
+server. Studio previews stay in the user's browser because Kern must not embed a
+WebView; the desktop shows the real preview URL, server source, status and attachments.

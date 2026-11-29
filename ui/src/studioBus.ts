@@ -1,12 +1,10 @@
 export type StudioCommand =
   | "toggle-select"
   | "refresh"
-  | "open-tab"
   | "start"
   | "stop"
   | "toggle-chat"
-  | "toggle-focus"
-  | "analyze";
+  | "toggle-focus";
 
 const EVENT = "rcode:studio-command";
 

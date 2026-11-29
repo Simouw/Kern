@@ -2,6 +2,7 @@ import { For, Show, createSignal } from "solid-js";
 import type { InboxEntry } from "../api";
 import { api } from "../api";
 import { askText } from "../dialog";
+import { createPresence } from "./effects";
 import { Icon, KernMark } from "./icons";
 import { ChatGroups, SortSwitch, projectGlyph, projectName } from "./Sidebar";
 import {
@@ -9,6 +10,7 @@ import {
   bootError,
   current,
   currentModel,
+  infoOpen,
   setInfoOpen,
   setNotifPanelOpen,
   fullAccessConfirm,
@@ -20,6 +22,7 @@ import {
   openProject,
   openSession,
   openSettings,
+  projectPickerOpen,
   projects,
   queue,
   refreshInbox,
@@ -119,9 +122,12 @@ export function ProjectPicker() {
     if (path) await openProject(path);
   }
 
+  const presence = createPresence(projectPickerOpen, 180);
+
   return (
-    <div class="overlay-center" onClick={() => setProjectPickerOpen(false)}>
-        <div class="dialog project-picker" onClick={(event) => event.stopPropagation()}>
+    <Show when={presence.mounted()}>
+      <div class="overlay-center" data-state={presence.phase()} onClick={() => setProjectPickerOpen(false)}>
+        <div class="dialog project-picker" data-state={presence.phase()} onClick={(event) => event.stopPropagation()}>
           <div class="dialog-head">
             <span class="dialog-icon" style={{ color: "var(--text-secondary)" }}>
               <Icon name="folder" size={17} />
@@ -161,16 +167,18 @@ export function ProjectPicker() {
             <Icon name="plus" size={14} /> Add project folder…
           </button>
         </div>
-    </div>
+      </div>
+    </Show>
   );
 }
 
 export function Onboarding() {
   const [step, setStep] = createSignal(0);
+  const presence = createPresence(onboarding, 200);
   return (
-    <Show when={onboarding()}>
-      <div class="onboarding">
-        <div class="onboarding-card">
+    <Show when={presence.mounted()}>
+      <div class="onboarding" data-state={presence.phase()}>
+        <div class="onboarding-card" data-state={presence.phase()}>
           <div class="onboarding-head">
             <KernMark size={44} />
             <div style={{ flex: 1 }}>
@@ -210,10 +218,11 @@ export function Onboarding() {
 }
 
 export function FullAccessDialog() {
+  const presence = createPresence(fullAccessConfirm, 180);
   return (
-    <Show when={fullAccessConfirm()}>
-      <div class="overlay-center" onClick={() => setFullAccessConfirm(false)}>
-        <div class="dialog" style={{ width: "min(470px,100%)" }} onClick={(event) => event.stopPropagation()}>
+    <Show when={presence.mounted()}>
+      <div class="overlay-center" data-state={presence.phase()} onClick={() => setFullAccessConfirm(false)}>
+        <div class="dialog" data-state={presence.phase()} style={{ width: "min(470px,100%)" }} onClick={(event) => event.stopPropagation()}>
           <div class="dialog-head">
             <span class="dialog-icon" classList={{ danger: !neverAsk() }}>
               <Icon name="shield" size={17} />
@@ -257,32 +266,40 @@ export function FullAccessDialog() {
 }
 
 export function InfoWindow() {
+  const presence = createPresence(() => (infoOpen() ? current() : null), 180);
   return (
-    <Show when={current()}>
-      <section class="floating info-window" aria-label="Session info" style={{ left: "auto", right: "18px", top: "108px", width: "360px", height: "500px" }}>
-        <header class="floating-head">
-          <span class="floating-title"><b>Info</b><span>{current()!.title || "Session"}</span></span>
-          <button class="icon-btn" onClick={() => setInfoOpen(false)} aria-label="Close">
-            <Icon name="x" size={15} />
-          </button>
-        </header>
-        <div class="floating-body">
-          <dl class="info-grid">
-            <div class="info-row"><dt>Model</dt><dd>{currentModel()?.name ?? current()!.model?.modelId ?? "default"}</dd></div>
-            <div class="info-row"><dt>Agent</dt><dd>{current()!.agent ?? "build"}</dd></div>
-            <div class="info-row"><dt>Status</dt><dd style={{ color: "var(--state-attention)" }}>{sessionState()?.state ?? "idle"}</dd></div>
-            <div class="info-row"><dt>Tokens</dt><dd>{((current()!.tokens.input ?? 0) + (current()!.tokens.output ?? 0)).toLocaleString()}</dd></div>
-            <div class="info-row"><dt>Cost</dt><dd>${current()!.cost.toFixed(4)}</dd></div>
-            <div class="info-row"><dt>Queue</dt><dd>{queue().length}</dd></div>
-            <div class="info-row"><dt>Session</dt><dd style={{ "font-family": "var(--font-mono)", "font-size": "10px" }}>{current()!.id.slice(0, 12)}…</dd></div>
-            <div class="info-row"><dt>Directory</dt><dd style={{ "font-size": "10.5px" }}>{current()!.directory}</dd></div>
-          </dl>
-          <div style={{ display: "flex", gap: "6px", "margin-top": "12px" }}>
-            <button class="btn small" onClick={() => openModelPicker()}>Change model</button>
-            <button class="btn ghost small" onClick={() => openSettings("spaces")}>Space settings</button>
+    <Show when={presence.mounted() && presence.value()}>
+      {(sess) => (
+        <section
+          class="floating info-window"
+          data-state={presence.phase()}
+          aria-label="Session info"
+          style={{ left: "auto", right: "18px", top: "108px", width: "360px", height: "500px" }}
+        >
+          <header class="floating-head">
+            <span class="floating-title"><b>Info</b><span>{sess().title || "Session"}</span></span>
+            <button class="icon-btn" onClick={() => setInfoOpen(false)} aria-label="Close">
+              <Icon name="x" size={15} />
+            </button>
+          </header>
+          <div class="floating-body">
+            <dl class="info-grid">
+              <div class="info-row"><dt>Model</dt><dd>{currentModel()?.name ?? sess().model?.modelId ?? "default"}</dd></div>
+              <div class="info-row"><dt>Agent</dt><dd>{sess().agent ?? "build"}</dd></div>
+              <div class="info-row"><dt>Status</dt><dd style={{ color: "var(--state-attention)" }}>{sessionState()?.state ?? "idle"}</dd></div>
+              <div class="info-row"><dt>Tokens</dt><dd>{((sess().tokens.input ?? 0) + (sess().tokens.output ?? 0)).toLocaleString()}</dd></div>
+              <div class="info-row"><dt>Cost</dt><dd>${sess().cost.toFixed(4)}</dd></div>
+              <div class="info-row"><dt>Queue</dt><dd>{queue().length}</dd></div>
+              <div class="info-row"><dt>Session</dt><dd style={{ "font-family": "var(--font-mono)", "font-size": "10px" }}>{sess().id.slice(0, 12)}…</dd></div>
+              <div class="info-row"><dt>Directory</dt><dd style={{ "font-size": "10.5px" }}>{sess().directory}</dd></div>
+            </dl>
+            <div style={{ display: "flex", gap: "6px", "margin-top": "12px" }}>
+              <button class="btn small" onClick={() => openModelPicker()}>Change model</button>
+              <button class="btn ghost small" onClick={() => openSettings("spaces")}>Space settings</button>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
     </Show>
   );
 }
@@ -307,7 +324,7 @@ export function MobileTabBar() {
           <Icon name="folder" size={19} />
           <span>Spaces</span>
         </button>
-        <button classList={{ active: mobileTab() === "settings" }} onClick={() => openSettings("general")}>
+        <button classList={{ active: mobileTab() === "settings" }} onClick={() => openSettings("appearance")}>
           <Icon name="settings" size={19} />
           <span>Settings</span>
         </button>
@@ -338,7 +355,7 @@ export function MobileChats() {
       </div>
       <div class="chat-list-view">
         <div class="chat-list-inner">
-          <ChatGroups onMenu={() => undefined} />
+          <ChatGroups />
         </div>
       </div>
     </>

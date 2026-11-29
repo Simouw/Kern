@@ -20,8 +20,8 @@ pub use model::{
     ModelCatalog, ModelInfo, ModelLimit, ModelModalities, ModelVariant, Protocol, ProviderInfo,
 };
 pub use permission::{PermissionAction, PermissionRule, PermissionRules};
-pub use project::Project;
-pub use session::{Session, SessionState};
+pub use project::{Project, StickyNote};
+pub use session::{ModelRef, Session, SessionState};
 
 /// Generates an opaque prefixed identifier (`ses_01H...`).
 #[macro_export]

@@ -1,12 +1,16 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type { InboxEntry } from "../api";
 import { api } from "../api";
 import { notify } from "../toast";
+import { createPresence } from "./effects";
 import { Icon } from "./icons";
 import {
+  activeInboxEntries,
   blockingEntries,
   desktopNotifications,
   disableDesktopNotifications,
+  dismissAllNotifications,
+  dismissInboxEntry,
   enableDesktopNotifications,
   notificationPermission,
   inbox,
@@ -58,9 +62,9 @@ function time(entry: InboxEntry) {
 }
 
 export default function Notifications() {
-  const [dismissed, setDismissed] = createSignal<string[]>([]);
-  const visible = () => inbox().filter((entry) => !dismissed().includes(entry.session.id));
-  const blocking = () => visible().filter((entry) => ["needs_approval", "needs_answer", "failed"].includes(entry.state.state));
+  const [focusIdx, setFocusIdx] = createSignal(0);
+  const visible = () => activeInboxEntries();
+  const blocking = () => blockingEntries();
   const activeEntries = () => visible().filter((entry) => entry.state.state !== "idle");
   const stackEntries = () => (blocking().length > 0 ? blocking() : activeEntries()).slice(0, 3);
   const filtered = () => {
@@ -69,6 +73,8 @@ export default function Notifications() {
     if (notifFilter() === "review") return visible().filter((entry) => entry.state.state === "done");
     return visible();
   };
+  const dismissableCount = () =>
+    visible().filter((entry) => !["needs_approval", "needs_answer", "working"].includes(entry.state.state)).length;
 
   async function allow(entry: InboxEntry) {
     if (!entry.pending) {
@@ -95,71 +101,151 @@ export default function Notifications() {
     }
   }
 
+  async function dismissOne(entry: InboxEntry) {
+    await dismissInboxEntry(entry.session.id);
+    setFocusIdx((i) => Math.max(0, Math.min(i, filtered().length - 2)));
+  }
+
+  async function clearAllInfo() {
+    const count = await dismissAllNotifications();
+    if (count > 0) notify(`Dismissed ${count} notification${count === 1 ? "" : "s"}`, { tone: "info", timeout: 1800 });
+  }
+
   function open(entry: InboxEntry) {
     setNotificationsOpen(false);
     setNotifPanelOpen(false);
     void openSession(entry.session);
   }
 
+  createEffect(() => {
+    if (!notifPanelOpen()) return;
+    setFocusIdx((i) => Math.max(0, Math.min(i, Math.max(0, filtered().length - 1))));
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      const list = filtered();
+      if (!list.length) return;
+      const currentEntry = list[Math.min(focusIdx(), list.length - 1)];
+      if (event.key === "j" || event.key === "ArrowDown") {
+        event.preventDefault();
+        setFocusIdx((i) => (i + 1) % list.length);
+      } else if (event.key === "k" || event.key === "ArrowUp") {
+        event.preventDefault();
+        setFocusIdx((i) => (i - 1 + list.length) % list.length);
+      } else if (event.key === "Enter" && currentEntry) {
+        event.preventDefault();
+        open(currentEntry);
+      } else if (event.key.toLowerCase() === "a" && currentEntry?.pending) {
+        event.preventDefault();
+        void allow(currentEntry);
+      } else if (event.key.toLowerCase() === "d" && currentEntry?.pending) {
+        event.preventDefault();
+        void deny(currentEntry);
+      } else if (event.key.toLowerCase() === "x" && currentEntry && currentEntry.state.state !== "working") {
+        event.preventDefault();
+        void dismissOne(currentEntry);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
+
+  const stackPresence = createPresence(notificationsOpen, 170);
+  const panelPresence = createPresence(notifPanelOpen, 190);
+
   return (
     <>
       <Show when={!notificationsOpen() && blocking().length > 0}>
-        <button class="notification-pill" onClick={() => setNotificationsOpen(true)} aria-label="Open notifications">
+        <button class="notification-pill bell-wave-anchor attention" onClick={() => setNotificationsOpen(true)} aria-label="Open notifications">
           <Icon name="bell" size={14} />
           <span class="notification-pill-count">{blocking().length}</span>
           <span>Needs you</span>
         </button>
       </Show>
 
-      <Show when={notificationsOpen()}>
-        <div class="notification-stack" role="status" aria-live="polite">
+      <Show when={stackPresence.mounted()}>
+        <div class="notification-stack huly-inbox-pop" data-state={stackPresence.phase()} role="status" aria-live="polite">
           <div class="notification-stack-head">
-            <span>Notifications</span>
-            <button class="icon-btn" onClick={() => setNotificationsOpen(false)} aria-label="Hide notifications">
+            <span class="inbox-pop-title">
+              Notifications
+              <Show when={stackEntries().length > 0}>
+                <b>{stackEntries().length}</b>
+              </Show>
+            </span>
+            <Show when={dismissableCount() > 0}>
+              <button class="btn ghost tiny" style={{ "margin-left": "auto", "margin-right": "2px" }} onClick={() => void clearAllInfo()}>
+                Clear info
+              </button>
+            </Show>
+            <button
+              class="icon-btn"
+              style={dismissableCount() === 0 ? { "margin-left": "auto" } : undefined}
+              onClick={() => setNotificationsOpen(false)}
+              aria-label="Hide notifications"
+            >
               <Icon name="x" size={14} />
             </button>
           </div>
-          <Show when={stackEntries().length > 0} fallback={<div class="notification-empty">Nothing here yet.</div>}>
-            <For each={stackEntries()}>
-              {(entry) => {
-                const info = stateInfo(entry);
-                return (
-                  <div class={`notification-card ${info.tone}`}>
-                    <div class="notification-top">
-                      <span class="notification-icon">
-                        <Icon name={info.icon} size={13} />
+          <div class="inbox-pop-list">
+            <Show when={stackEntries().length > 0} fallback={<div class="notification-empty">All clear. Nothing needs your attention.</div>}>
+              <For each={stackEntries()}>
+                {(entry) => {
+                  const info = stateInfo(entry);
+                  return (
+                    <div
+                      class={`inbox-pop-row ${info.tone}`}
+                      onClick={() => !entry.pending && open(entry)}
+                    >
+                      <span class={`notification-icon compact ${info.tone}`}>
+                        <Icon name={info.icon} size={12} />
                       </span>
-                      <span>{info.label}</span>
-                      <span class="space">
-                        {projectName(entry)} · {time(entry)}
-                      </span>
-                    </div>
-                    <div class="notification-title">{entry.session.title || "Untitled chat"}</div>
-                    <div class="notification-copy">{detail(entry)}</div>
-                    <div class="notification-actions">
-                      <Show when={entry.pending}>
-                        <button class="btn primary tiny" onClick={() => void allow(entry)}>Allow</button>
-                        <button class="btn tiny" onClick={() => void deny(entry)}>Deny</button>
+                      <div class="inbox-pop-main">
+                        <div class="inbox-pop-line1">
+                          <span class="inbox-pop-heading">{entry.session.title || "Untitled chat"}</span>
+                          <span class="inbox-pop-meta">
+                            {projectName(entry)} · {time(entry)}
+                          </span>
+                        </div>
+                        <div class="inbox-pop-line2">
+                          <span class="inbox-pop-detail">{info.label} · {detail(entry)}</span>
+                        </div>
+                        <Show when={entry.pending}>
+                          <div class="inbox-pop-pending" onClick={(e) => e.stopPropagation()}>
+                            <button class="btn primary tiny" onClick={() => void allow(entry)}>Allow</button>
+                            <button class="btn tiny" onClick={() => void deny(entry)}>Deny</button>
+                            <button class="btn ghost tiny" onClick={() => open(entry)}>Open</button>
+                          </div>
+                        </Show>
+                      </div>
+                      <Show when={!entry.pending}>
+                        <div class="inbox-pop-actions" onClick={(e) => e.stopPropagation()}>
+                          <Show when={entry.state.state !== "working"}>
+                            <button
+                              class="icon-btn"
+                              title="Dismiss"
+                              aria-label="Dismiss notification"
+                              onClick={() => void dismissOne(entry)}
+                            >
+                              <Icon name="x" size={12} />
+                            </button>
+                          </Show>
+                        </div>
                       </Show>
-                      <button class="btn tiny" onClick={() => open(entry)}>Open</button>
-                      <button class="close" onClick={() => setDismissed((list) => [...list, entry.session.id])}>
-                        Dismiss
-                      </button>
                     </div>
-                  </div>
-                );
-              }}
-            </For>
-          </Show>
+                  );
+                }}
+              </For>
+            </Show>
+          </div>
           <button class="notification-view-all" onClick={() => { setNotifPanelOpen(true); setNotificationsOpen(false); }}>
-            <Icon name="bell" size={13} /> View all ({visible().length})
+            <Icon name="bell" size={12} /> View all ({visible().length})
           </button>
         </div>
       </Show>
 
-      <Show when={notifPanelOpen()}>
-        <div class="menu-scrim" onClick={() => setNotifPanelOpen(false)} />
-        <aside class="notif-panel" aria-label="Notifications">
+      <Show when={panelPresence.mounted()}>
+        <div class="menu-scrim" data-state={panelPresence.phase()} onClick={() => setNotifPanelOpen(false)} />
+        <aside class="notif-panel" data-state={panelPresence.phase()} aria-label="Notifications">
           <div class="notif-panel-head">
             <h3>Notifications</h3>
             <span style={{ "margin-left": "auto", color: "var(--text-tertiary)", "font-size": "10.5px" }}>
@@ -178,6 +264,16 @@ export default function Notifications() {
               )}
             </For>
           </div>
+          <div class="notif-toolbar">
+            <Show when={dismissableCount() > 0}>
+              <button class="btn ghost tiny" onClick={() => void clearAllInfo()}>
+                <Icon name="check" size={11} /> Dismiss all info ({dismissableCount()})
+              </button>
+            </Show>
+            <span class="notif-k-hint">
+              <kbd class="kbd">J</kbd>/<kbd class="kbd">K</kbd> · <kbd class="kbd">X</kbd> dismiss · <kbd class="kbd">↵</kbd> open
+            </span>
+          </div>
           <button
             class="desktop-notify-toggle"
             onClick={() => {
@@ -195,13 +291,17 @@ export default function Notifications() {
             </span>
           </button>
           <div class="notif-list">
-            <Show when={filtered().length > 0} fallback={<p class="notification-empty">Nothing here.</p>}>
+            <Show when={filtered().length > 0} fallback={<p class="notification-empty">Nothing here — inbox clear.</p>}>
               <For each={filtered()}>
-                {(entry) => {
+                {(entry, idx) => {
                   const info = stateInfo(entry);
                   return (
-                    <div class="notif-row">
-                      <span class="notification-icon"><Icon name={info.icon} size={13} /></span>
+                    <div
+                      class="notif-row"
+                      classList={{ "triage-focus": idx() === focusIdx() }}
+                      onMouseEnter={() => setFocusIdx(idx())}
+                    >
+                      <span class={`notification-icon ${info.tone}`}><Icon name={info.icon} size={13} /></span>
                       <div class="notif-row-copy">
                         <div class="notif-row-title">{entry.session.title || "Untitled chat"}</div>
                         <div class="notif-row-meta">
@@ -213,6 +313,11 @@ export default function Notifications() {
                             <button class="btn tiny" onClick={() => void deny(entry)}>Deny</button>
                           </Show>
                           <button class="btn ghost tiny" onClick={() => open(entry)}>Open</button>
+                          <Show when={!entry.pending && entry.state.state !== "working"}>
+                            <button class="btn ghost tiny" onClick={() => void dismissOne(entry)}>
+                              Dismiss
+                            </button>
+                          </Show>
                         </div>
                       </div>
                     </div>

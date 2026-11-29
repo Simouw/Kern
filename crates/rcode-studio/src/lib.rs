@@ -4,9 +4,13 @@
 //! selections and comments into chat attachments. `recrafter` is a read-only
 //! inventory of the project.
 
+pub mod mapper;
 pub mod recrafter;
 
-pub use recrafter::{scan as recrafter_scan, RecrafterReport};
+pub use mapper::{locate_element, SourceMatch};
+pub use recrafter::{
+    detect_compatibility, scan as recrafter_scan, RecrafterReport, StudioCompatibility,
+};
 
 use std::path::{Path, PathBuf};
 
@@ -54,6 +58,9 @@ pub struct Selection {
     pub summary: String,
     #[serde(default)]
     pub time: i64,
+    /// Best-effort mapped source code location in the workspace.
+    #[serde(default)]
+    pub source_hint: Option<SourceMatch>,
 }
 
 #[derive(Clone)]
@@ -337,15 +344,34 @@ pub const INSPECTOR_JS: &str = r##"(() => {
   let selected = null;
   let activeId = null;
   let ui = null;
+  let highlight = null;
+  let badge = null;
   let pins = null;
   let popover = null;
 
-  const outline = (el) => {
-    if (!el) return;
-    el.style.outline = "2px solid #ddb867";
-    el.style.outlineOffset = "-2px";
+  const paintHighlight = (el) => {
+    ensureUi();
+    if (!el || !highlight || !badge) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) { clearHighlight(); return; }
+    highlight.style.display = "block";
+    highlight.style.left = rect.left + "px";
+    highlight.style.top = rect.top + "px";
+    highlight.style.width = rect.width + "px";
+    highlight.style.height = rect.height + "px";
+    const tag = el.tagName.toLowerCase();
+    const cls = Array.from(el.classList).slice(0, 2).map((c) => "." + c).join("");
+    const testId = el.getAttribute("data-testid") || el.getAttribute("data-test");
+    badge.textContent = "<" + tag + (el.id ? "#" + el.id : cls) + ">" + (testId ? " · " + testId : "") + "  " + Math.round(rect.width) + "×" + Math.round(rect.height);
+    const badgeTop = rect.top > 28 ? rect.top - 24 : Math.min(innerHeight - 24, rect.bottom + 6);
+    badge.style.display = "inline-flex";
+    badge.style.left = Math.min(Math.max(6, rect.left), Math.max(6, innerWidth - 240)) + "px";
+    badge.style.top = badgeTop + "px";
   };
-  const clear = (el) => { if (el) { el.style.outline = ""; el.style.outlineOffset = ""; } };
+  const clearHighlight = () => {
+    if (highlight) highlight.style.display = "none";
+    if (badge) badge.style.display = "none";
+  };
   const visible = (el) => {
     const style = getComputedStyle(el);
     return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0;
@@ -424,18 +450,37 @@ pub const INSPECTOR_JS: &str = r##"(() => {
 
   function ensureUi() {
     if (ui) return;
+    const style = document.createElement("style");
+    style.id = "rcode-inspect-style";
+    style.textContent =
+      "#rcode-inspect-highlight{position:fixed;display:none;pointer-events:none;border-radius:8px;border:1.5px solid #e4683b;background:rgba(228,104,59,0.06);box-shadow:0 0 0 1px rgba(255,255,255,0.16),0 0 22px rgba(228,104,59,0.22);transition:left 120ms cubic-bezier(0.22,1,0.36,1),top 120ms cubic-bezier(0.22,1,0.36,1),width 120ms cubic-bezier(0.22,1,0.36,1),height 120ms cubic-bezier(0.22,1,0.36,1);}" +
+      "#rcode-inspect-badge{position:fixed;display:none;pointer-events:none;align-items:center;height:20px;padding:0 8px;border-radius:999px;background:rgba(15,17,22,0.92);border:1px solid rgba(255,255,255,0.14);box-shadow:inset 0 1px 0 rgba(255,255,255,0.1),0 8px 20px rgba(0,0,0,0.45);color:#f3f0ea;font:500 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;backdrop-filter:blur(12px);}" +
+      ".rcode-pin{position:absolute;width:24px;height:24px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);background:linear-gradient(135deg,#e4683b,#c84b24);color:#fff;font:600 11px/1 Inter,system-ui,sans-serif;cursor:pointer;pointer-events:auto;box-shadow:inset 0 1px 0 rgba(255,255,255,0.35),0 6px 18px rgba(228,104,59,0.38);transition:transform 180ms cubic-bezier(0.22,1,0.36,1),box-shadow 180ms ease;}" +
+      ".rcode-pin:hover{transform:translateY(-2px) scale(1.12);box-shadow:inset 0 1px 0 rgba(255,255,255,0.45),0 10px 24px rgba(228,104,59,0.5);}" +
+      "@keyframes rcode-pop-in{from{opacity:0;transform:translateY(6px) scale(0.96);}to{opacity:1;transform:translateY(0) scale(1);}}" +
+      ".rcode-preset{border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.04);color:#c8c5be;border-radius:999px;padding:3px 8px;font:500 10.5px/1.2 Inter,system-ui,sans-serif;cursor:pointer;transition:background 120ms,border-color 120ms,color 120ms;}" +
+      ".rcode-preset:hover{background:rgba(228,104,59,0.16);border-color:rgba(228,104,59,0.45);color:#fff;}";
+    document.head.appendChild(style);
     ui = document.createElement("div");
     ui.id = "rcode-inspect-ui";
     ui.style.cssText = "position:fixed;inset:0;z-index:" + MAX_Z + ";pointer-events:none;";
+    highlight = document.createElement("div");
+    highlight.id = "rcode-inspect-highlight";
+    badge = document.createElement("div");
+    badge.id = "rcode-inspect-badge";
     pins = document.createElement("div");
     pins.id = "rcode-inspect-pins";
     pins.style.cssText = "position:absolute;inset:0;pointer-events:none;";
     popover = document.createElement("div");
     popover.id = "rcode-inspect-popover";
     popover.style.cssText =
-      "position:fixed;display:none;pointer-events:auto;width:280px;max-width:calc(100vw - 24px);" +
-      "background:#16181a;color:#e9e7e2;border:1px solid #3a3d40;border-radius:10px;" +
-      "box-shadow:0 18px 50px rgba(0,0,0,.65);padding:10px;z-index:" + MAX_Z + ";font:12px/1.45 Inter,system-ui,sans-serif;";
+      "position:fixed;display:none;pointer-events:auto;width:304px;max-width:calc(100vw - 24px);" +
+      "background:rgba(14,15,20,0.92);backdrop-filter:blur(22px) saturate(165%);-webkit-backdrop-filter:blur(22px) saturate(165%);" +
+      "color:#f2efe9;border:1px solid rgba(255,255,255,0.14);border-radius:14px;" +
+      "box-shadow:inset 0 1px 0 rgba(255,255,255,0.14),0 22px 54px rgba(0,0,0,0.72),0 0 40px rgba(228,104,59,0.12);" +
+      "padding:12px;z-index:" + MAX_Z + ";font:12px/1.45 Inter,system-ui,sans-serif;animation:rcode-pop-in 180ms cubic-bezier(0.22,1,0.36,1) both;";
+    ui.appendChild(highlight);
+    ui.appendChild(badge);
     ui.appendChild(pins);
     ui.appendChild(popover);
     document.documentElement.appendChild(ui);
@@ -448,15 +493,13 @@ pub const INSPECTOR_JS: &str = r##"(() => {
       if (!annotation.rect) return;
       const pin = document.createElement("button");
       pin.type = "button";
+      pin.className = "rcode-pin";
       pin.textContent = String(index + 1);
       pin.title = annotation.body || "Annotation";
       const x = annotation.rect.x - scrollX;
       const y = annotation.rect.y - scrollY;
-      pin.style.cssText =
-        "position:absolute;left:" + Math.max(4, x - 10) + "px;top:" + Math.max(4, y - 10) + "px;" +
-        "width:22px;height:22px;border-radius:50%;border:1px solid #ddb867;background:#1b1d1f;" +
-        "color:#ddb867;font:600 11px/1 Inter,system-ui,sans-serif;cursor:pointer;pointer-events:auto;" +
-        "box-shadow:0 4px 12px rgba(0,0,0,.5);";
+      pin.style.left = Math.max(4, x - 11) + "px";
+      pin.style.top = Math.max(4, y - 11) + "px";
       pin.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -479,26 +522,82 @@ pub const INSPECTOR_JS: &str = r##"(() => {
     const pageX = rect.x !== undefined ? rect.x - scrollX : 80;
     const pageY = rect.y !== undefined ? rect.y - scrollY : 80;
     popover.innerHTML = "";
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;";
     const label = document.createElement("div");
-    label.textContent = id ? "ANNOTATION" : "NOUVEAU COMMENTAIRE";
-    label.style.cssText = "letter-spacing:.08em;font-size:10px;color:#9a978f;margin-bottom:6px;";
+    label.textContent = id ? "ANNOTATION" : "NOUVELLE NOTE STUDIO";
+    label.style.cssText = "letter-spacing:.08em;font-size:10px;font-weight:600;color:#9d9a92;";
+    const targetChip = document.createElement("span");
+    targetChip.textContent = selection?.element?.tag ? "<" + selection.element.tag + (selection.element.id ? "#" + selection.element.id : "") + ">" : "élément";
+    targetChip.style.cssText = "font:500 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#f3a27a;background:rgba(228,104,59,0.14);border:1px solid rgba(228,104,59,0.28);padding:2px 7px;border-radius:999px;";
+    head.appendChild(label);
+    head.appendChild(targetChip);
+
+    const presets = document.createElement("div");
+    presets.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;";
+    [
+      ["Espacement", "Ajuster les espacements et alignements de cet élément."],
+      ["Contraste", "Améliorer la lisibilité et le contraste du texte."],
+      ["Responsive", "Rendre ce bloc propre sur mobile et petit écran."],
+      ["Micro-motion", "Ajouter une transition fluide au survol/état actif."]
+    ].forEach(([name, promptText]) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "rcode-preset";
+      chip.textContent = name;
+      chip.addEventListener("click", (e) => {
+        e.stopPropagation();
+        area.value = area.value.trim() ? area.value.trim() + " " + promptText : promptText;
+        area.focus();
+      });
+      presets.appendChild(chip);
+    });
+
     const area = document.createElement("textarea");
     area.value = body || "";
-    area.placeholder = "Décrivez la modification…";
+    area.placeholder = "Décrivez le changement (⌘/Ctrl+↵ pour valider)…";
     area.rows = 3;
     area.style.cssText =
-      "width:100%;box-sizing:border-box;resize:vertical;background:#0f1112;color:#e9e7e2;" +
-      "border:1px solid #3a3d40;border-radius:6px;padding:7px;font:inherit;outline:none;";
+      "width:100%;box-sizing:border-box;resize:vertical;background:rgba(7,8,11,0.85);color:#f2efe9;" +
+      "border:1px solid rgba(255,255,255,0.12);border-radius:9px;padding:8px 9px;font:inherit;outline:none;transition:border-color 140ms;";
+    area.addEventListener("focus", () => { area.style.borderColor = "rgba(228,104,59,0.65)"; });
+    area.addEventListener("blur", () => { area.style.borderColor = "rgba(255,255,255,0.12)"; });
+
+    const submit = () => {
+      const value = area.value.trim();
+      if (!value) { area.focus(); return; }
+      parent.postMessage({
+        type: "rcode-comment-save",
+        token,
+        id: activeId,
+        body: value,
+        selection: selected
+      }, "*");
+      closePopover();
+    };
+    area.addEventListener("keydown", (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        submit();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closePopover();
+      }
+    });
+
     const row = document.createElement("div");
-    row.style.cssText = "display:flex;gap:6px;justify-content:flex-end;margin-top:8px;";
+    row.style.cssText = "display:flex;gap:6px;justify-content:flex-end;margin-top:9px;";
     const button = (text, primary) => {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = text;
       b.style.cssText =
-        "border:1px solid " + (primary ? "#ddb867" : "#3a3d40") + ";background:" +
-        (primary ? "#2a2416" : "transparent") + ";color:" + (primary ? "#ddb867" : "#b9b6ae") +
-        ";border-radius:6px;padding:5px 9px;font:inherit;cursor:pointer;";
+        "border:1px solid " + (primary ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.12)") + ";background:" +
+        (primary ? "linear-gradient(135deg,#f18858,#e4683b)" : "rgba(255,255,255,0.04)") + ";color:" + (primary ? "#120c08" : "#c8c5be") +
+        ";font-weight:" + (primary ? "650" : "500") + ";border-radius:8px;padding:5px 11px;font:inherit;cursor:pointer;box-shadow:" +
+        (primary ? "inset 0 1px 0 rgba(255,255,255,0.45),0 4px 14px rgba(228,104,59,0.3)" : "none") + ";";
       return b;
     };
     const cancel = button("Annuler", false);
@@ -516,23 +615,15 @@ pub const INSPECTOR_JS: &str = r##"(() => {
     const save = button(id ? "Enregistrer" : "Ajouter", true);
     save.addEventListener("click", (event) => {
       event.stopPropagation();
-      const value = area.value.trim();
-      if (!value) { area.focus(); return; }
-      parent.postMessage({
-        type: "rcode-comment-save",
-        token,
-        id: activeId,
-        body: value,
-        selection: selected
-      }, "*");
-      closePopover();
+      submit();
     });
     row.appendChild(save);
-    popover.appendChild(label);
+    popover.appendChild(head);
+    popover.appendChild(presets);
     popover.appendChild(area);
     popover.appendChild(row);
-    const maxX = Math.max(10, innerWidth - 290);
-    const maxY = Math.max(10, innerHeight - 190);
+    const maxX = Math.max(10, innerWidth - 318);
+    const maxY = Math.max(10, innerHeight - 230);
     popover.style.left = Math.min(Math.max(10, pageX), maxX) + "px";
     popover.style.top = Math.min(Math.max(10, pageY + 18), maxY) + "px";
     popover.style.display = "block";
@@ -544,9 +635,8 @@ pub const INSPECTOR_JS: &str = r##"(() => {
     if (!el || el === ui || isUi(el)) return;
     const data = describe(el);
     if (!data) return;
-    clear(hovered);
     hovered = el;
-    outline(el);
+    paintHighlight(el);
     const selection = describeSelection(data);
     parent.postMessage({
       type: "rcode-selection",
@@ -586,8 +676,8 @@ pub const INSPECTOR_JS: &str = r##"(() => {
   const move = (event) => {
     if (!enabled || isUi(event.target)) return;
     const el = document.elementFromPoint(event.clientX, event.clientY);
-    if (!el || el === ui) return;
-    if (hovered !== el) { clear(hovered); hovered = el; outline(el); }
+    if (!el || el === ui || isUi(el)) return;
+    if (hovered !== el) { hovered = el; paintHighlight(el); }
   };
   const down = (event) => {
     if (!enabled) return;
@@ -613,7 +703,7 @@ pub const INSPECTOR_JS: &str = r##"(() => {
       document.removeEventListener("pointermove", move, true);
       document.removeEventListener("mousemove", move, true);
       document.removeEventListener("pointerdown", down, true);
-      clear(hovered); hovered = null;
+      clearHighlight(); hovered = null;
       closePopover();
       renderPins();
     }
@@ -631,8 +721,14 @@ pub const INSPECTOR_JS: &str = r##"(() => {
       renderPins();
     }
   });
-  window.addEventListener("resize", () => renderPins());
-  window.addEventListener("scroll", () => renderPins(), { passive: true });
+  window.addEventListener("resize", () => {
+    renderPins();
+    if (enabled && hovered) paintHighlight(hovered);
+  });
+  window.addEventListener("scroll", () => {
+    renderPins();
+    if (enabled && hovered) paintHighlight(hovered);
+  }, { passive: true });
 })();"##;
 
 #[cfg(test)]

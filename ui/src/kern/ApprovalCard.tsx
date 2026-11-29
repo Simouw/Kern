@@ -40,22 +40,24 @@ export default function ApprovalCard(props: {
       <div class="approval-meta">
         in {basename(props.session.directory)} <span>·</span> {props.session.directory}
       </div>
-      <Show when={noteOpen()}>
-        <div class="deny-note">
-          <input
-            placeholder="Tell Kern what to do instead…"
-            value={note()}
-            onInput={(event) => setNote(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && note().trim()) props.onDenyWithNote(note().trim());
-              if (event.key === "Escape") setNoteOpen(false);
-            }}
-          />
-          <button class="btn small" disabled={!note().trim()} onClick={() => props.onDenyWithNote(note().trim())}>
-            Send
-          </button>
+      <div class="rc-collapse" data-open={noteOpen() ? "true" : "false"}>
+        <div class="rc-collapse-inner">
+          <div class="deny-note">
+            <input
+              placeholder="Tell Kern what to do instead…"
+              value={note()}
+              onInput={(event) => setNote(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && note().trim()) props.onDenyWithNote(note().trim());
+                if (event.key === "Escape") setNoteOpen(false);
+              }}
+            />
+            <button class="btn small" disabled={!note().trim()} onClick={() => props.onDenyWithNote(note().trim())}>
+              Send
+            </button>
+          </div>
         </div>
-      </Show>
+      </div>
       <div class="approval-actions">
         <button class="btn primary small" onClick={() => props.onReply(true)}>
           Allow once

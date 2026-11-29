@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use rcode_schema::Session;
 use rcode_studio::{
-    detect_preview_root, preview_response, preview_router, recrafter_scan, PreviewState,
-    RecrafterReport, Selection,
+    detect_preview_root, locate_element, preview_response, preview_router, recrafter_scan,
+    PreviewState, RecrafterReport, Selection,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
@@ -321,6 +321,11 @@ impl StudioManager {
         if selection.summary.is_empty() {
             selection.summary = summarize_selection(&selection);
         }
+        if selection.source_hint.is_none() {
+            if let Some(root) = self.workspace(session_id).await {
+                selection.source_hint = locate_element(&root, &selection);
+            }
+        }
         let mut drafts = self.drafts.write().await;
         let draft = drafts.entry(session_id.to_string()).or_default();
         draft.selection = Some(selection.clone());
@@ -332,9 +337,15 @@ impl StudioManager {
         session_id: &str,
         input: AttachmentInput,
     ) -> Result<Attachment, StudioError> {
+        let workspace = self.workspace(session_id).await;
         let mut drafts = self.drafts.write().await;
         let draft = drafts.entry(session_id.to_string()).or_default();
-        let selection = input.selection.clone().or_else(|| draft.selection.clone());
+        let mut selection = input.selection.clone().or_else(|| draft.selection.clone());
+        if let (Some(sel), Some(root)) = (selection.as_mut(), workspace.as_ref()) {
+            if sel.source_hint.is_none() {
+                sel.source_hint = locate_element(root, sel);
+            }
+        }
         let kind = input.kind.unwrap_or_else(|| "comment".into());
         let title = input
             .title
@@ -701,6 +712,12 @@ fn render_attachments(attachments: &[Attachment]) -> String {
             }
             if !selection.viewport.is_null() {
                 out.push_str(&format!("   viewport: {}\n", selection.viewport));
+            }
+            if let Some(hint) = &selection.source_hint {
+                out.push_str(&format!(
+                    "   source: {}:{} ({})\n",
+                    hint.path, hint.line, hint.reason
+                ));
             }
         }
         if !attachment.body.is_empty() {

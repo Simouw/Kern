@@ -2,14 +2,17 @@ import { For, Show, createSignal } from "solid-js";
 import { basename } from "../lib";
 import ApprovalCard from "./ApprovalCard";
 import Composer from "./Composer";
+import { createPresence } from "./effects";
 import { BrandIcon, BRAND_COLORS, Icon } from "./icons";
 import { StatusAvatar } from "./StatusAvatar";
 import Timeline from "./Timeline";
+import StudioPanel from "../components/StudioPanel";
 import { ChatGroups, SortSwitch } from "./Sidebar";
 import {
   blockingEntries,
   branchSession,
   busy,
+  closeStudio,
   closeTab,
   current,
   currentModel,
@@ -20,6 +23,7 @@ import {
   openStudio,
   projectSessions,
   projectTabs,
+  refreshStudioAttachments,
   setFullAccessConfirm,
   setInfoOpen,
   setMissionsOpen,
@@ -29,7 +33,9 @@ import {
   setOnboarding,
   setProjectPickerOpen,
   spaceId,
+  studioCompat,
   studioOpen,
+  t,
   view,
   permission,
   reply,
@@ -39,12 +45,38 @@ import {
 
 export default function ChatStage() {
   const [moreOpen, setMoreOpen] = createSignal(false);
+  const [studioChatVisible, setStudioChatVisible] = createSignal(true);
+  const [studioRatio, setStudioRatio] = createSignal(64);
+  const [resizingSplit, setResizingSplit] = createSignal(false);
+  const morePresence = createPresence(moreOpen, 150);
   const session = () => current();
   const tabs = () => projectTabs(spaceId());
 
   const openGitForSession = () => {
     if (session()) openGit(session()!.directory);
   };
+
+  function startSplitDrag(event: MouseEvent) {
+    event.preventDefault();
+    const container = (event.currentTarget as HTMLElement).parentElement;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    setResizingSplit(true);
+    document.body.classList.add("resizing-dock");
+    const onMove = (moveEvent: MouseEvent) => {
+      if (rect.width <= 0) return;
+      const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+      setStudioRatio(Math.max(42, Math.min(76, Math.round(pct))));
+    };
+    const onUp = () => {
+      setResizingSplit(false);
+      document.body.classList.remove("resizing-dock");
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
 
   return (
     <>
@@ -57,6 +89,7 @@ export default function ChatStage() {
                 classList={{ active: tab.id === session()?.id }}
                 role="tab"
                 aria-selected={tab.id === session()?.id}
+                data-ctx-thread={tab.id}
                 onClick={() => void openSession(tab)}
               >
                 <StatusAvatar session={tab} size={20} compact />
@@ -98,13 +131,14 @@ export default function ChatStage() {
         </div>
         <div class="header-actions">
           <button
-            class="icon-btn bell"
+            class="icon-btn bell bell-wave-anchor"
+            classList={{ attention: blockingEntries().length > 0 }}
             aria-label={`Notifications${blockingEntries().length ? `, ${blockingEntries().length} need you` : ""}`}
             onClick={() => setNotificationsOpen((value) => !value)}
           >
             <Icon name="bell" size={17} />
             <Show when={blockingEntries().length > 0}>
-              <span class="dot-badge" />
+              <span class="huly-marker-count">{blockingEntries().length}</span>
             </Show>
           </button>
           <Show when={window.innerWidth > 819}>
@@ -112,8 +146,8 @@ export default function ChatStage() {
               class="icon-btn"
               classList={{ active: studioOpen() }}
               aria-label="Studio"
-              title="Studio"
-              onClick={() => openStudio()}
+              title={studioCompat()?.compatible ? `Studio (${studioCompat()!.frameworks.join(", ") || "web"} ready)` : "Studio"}
+              onClick={() => (studioOpen() ? closeStudio() : openStudio())}
             >
               <Icon name="columns" size={18} />
             </button>
@@ -138,7 +172,7 @@ export default function ChatStage() {
             <button class="icon-btn" aria-label="New chat" title="New chat" onClick={() => setProjectPickerOpen(true)}>
               <Icon name="plus" size={18} />
             </button>
-            <button class="icon-btn" aria-label="Settings" title="Settings" onClick={() => openSettings("general")}>
+            <button class="icon-btn" aria-label="Settings" title="Settings" onClick={() => openSettings("appearance")}>
               <Icon name="settings" size={18} />
             </button>
           </Show>
@@ -158,37 +192,97 @@ export default function ChatStage() {
           </div>
         </Show>
         <Show
-          when={timeline().length > 0}
+          when={studioOpen() && window.innerWidth > 819}
           fallback={
-            <div class="empty-stage">
-              <div class="empty-stage-composer">
-                <Composer />
-              </div>
-            </div>
+            <Show
+              when={timeline().length > 0}
+              fallback={
+                <div class="empty-stage">
+                  <div class="empty-stage-composer">
+                    <Composer />
+                  </div>
+                </div>
+              }
+            >
+              <Timeline
+                items={timeline()}
+                busy={busy()}
+                onOpenGit={openGitForSession}
+              />
+              <Show when={permission()}>
+                {(request) => (
+                  <ApprovalCard
+                    request={request()}
+                    session={session()!}
+                    onReply={(allow) => void reply(allow)}
+                    onDenyWithNote={(note) => void denyWithNote(note)}
+                  />
+                )}
+              </Show>
+              <Composer />
+            </Show>
           }
         >
-          <Timeline
-            items={timeline()}
-            busy={busy()}
-            onOpenGit={openGitForSession}
-          />
-          <Show when={permission()}>
-            {(request) => (
-              <ApprovalCard
-                request={request()}
+          <div class="onlook-split" classList={{ resizing: resizingSplit() }}>
+            <section
+              class="onlook-preview-pane"
+              style={studioChatVisible() ? { width: `${studioRatio()}%` } : { width: "100%" }}
+            >
+              <StudioPanel
+                t={t}
                 session={session()!}
-                onReply={(allow) => void reply(allow)}
-                onDenyWithNote={(note) => void denyWithNote(note)}
+                focus={!studioChatVisible()}
+                chatVisible={studioChatVisible()}
+                onToggleFocus={() => setStudioChatVisible((v) => !v)}
+                onToggleChat={() => setStudioChatVisible((v) => !v)}
+                onClose={closeStudio}
+                onAttachmentsChanged={() => void refreshStudioAttachments()}
               />
-            )}
-          </Show>
-          <Composer />
+            </section>
+            <Show when={studioChatVisible()}>
+              <div
+                class="onlook-resizer"
+                role="separator"
+                aria-orientation="vertical"
+                onMouseDown={startSplitDrag}
+              />
+              <section class="onlook-chat-pane">
+                <Show
+                  when={timeline().length > 0}
+                  fallback={
+                    <div class="empty-stage">
+                      <div class="empty-stage-composer">
+                        <Composer />
+                      </div>
+                    </div>
+                  }
+                >
+                  <Timeline
+                    items={timeline()}
+                    busy={busy()}
+                    onOpenGit={openGitForSession}
+                  />
+                  <Show when={permission()}>
+                    {(request) => (
+                      <ApprovalCard
+                        request={request()}
+                        session={session()!}
+                        onReply={(allow) => void reply(allow)}
+                        onDenyWithNote={(note) => void denyWithNote(note)}
+                      />
+                    )}
+                  </Show>
+                  <Composer />
+                </Show>
+              </section>
+            </Show>
+          </div>
         </Show>
       </Show>
 
-      <Show when={moreOpen()}>
-        <div class="menu-scrim" onClick={() => setMoreOpen(false)} />
-        <div class="menu-popover tool-menu" role="menu" aria-label="More">
+      <Show when={morePresence.mounted()}>
+        <div class="menu-scrim" data-state={morePresence.phase()} onClick={() => setMoreOpen(false)} />
+        <div class="menu-popover tool-menu" data-state={morePresence.phase()} role="menu" aria-label="More">
           <div class="menu-head">More</div>
           <button class="menu-row" onClick={() => { setMoreOpen(false); setFullAccessConfirm(true); }}>
             <Icon name="shield" size={16} />
@@ -227,9 +321,9 @@ function ChatListStage() {
       <div class="chat-list-inner">
         <div class="chat-list-hero">
           <h1>Pick up where you left off.</h1>
-          <p>{projectSessions(spaceId()).length} chats in this project. Everything stays local.</p>
+          <p>{projectSessions(spaceId()).length} threads in this Space.</p>
         </div>
-        <ChatGroups onMenu={() => undefined} />
+        <ChatGroups />
       </div>
     </div>
   );

@@ -15,11 +15,14 @@ pub mod lsp;
 pub mod mcp_oauth;
 pub mod mission;
 pub mod models;
+pub mod re_api;
+pub mod re_tools;
 pub mod snapshot;
 pub mod studio;
 pub mod studio_tools;
 pub mod subagent;
 pub mod terminal;
+pub mod workspace_api;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -45,6 +48,7 @@ use tokio_util::sync::CancellationToken;
 use tower_http::services::ServeDir;
 
 pub use models::{load_catalog, refresh_catalog, CatalogModelFactory};
+pub use rcode_re::ReManager;
 pub use studio::{StartStudio, StudioError, StudioInfo, StudioManager};
 
 /// A sensitive action waiting for the UI's answer.
@@ -94,6 +98,7 @@ pub struct AppState {
     pub credentials: Option<Arc<CredentialManager>>,
     pub config: Arc<RwLock<rcode_schema::Config>>,
     pub studio: Arc<StudioManager>,
+    pub re: Arc<ReManager>,
     pub mission_root: PathBuf,
     pub mcp_oauth: Arc<tokio::sync::Mutex<HashMap<String, serde_json::Value>>>,
     pub lsp: Arc<lsp::LspManager>,
@@ -117,6 +122,9 @@ impl AppState {
             config: Arc::new(RwLock::new(rcode_schema::Config::default())),
             studio: Arc::new(StudioManager::new(
                 rcode_core::Paths::discover().workspaces(),
+            )),
+            re: Arc::new(ReManager::new(
+                rcode_core::Paths::discover().workspaces().join("re"),
             )),
             mission_root: rcode_core::Paths::discover().workspaces().join("missions"),
             mcp_oauth: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
@@ -166,6 +174,16 @@ impl AppState {
         self.studio = studio;
         self
     }
+
+    pub fn with_re(mut self, re: ReManager) -> Self {
+        self.re = Arc::new(re);
+        self
+    }
+
+    pub fn with_re_arc(mut self, re: Arc<ReManager>) -> Self {
+        self.re = re;
+        self
+    }
 }
 
 /// Generates a 256-bit process/session token.
@@ -181,6 +199,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/project",
             get(api::list_projects).post(api::create_project),
+        )
+        .route(
+            "/api/project/{id}",
+            axum::routing::patch(api::update_project),
         )
         .route(
             "/api/session",
@@ -209,11 +231,24 @@ pub fn router(state: AppState) -> Router {
         .route("/api/session/{id}/event-cursor", get(api::event_cursor))
         .route("/api/session/{id}/state", get(api::session_state))
         .route("/api/inbox", get(api::list_inbox))
+        .route("/api/inbox/dismiss-all", post(api::dismiss_all_inbox))
         .route("/api/search", get(api::search))
         .route("/api/session/{id}/read", post(api::mark_session_read))
+        .route("/api/session/{id}/dismiss", post(api::dismiss_session))
         .route(
             "/api/session/{id}/reviewed",
             post(api::mark_session_reviewed),
+        )
+        .route("/api/workspace/files", get(workspace_api::list_files))
+        .route("/api/workspace/file", get(workspace_api::read_file))
+        .route("/api/system/open-url", post(workspace_api::open_url))
+        .route(
+            "/api/sticky",
+            get(workspace_api::list_stickies).post(workspace_api::create_sticky),
+        )
+        .route(
+            "/api/sticky/{id}",
+            axum::routing::patch(workspace_api::update_sticky).delete(workspace_api::delete_sticky),
         )
         .route("/api/session/{id}/queue", get(api::list_queue))
         .route(
@@ -348,6 +383,51 @@ pub fn router(state: AppState) -> Router {
             delete(api::studio_delete_attachment).patch(api::studio_update_attachment),
         )
         .route("/api/studio/{id}/recrafter", get(api::studio_recrafter))
+        .route(
+            "/api/studio/{id}/compatibility",
+            get(api::studio_compatibility),
+        )
+        .route("/api/re/overview", get(re_api::overview))
+        .route("/api/re/mode", post(re_api::set_mode))
+        .route("/api/re/open", post(re_api::open_target))
+        .route("/api/re/target/{id}/select", post(re_api::select_target))
+        .route("/api/re/target/{id}", delete(re_api::close_target))
+        .route("/api/re/target/{id}/triage", get(re_api::triage))
+        .route("/api/re/target/{id}/functions", get(re_api::functions))
+        .route("/api/re/target/{id}/disasm", get(re_api::disasm))
+        .route("/api/re/target/{id}/pseudocode", get(re_api::pseudocode))
+        .route("/api/re/target/{id}/xrefs", get(re_api::xrefs))
+        .route("/api/re/target/{id}/call-path", get(re_api::call_path))
+        .route("/api/re/target/{id}/strings", get(re_api::strings))
+        .route("/api/re/target/{id}/binary", get(re_api::binary_info))
+        .route("/api/re/target/{id}/js", get(re_api::js_analyze))
+        .route("/api/re/target/{id}/js/source", get(re_api::js_source))
+        .route("/api/re/target/{id}/js/trace", post(re_api::js_trace))
+        .route("/api/re/target/{id}/archive", get(re_api::archive_list))
+        .route(
+            "/api/re/target/{id}/archive/entry",
+            get(re_api::archive_read),
+        )
+        .route("/api/re/target/{id}/format", get(re_api::format_details))
+        .route("/api/re/target/{id}/sqlite/rows", get(re_api::sqlite_rows))
+        .route(
+            "/api/re/target/{id}/annotate",
+            get(re_api::get_annotations).post(re_api::annotate),
+        )
+        .route(
+            "/api/re/target/{id}/host-engine",
+            post(re_api::run_host_engine),
+        )
+        .route("/api/re/compare", post(re_api::compare))
+        .route("/api/re/web-study", post(re_api::web_study))
+        .route("/api/re/studies", get(re_api::list_studies))
+        .route("/api/re/evidence", get(re_api::list_evidence))
+        .route(
+            "/api/re/unknowns",
+            get(re_api::list_unknowns).post(re_api::create_unknown),
+        )
+        .route("/api/re/unknowns/{id}", post(re_api::update_unknown))
+        .route("/api/re/rebuild-plan", get(re_api::rebuild_plan))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
 

@@ -121,12 +121,14 @@ export default function TerminalWindow(props: { session: Session }) {
   return (
     <div class="terminal-shell" role="dialog" aria-modal="true" aria-label="Terminal">
       <header class="terminal-head">
-        <span class="terminal-dot" />
+        <span class="terminal-head-icon" aria-hidden="true">
+          <Icon name="terminal" size={14} />
+        </span>
         <div class="terminal-copy">
           <b>Terminal</b>
-          <span>{props.session.title || "Untitled chat"} · {props.session.directory}</span>
+          <span>{props.session.title || "Untitled thread"} · {props.session.directory}</span>
         </div>
-        <span class="micro faint">shell</span>
+        <span class="rc-meta-chip">shell</span>
         <button class="icon-btn" onClick={() => setTerminalOpen(false)} aria-label="Close terminal">
           <Icon name="x" size={16} />
         </button>

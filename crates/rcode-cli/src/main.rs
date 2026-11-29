@@ -15,7 +15,8 @@ use rcode_mcp::tool_definitions;
 use rcode_provider::Catalog;
 use rcode_schema::{Message, MessageId, Part, PartData, PartId, Role, Session};
 use rcode_server::{
-    bind, generate_token, refresh_catalog, serve, AppState, CatalogModelFactory, StudioManager,
+    bind, generate_token, refresh_catalog, serve, AppState, CatalogModelFactory, ReManager,
+    StudioManager,
 };
 use rcode_storage::import::{self, ImportOptions};
 use rcode_storage::Store;
@@ -187,6 +188,7 @@ async fn engine(
     credentials: Option<Arc<CredentialManager>>,
     config: rcode_schema::Config,
     studio: Option<Arc<StudioManager>>,
+    re: Option<Arc<ReManager>>,
 ) -> Result<(Arc<AgentEngine>, Arc<std::sync::RwLock<Catalog>>)> {
     let catalog = Arc::new(std::sync::RwLock::new(Catalog::embedded()));
     if let Ok(mut guard) = catalog.write() {
@@ -230,6 +232,9 @@ async fn engine(
         rcode_server::studio_tools::register(&mut tools, studio.clone());
         rcode_server::git_tools::register(&mut tools);
     }
+    if let Some(re) = &re {
+        rcode_server::re_tools::register(&mut tools, re.clone());
+    }
     Ok((
         Arc::new(AgentEngine::new(
             store,
@@ -257,11 +262,13 @@ async fn cmd_serve(
         );
     }
     let studio = Arc::new(StudioManager::new(paths.workspaces()));
+    let re = Arc::new(ReManager::new(paths.workspaces().join("re")));
     let (engine, catalog) = engine(
         store.clone(),
         credentials.clone(),
         config.clone(),
         Some(studio.clone()),
+        Some(re.clone()),
     )
     .await?;
     if let Ok(mut guard) = catalog.write() {
@@ -275,6 +282,7 @@ async fn cmd_serve(
     let mut state = AppState::new(store.clone(), engine, token.clone())
         .with_catalog_arc(catalog)
         .with_config(config.clone())
+        .with_re_arc(re)
         .with_credentials(credentials.clone().unwrap_or_else(|| {
             Arc::new(CredentialManager::new(
                 store.clone(),
@@ -356,7 +364,8 @@ async fn cmd_run(
     simulate_user_message(&store, &session, &args.prompt.join(" "))?;
 
     let never_ask = config.never_ask_permissions;
-    let (engine, _catalog) = engine(store.clone(), credentials, config, None).await?;
+    let re = Arc::new(ReManager::new(directory.join(".kern/re")));
+    let (engine, _catalog) = engine(store.clone(), credentials, config, None, Some(re)).await?;
     let mut options = RunOptions::new(session.id.clone());
     options.never_ask = never_ask;
     options.agent = Some(args.agent);

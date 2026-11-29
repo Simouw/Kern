@@ -102,23 +102,35 @@ export const BRAND_COLORS: Record<string, string> = {
   ollama: "#f5f5f7",
 };
 
-export function KernMark(props: { size?: number }) {
-  const size = props.size ?? 30;
+export function KernMark(props: {
+  size?: number;
+  working?: boolean;
+  live?: boolean;
+  forceHover?: boolean;
+}) {
+  const size = () => props.size ?? 30;
+  const flight = () => (props.working && props.live !== false ? "flying" : "perched");
   return (
-    <span class="kern-mark" style={{ width: `${size}px`, height: `${size}px` }} aria-hidden="true">
-      <svg
-        viewBox="0 0 24 24"
-        width={Math.round(size * 0.62)}
-        height={Math.round(size * 0.62)}
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.1"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M8 4.5v5.2M8 14.3v5.2M8 12l6.8-7.5M8 12l6.8 7.5" />
-        <path d="M4.8 15.2 11.2 8.8" stroke="rgba(8,9,11,.95)" stroke-width="2.8" />
-      </svg>
-    </span>
+    <svg
+      class={`kern-mark-svg ${props.forceHover ? "force-hover" : ""}`}
+      width={size()}
+      height={size()}
+      viewBox="0 0 36 36"
+      fill="none"
+      aria-hidden="true"
+      data-kern-flight={flight()}
+      style={{ "flex-shrink": 0, display: "block" }}
+    >
+      <g class="kern-mark-group">
+        <path
+          d="M8.7 7H13V29H8.7C8.04 29 7.5 28.46 7.5 27.8V8.2C7.5 7.54 8.04 7 8.7 7Z"
+          fill="var(--ember-fill, #E4683B)"
+        />
+        <path
+          d="M22 7H27.6C28.35 7 28.76 7.87 28.29 8.45L20.4 18L28.29 27.55C28.76 28.13 28.35 29 27.6 29H22L15.1 19.65C14.7 19.1 14.7 16.9 15.1 16.35Z"
+          fill="var(--ember-fill, #E4683B)"
+        />
+      </g>
+    </svg>
   );
 }

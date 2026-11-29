@@ -26,6 +26,7 @@ export type SessionState = {
   lastOutcome?: string | null;
   unread: boolean;
   reviewedAt?: number | null;
+  dismissedAt?: number | null;
   updated: number;
 };
 
@@ -33,7 +34,13 @@ export type SearchHit = { session: Session; snippet: string };
 
 export type InboxEntry = {
   session: Session;
-  project?: { id: string; name?: string | null; worktree: string } | null;
+  project?: {
+    id: string;
+    name?: string | null;
+    worktree: string;
+    icon?: string | null;
+    iconColor?: string | null;
+  } | null;
   state: SessionState;
   pending?: { id: string; sessionID: string; permission: string; pattern: string; title: string } | null;
   queued: number;
@@ -55,6 +62,11 @@ export type Project = {
   worktree: string;
   name?: string | null;
   vcs?: string | null;
+  iconColor?: string | null;
+  icon?: string | null;
+  instructions?: string | null;
+  defaultModel?: ModelRef | null;
+  defaultAgent?: string | null;
   timeUpdated: number;
   timeActive: number;
 };
@@ -175,6 +187,21 @@ export const api = {
   projects: () => request<Project[]>("/api/project"),
   createProject: (directory: string) =>
     request<Project>("/api/project", { method: "POST", body: JSON.stringify({ directory }) }),
+  updateProject: (
+    id: string,
+    body: {
+      name?: string;
+      iconColor?: string;
+      icon?: string;
+      instructions?: string;
+      defaultModel?: string;
+      defaultAgent?: string;
+    },
+  ) =>
+    request<Project>(`/api/project/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   sessions: (projectId?: string, options?: { archived?: boolean; limit?: number }) => {
     const params = new URLSearchParams();
     if (projectId) params.set("projectID", projectId);
@@ -309,6 +336,103 @@ export const api = {
       go?: { rolling: Meter; weekly: Meter; monthly: Meter };
       budgets?: unknown[];
     }>("/api/usage"),
+  dismissSession: (id: string) =>
+    request<SessionState>(`/api/session/${id}/dismiss`, { method: "POST" }),
+  openUrl: (url: string) =>
+    request<{ opened: boolean; url: string }>("/api/system/open-url", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
+  dismissAllInbox: () =>
+    request<{ dismissed: number }>("/api/inbox/dismiss-all", { method: "POST" }),
+  workspaceFiles: (query: {
+    sessionId?: string;
+    directory?: string;
+    q?: string;
+    limit?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (query.sessionId) params.set("sessionId", query.sessionId);
+    if (query.directory) params.set("directory", query.directory);
+    if (query.q) params.set("q", query.q);
+    if (query.limit) params.set("limit", String(query.limit));
+    return request<{ files: WorkspaceFileEntry[] }>(`/api/workspace/files?${params.toString()}`);
+  },
+  workspaceFile: (query: {
+    sessionId?: string;
+    directory?: string;
+    path: string;
+    line?: number;
+    maxLines?: number;
+  }) => {
+    const params = new URLSearchParams({ path: query.path });
+    if (query.sessionId) params.set("sessionId", query.sessionId);
+    if (query.directory) params.set("directory", query.directory);
+    if (query.line) params.set("line", String(query.line));
+    if (query.maxLines) params.set("maxLines", String(query.maxLines));
+    return request<WorkspaceFileContent>(`/api/workspace/file?${params.toString()}`);
+  },
+  stickies: (projectId?: string) => {
+    const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return request<StickyNote[]>(`/api/sticky${suffix}`);
+  },
+  createSticky: (body: {
+    projectId: string;
+    title: string;
+    body: string;
+    color?: string;
+    pinned?: boolean;
+  }) =>
+    request<StickyNote>("/api/sticky", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateSticky: (
+    id: string,
+    body: { title?: string; body?: string; color?: string; pinned?: boolean },
+  ) =>
+    request<StickyNote>(`/api/sticky/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteSticky: (id: string) =>
+    request<{ deleted: boolean }>(`/api/sticky/${id}`, { method: "DELETE" }),
+};
+
+export type WorkspaceFileEntry = {
+  path: string;
+  name: string;
+  ext: string;
+  size: number;
+};
+
+export type WorkspaceFileContent = {
+  path: string;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  truncated: boolean;
+  binary: boolean;
+  size: number;
+  content: string;
+};
+
+export type StickyNote = {
+  id: string;
+  projectId: string;
+  title: string;
+  body: string;
+  color: string;
+  pinned: boolean;
+  timeCreated: number;
+  timeUpdated: number;
+};
+
+export type SourceMatch = {
+  path: string;
+  line: number;
+  score: number;
+  reason: string;
 };
 
 export type Meter = { status: string; percent: number; resetsAt: string };
@@ -334,6 +458,7 @@ export type Selection = {
   rect?: unknown;
   summary?: string;
   time?: number;
+  sourceHint?: SourceMatch | null;
 };
 
 export type StudioAttachment = {
@@ -365,6 +490,16 @@ export type RecrafterReport = {
   hasTauri: boolean;
   notes: string[];
   timeCreated: number;
+};
+
+export type StudioCompatibility = {
+  compatible: boolean;
+  hasStaticPreview: boolean;
+  frameworks: string[];
+  devCommand?: string | null;
+  defaultPort?: number | null;
+  previewRoot: string;
+  reason: string;
 };
 
 export type StudioInfo = {
@@ -430,6 +565,8 @@ export const studioApi = {
     ),
   recrafter: (sessionId: string) =>
     request<RecrafterReport>(`/api/studio/${sessionId}/recrafter`),
+  compatibility: (sessionId: string) =>
+    request<StudioCompatibility>(`/api/studio/${sessionId}/compatibility`),
 };
 
 export type AuthCredential = {
@@ -904,4 +1041,278 @@ export type PluginInfo = {
 
 export const pluginApi = {
   list: () => request<PluginInfo[]>("/api/plugin"),
+};
+
+export type ReMode = "clean_room" | "deep";
+
+export type ReTargetStats = {
+  functions: number;
+  strings: number;
+  imports: number;
+  exports: number;
+  modules: number;
+  endpoints: number;
+  ipcChannels: number;
+  archiveEntries: number;
+  tables: number;
+  requests: number;
+};
+
+export type ReTargetSummary = {
+  id: string;
+  name: string;
+  path: string;
+  sha256: string;
+  size: number;
+  kind: string;
+  format: string;
+  arch?: string | null;
+  bits: number;
+  entry?: string | null;
+  summary: string;
+  languages: string[];
+  stats: ReTargetStats;
+  mitigations: Record<string, unknown> | null;
+  notes: string[];
+  openedAt: number;
+};
+
+export type ReEngineInfo = {
+  id: string;
+  name: string;
+  category: string;
+  available: boolean;
+  path?: string | null;
+  version?: string | null;
+  note: string;
+};
+
+export type ReWebStudySummary = {
+  id: string;
+  url: string;
+  title: string;
+  framework: string[];
+  scriptsCount: number;
+  endpointsCount: number;
+  screenshotPath?: string | null;
+  createdAt: number;
+};
+
+export type ReOverview = {
+  mode: ReMode;
+  workspace: string;
+  activeTargetId: string | null;
+  targets: ReTargetSummary[];
+  engines: ReEngineInfo[];
+  evidenceCount: number;
+  openUnknowns: number;
+  unknownsTotal: number;
+  studies: ReWebStudySummary[];
+};
+
+export type ReStudyReport = {
+  id: string;
+  url: string;
+  finalUrl: string;
+  status: number;
+  title: string;
+  description?: string | null;
+  mode: ReMode;
+  frameworks: string[];
+  stylesheets: string[];
+  scriptUrls: string[];
+  endpoints: Record<string, unknown>[];
+  routes: Record<string, unknown>[];
+  apiOperations: Record<string, unknown>[];
+  domHeadings: string[];
+  colorsDetected: string[];
+  fontsDetected: string[];
+  screenshotPath?: string | null;
+  screenshotBase64?: string | null;
+  expectations: Record<string, unknown>[];
+  notes: string[];
+  createdAt: number;
+};
+
+export type ReUnknown = {
+  id: string;
+  revision: number;
+  question: string;
+  severity: "low" | "medium" | "high" | "critical" | string;
+  domain: string;
+  status: "open" | "investigating" | "blocked" | "contradicted" | "resolved" | string;
+  probes: string[];
+  evidence_for: string[];
+  evidence_against: string[];
+  resolution?: string | null;
+};
+
+export type ReEvidenceSummary = {
+  evidence_id: string;
+  operation: string;
+  summary: string;
+  confidence: string;
+  verified: boolean;
+  carries_target_content: boolean;
+  subject: { kind: string; sha256?: string; name?: string };
+  result?: Record<string, unknown>;
+};
+
+export const reApi = {
+  overview: () => request<ReOverview>("/api/re/overview"),
+  setMode: (mode: ReMode) =>
+    request<{ mode: ReMode }>("/api/re/mode", {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    }),
+  openTarget: (path: string, sessionId?: string) =>
+    request<{ target: ReTargetSummary }>("/api/re/open", {
+      method: "POST",
+      body: JSON.stringify({ path, sessionId }),
+    }),
+  selectTarget: (id: string) =>
+    request<{ target: ReTargetSummary }>(`/api/re/target/${encodeURIComponent(id)}/select`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  closeTarget: (id: string) =>
+    request<{ closed: boolean }>(`/api/re/target/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  triage: (id: string) => request<Record<string, unknown>>(`/api/re/target/${encodeURIComponent(id)}/triage`),
+  functions: (id: string, q = "", offset = 0, limit = 150) =>
+    request<{
+      total: number;
+      functions: {
+        entry: string;
+        name: string;
+        originalName: string;
+        renamed: boolean;
+        nameSource: string;
+        discoveredBy: string;
+        size: number;
+        blocks: number;
+        insns: number;
+        calls: number;
+        callers: number;
+        returns: boolean;
+        thunkOf?: string | null;
+      }[];
+    }>(`/api/re/target/${encodeURIComponent(id)}/functions?q=${encodeURIComponent(q)}&offset=${offset}&limit=${limit}`),
+  disasm: (id: string, fn: string) =>
+    request<{
+      entry: string;
+      name: string;
+      originalName: string;
+      instructions: { address: string; len: number; mnemonic: string; operands: string; text: string; refs: string[] }[];
+    }>(`/api/re/target/${encodeURIComponent(id)}/disasm?fn=${encodeURIComponent(fn)}`),
+  pseudocode: (id: string, fn: string) =>
+    request<{
+      entry: string;
+      name: string;
+      originalName: string;
+      comment?: string | null;
+      signature: string;
+      pseudocode: string;
+      calls: string[];
+      strings: string[];
+      gotos: number;
+      asmFallbacks: number;
+      structured: boolean;
+      summary: string;
+      dossier: Record<string, unknown>;
+    }>(`/api/re/target/${encodeURIComponent(id)}/pseudocode?fn=${encodeURIComponent(fn)}`),
+  xrefs: (id: string, target: string) =>
+    request<Record<string, unknown>>(
+      `/api/re/target/${encodeURIComponent(id)}/xrefs?target=${encodeURIComponent(target)}`,
+    ),
+  callPath: (id: string, from: string, to: string) =>
+    request<Record<string, unknown>>(
+      `/api/re/target/${encodeURIComponent(id)}/call-path?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    ),
+  strings: (id: string, q = "", offset = 0, limit = 150) =>
+    request<{
+      total: number;
+      strings: { addr: string; section?: string; encoding?: string; text: string }[];
+    }>(`/api/re/target/${encodeURIComponent(id)}/strings?q=${encodeURIComponent(q)}&offset=${offset}&limit=${limit}`),
+  binary: (id: string) => request<Record<string, unknown>>(`/api/re/target/${encodeURIComponent(id)}/binary`),
+  jsOverview: (id: string) => request<Record<string, unknown>>(`/api/re/target/${encodeURIComponent(id)}/js`),
+  jsSource: (id: string, path: string, offset = 0, limit = 300) =>
+    request<{
+      path: string;
+      sourceKind: string;
+      startLine: number;
+      endLine: number;
+      totalLines: number;
+      truncated: boolean;
+      content: string;
+    }>(
+      `/api/re/target/${encodeURIComponent(id)}/js/source?path=${encodeURIComponent(path)}&offset=${offset}&limit=${limit}`,
+    ),
+  jsTrace: (id: string, query: string, seedKind = "any", direction = "both") =>
+    request<Record<string, unknown>>(`/api/re/target/${encodeURIComponent(id)}/js/trace`, {
+      method: "POST",
+      body: JSON.stringify({ seedKind, query, direction }),
+    }),
+  archiveList: (id: string, q = "", offset = 0, limit = 200) =>
+    request<{
+      total: number;
+      entries: { path: string; kind: string; size: number; compression?: string }[];
+    }>(`/api/re/target/${encodeURIComponent(id)}/archive?q=${encodeURIComponent(q)}&offset=${offset}&limit=${limit}`),
+  archiveEntry: (id: string, path: string) =>
+    request<{ path: string; bytes: number; isText: boolean; content: string }>(
+      `/api/re/target/${encodeURIComponent(id)}/archive/entry?path=${encodeURIComponent(path)}`,
+    ),
+  formatDetail: (id: string) => request<Record<string, unknown>>(`/api/re/target/${encodeURIComponent(id)}/format`),
+  sqliteRows: (id: string, table: string, offset = 0, limit = 50) =>
+    request<Record<string, unknown>>(
+      `/api/re/target/${encodeURIComponent(id)}/sqlite/rows?table=${encodeURIComponent(table)}&offset=${offset}&limit=${limit}`,
+    ),
+  annotate: (id: string, body: { key: string; name?: string; comment?: string; bookmark?: boolean }) =>
+    request<{ annotations: { renames: Record<string, string>; comments: Record<string, string>; bookmarks: string[] } }>(
+      `/api/re/target/${encodeURIComponent(id)}/annotate`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  compare: (leftId: string, rightId: string) =>
+    request<Record<string, unknown>>("/api/re/compare", {
+      method: "POST",
+      body: JSON.stringify({ leftId, rightId }),
+    }),
+  webStudy: (url: string, screenshot = true) =>
+    request<{ study: ReStudyReport }>("/api/re/web-study", {
+      method: "POST",
+      body: JSON.stringify({ url, screenshot }),
+    }),
+  studies: () => request<{ studies: ReStudyReport[] }>("/api/re/studies"),
+  evidence: (q = "") =>
+    request<{ evidence: ReEvidenceSummary[] }>(`/api/re/evidence?q=${encodeURIComponent(q)}`),
+  unknowns: (status = "all") =>
+    request<{ unknowns: ReUnknown[] }>(`/api/re/unknowns?status=${encodeURIComponent(status)}`),
+  createUnknown: (body: { question: string; domain: string; severity?: string }) =>
+    request<{ unknown: ReUnknown }>("/api/re/unknowns", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateUnknown: (
+    id: string,
+    body: {
+      basedOnRevision: number;
+      status?: string;
+      addEvidenceFor?: string;
+      resolution?: string;
+    },
+  ) =>
+    request<{ unknown: ReUnknown }>(`/api/re/unknowns/${encodeURIComponent(id)}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  rebuildPlan: (targetId?: string) =>
+    request<Record<string, unknown>>(
+      `/api/re/rebuild-plan${targetId ? `?targetId=${encodeURIComponent(targetId)}` : ""}`,
+    ),
+  hostEngine: (id: string, engine: string, args: string[] = []) =>
+    request<{ engine: string; exitCode: number | null; truncated: boolean; stdout: string; stderr: string }>(
+      `/api/re/target/${encodeURIComponent(id)}/host-engine`,
+      { method: "POST", body: JSON.stringify({ engine, args }) },
+    ),
 };

@@ -1,7 +1,6 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import {
   studioApi,
-  type RecrafterReport,
   type Selection,
   type Session,
   type StudioAttachment,
@@ -11,6 +10,7 @@ import type { T } from "../i18n";
 import { notify } from "../toast";
 import { onStudioCommand } from "../studioBus";
 import { Icon } from "../kern/icons";
+import { openFilePeek, studioCompat, studioPreviewTick } from "../kern/store";
 
 type Props = {
   t: T;
@@ -24,20 +24,20 @@ type Props = {
   onAttachmentCountChange?: (count: number) => void;
 };
 
-type Tab = "design" | "recrafter";
-
 export default function StudioPanel(props: Props) {
   const [studio, setStudio] = createSignal<StudioInfo | null>(null);
-  const [tab, setTab] = createSignal<Tab>("design");
   const [error, setError] = createSignal("");
   const [starting, setStarting] = createSignal(false);
   const [command, setCommand] = createSignal("");
   const [port, setPort] = createSignal("");
   const [upstreamUrl, setUpstreamUrl] = createSignal("");
-  const [report, setReport] = createSignal<RecrafterReport | null>(null);
   const [preview, setPreview] = createSignal<{ ok: boolean; status: number; message: string } | null>(null);
   const [selectMode, setSelectMode] = createSignal(false);
+  const [viewportMode, setViewportMode] = createSignal<"desktop" | "tablet" | "mobile">("desktop");
+  const [autoStartedFor, setAutoStartedFor] = createSignal<string | null>(null);
+  const [liveUpdated, setLiveUpdated] = createSignal(false);
   let frame: HTMLIFrameElement | undefined;
+  let lastPreviewTick = 0;
 
   const attachments = () => studio()?.attachments ?? [];
 
@@ -101,7 +101,12 @@ export default function StudioPanel(props: Props) {
       time: Date.now(),
     };
     setStudio((info) => (info ? { ...info, selection: payload } : info));
-    void studioApi.selection(props.session.id, payload).catch((cause) => setError(String(cause)));
+    void studioApi
+      .selection(props.session.id, payload)
+      .then((resolved) => {
+        setStudio((info) => (info ? { ...info, selection: resolved } : info));
+      })
+      .catch((cause) => setError(String(cause)));
   }
 
   function shortcut(event: KeyboardEvent) {
@@ -128,13 +133,35 @@ export default function StudioPanel(props: Props) {
     const id = props.session.id;
     if (!id) return;
     setStudio(null);
-    setReport(null);
     setError("");
     setSelectMode(false);
+    setLiveUpdated(false);
     void studioApi
       .get(id)
       .then((info) => setStudio(info))
-      .catch(() => undefined);
+      .catch(async () => {
+        const compat = studioCompat();
+        if (compat?.devCommand && !command()) setCommand(compat.devCommand);
+        if (compat?.defaultPort && !port()) setPort(String(compat.defaultPort));
+        if (compat?.hasStaticPreview && autoStartedFor() !== id) {
+          setAutoStartedFor(id);
+          await start();
+        }
+      });
+  });
+
+  createEffect(() => {
+    const tick = studioPreviewTick();
+    if (tick > 0 && tick !== lastPreviewTick && studio() && frame) {
+      lastPreviewTick = tick;
+      const base = studio()!.previewUrl;
+      const sep = base.includes("?") ? "&" : "?";
+      frame.src = `${base}${sep}_ts=${tick}`;
+      void checkPreview();
+      setLiveUpdated(true);
+      const timer = window.setTimeout(() => setLiveUpdated(false), 3200);
+      onCleanup(() => window.clearTimeout(timer));
+    }
   });
 
   async function refresh() {
@@ -212,7 +239,6 @@ export default function StudioPanel(props: Props) {
   async function stop() {
     await studioApi.stop(props.session.id).catch(() => undefined);
     setStudio(null);
-    setReport(null);
     setSelectMode(false);
   }
 
@@ -226,25 +252,6 @@ export default function StudioPanel(props: Props) {
     props.onAttachmentsChanged?.();
   }
 
-  async function scan() {
-    setError("");
-    try {
-      setReport(await studioApi.recrafter(props.session.id));
-    } catch (cause) {
-      setError(String(cause));
-    }
-  }
-
-  function useDetectedCommand() {
-    const dev = report()?.scripts.dev;
-    if (!dev) return;
-    setCommand(dev);
-    setTab("design");
-    notify(props.t("studio.commandReady"), { tone: "info" });
-  }
-
-  // The Studio rail outside this panel is the only place preview controls live;
-  // it publishes intents that are applied here, where the state actually is.
   onMount(() => {
     const off = onStudioCommand((command) => {
       if (!studio() && command !== "start") return;
@@ -256,20 +263,11 @@ export default function StudioPanel(props: Props) {
           if (frame && studio()) frame.src = studio()!.previewUrl;
           void checkPreview();
           break;
-        case "open-tab": {
-          const url = studio()?.previewUrl;
-          if (url) window.open(url, "_blank", "noopener,noreferrer");
-          break;
-        }
         case "toggle-chat":
           props.onToggleChat();
           break;
         case "toggle-focus":
           props.onToggleFocus();
-          break;
-        case "analyze":
-          setTab("recrafter");
-          void scan();
           break;
         case "stop":
           void stop();
@@ -285,16 +283,70 @@ export default function StudioPanel(props: Props) {
     <aside class="studio" classList={{ focus: props.focus }}>
       <header class="studio-head">
         <div class="studio-head-copy">
-          <p class="micro">STUDIO</p>
+          <p class="studio-title-label">
+            Studio
+            <Show when={liveUpdated()}>
+              <span class="studio-updated-badge">Updated</span>
+            </Show>
+          </p>
           <p class="studio-sub">
-            {studio() ? `${props.t("studio.live")} · ${studio()!.source}` : props.t("studio.subtitle")}
+            {studio()
+              ? `${props.t("studio.live")} · ${studio()!.source}`
+              : studioCompat()?.frameworks.length
+                ? `Detected: ${studioCompat()!.frameworks.join(", ")}`
+                : props.t("studio.subtitle")}
           </p>
         </div>
         <div class="studio-head-actions">
           <Show when={studio()}>
-            <span class="studio-state micro faint" classList={{ ok: preview()?.ok !== false }}>
-              {preview()?.ok === false ? props.t("studio.previewUnavailable") : props.t("studio.previewLive")}
-            </span>
+            <button
+              class="btn tiny onlook-select-btn"
+              classList={{ active: selectMode() }}
+              title="Pick element in preview (⌘I)"
+              onClick={toggleSelectMode}
+            >
+              <Icon name="target" size={12} /> {selectMode() ? "Selecting…" : "Select"}
+            </button>
+            <div class="onlook-vp-group" role="group" aria-label="Preview viewport">
+              <button
+                type="button"
+                class="onlook-vp-btn"
+                classList={{ active: viewportMode() === "desktop" }}
+                onClick={() => setViewportMode("desktop")}
+                title="Desktop (100%)"
+              >
+                Full
+              </button>
+              <button
+                type="button"
+                class="onlook-vp-btn"
+                classList={{ active: viewportMode() === "tablet" }}
+                onClick={() => setViewportMode("tablet")}
+                title="Tablet (768px)"
+              >
+                768
+              </button>
+              <button
+                type="button"
+                class="onlook-vp-btn"
+                classList={{ active: viewportMode() === "mobile" }}
+                onClick={() => setViewportMode("mobile")}
+                title="Mobile (390px)"
+              >
+                390
+              </button>
+            </div>
+            <button
+              class="icon-btn"
+              title={props.t("studio.refresh")}
+              aria-label={props.t("studio.refresh")}
+              onClick={() => {
+                if (frame && studio()) frame.src = studio()!.previewUrl;
+                void checkPreview();
+              }}
+            >
+              <Icon name="refresh" size={14} />
+            </button>
           </Show>
           <button
             class="icon-btn"
@@ -371,30 +423,7 @@ export default function StudioPanel(props: Props) {
       >
         {(info) => (
           <>
-            <nav class="studio-tabs" role="tablist">
-              <button
-                class="studio-tab"
-                classList={{ active: tab() === "design" }}
-                onClick={() => setTab("design")}
-              >
-                {props.t("studio.design")}
-              </button>
-              <Show when={!props.focus}>
-                <button
-                  class="studio-tab"
-                  classList={{ active: tab() === "recrafter" }}
-                  onClick={() => setTab("recrafter")}
-                >
-                  {props.t("studio.recrafter")}
-                </button>
-              </Show>
-              <span class="studio-status micro faint">
-                <span class="status-dot" classList={{ ok: preview()?.ok !== false }} />
-                {preview()?.ok === false ? props.t("studio.previewUnavailable") : props.t("studio.previewLive")}
-              </span>
-            </nav>
-
-            <div class="studio-frame-wrap" classList={{ "studio-hidden": tab() !== "design" }}>
+            <div class={`studio-frame-wrap onlook-canvas-stage vp-${viewportMode()}`}>
               <iframe
                 ref={frame}
                 class="studio-frame"
@@ -420,74 +449,28 @@ export default function StudioPanel(props: Props) {
                 </div>
               </Show>
             </div>
-            <Show when={tab() === "design" && !props.focus}>
+            <Show when={!props.focus}>
               <p class="studio-hint micro faint">
                 {selectMode() ? props.t("studio.hintActive") : props.t("studio.hintIdle")}
                 {" · "}
                 {attachments().length} {props.t("studio.annotations")}
-              </p>
-            </Show>
-
-            <Show when={tab() === "recrafter"}>
-              <div class="studio-block">
-                <div class="section-head">
-                  <p class="micro">RECRAFTER</p>
-                  <button class="btn ghost small" onClick={() => void scan()}>
-                    {props.t("studio.analyze")}
-                  </button>
-                </div>
-                <p class="studio-copy">
-                  Read-only inventory: framework, scripts, routes and components. The project is never executed.
-                </p>
-                <Show when={report()} fallback={<p class="micro faint">{props.t("studio.noReport")}</p>}>
-                  {(value) => (
-                    <div class="recrafter">
-                      <p class="studio-selection">
-                        {value().name ?? "projet"} · {value().frameworks.join(", ") || "web"} · {value().packageManager}
-                      </p>
-                      <dl class="recrafter-grid">
-                        <div>
-                          <dt class="micro faint">{props.t("studio.routes")}</dt>
-                          <dd>{value().routes.length}</dd>
-                        </div>
-                        <div>
-                          <dt class="micro faint">{props.t("studio.components")}</dt>
-                          <dd>{value().components.length}</dd>
-                        </div>
-                        <div>
-                          <dt class="micro faint">{props.t("studio.files")}</dt>
-                          <dd>{value().sourceFiles}</dd>
-                        </div>
-                        <div>
-                          <dt class="micro faint">{props.t("studio.assets")}</dt>
-                          <dd>{value().assets}</dd>
-                        </div>
-                      </dl>
-                      <Show when={value().scripts.dev}>
-                        <div class="recrafter-command">
-                          <code>{value().scripts.dev}</code>
-                          <button class="btn ghost small" onClick={useDetectedCommand}>
-                            {props.t("studio.useCommand")}
-                          </button>
-                        </div>
-                      </Show>
-                      <Show when={value().routes.length > 0}>
-                        <p class="micro faint">{props.t("studio.routes")}</p>
-                        <ul class="studio-annotations">
-                          <For each={value().routes.slice(0, 12)}>
-                            {(route) => <li><span>{route}</span></li>}
-                          </For>
-                        </ul>
-                      </Show>
-                      <Show when={value().notes.length > 0}>
-                        <ul class="studio-annotations">
-                          <For each={value().notes}>{(item) => <li><span>{item}</span></li>}</For>
-                        </ul>
-                      </Show>
-                    </div>
+                <Show when={info().selection?.sourceHint}>
+                  {(hint) => (
+                    <>
+                      {" · "}
+                      <button
+                        type="button"
+                        class="studio-source-pill"
+                        onClick={() => openFilePeek(hint().path, hint().line)}
+                        title={`${hint().path}:${hint().line} (${hint().reason})`}
+                      >
+                        <Icon name="code" size={11} />
+                        {hint().path}:{hint().line}
+                      </button>
+                    </>
                   )}
                 </Show>
-              </div>
+              </p>
             </Show>
           </>
         )}

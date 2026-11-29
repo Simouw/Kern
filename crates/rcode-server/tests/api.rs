@@ -14,7 +14,7 @@ use rcode_schema::{
     Config, EventPayload, Message, MessageId, ModelInfo, Part, PartData, PartId, Role, SessionId,
     Tokens,
 };
-use rcode_server::{router, AppState, StudioManager};
+use rcode_server::{router, AppState, ReManager, StudioManager};
 use rcode_storage::Store;
 use rcode_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -193,6 +193,7 @@ fn fixture_with_model(model: Arc<dyn LanguageModel>) -> Fixture {
     let state = AppState::new(store, engine, token.clone())
         .with_credentials(credentials)
         .with_studio(StudioManager::new(studio_dir.path().to_path_buf()))
+        .with_re(ReManager::new(studio_dir.path().join("re")))
         .with_missions_root(studio_dir.path().join("missions"));
     let app = router(state.clone());
     let _ = project;
@@ -1881,4 +1882,122 @@ async fn inbox_reports_done_and_reviewed_states() {
     let reviewed = body_json(response).await;
     assert_eq!(reviewed["state"], "reviewed");
     assert_eq!(reviewed["unread"], false);
+}
+
+#[tokio::test]
+async fn re_api_open_inspect_unknowns_and_clean_room_work() {
+    let fixture = fixture();
+
+    let ov_resp = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/api/re/overview",
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("re overview");
+    assert_eq!(ov_resp.status(), StatusCode::OK);
+    let ov = body_json(ov_resp).await;
+    assert_eq!(ov["mode"], "deep");
+
+    // Open a tiny realistic JS bundle inside the temporary directory
+    let js_path = fixture._dir.path().join("bundle.js");
+    std::fs::write(
+        &js_path,
+        r#"const base = '/api/v2/auth'; export async function login(user) { return fetch(base, { method: 'POST', body: JSON.stringify({ user }) }); }"#,
+    )
+    .expect("write js");
+
+    let open_resp = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/re/open",
+            Some(&fixture.token),
+            Some(json!({ "path": js_path.to_string_lossy() })),
+        ))
+        .await
+        .expect("re open");
+    assert_eq!(open_resp.status(), StatusCode::OK);
+    let opened = body_json(open_resp).await;
+    let tid = opened["target"]["id"].as_str().expect("tid").to_string();
+    assert_eq!(opened["target"]["kind"], "java_script");
+
+    let js_resp = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/re/target/{tid}/js"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("re js");
+    assert_eq!(js_resp.status(), StatusCode::OK);
+    let js_val = body_json(js_resp).await;
+    assert!(!js_val["graph"]["modules"]
+        .as_array()
+        .expect("modules")
+        .is_empty());
+
+    // Switching to Clean Room must reject internal JS/binary inspection with 403
+    let mode_resp = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/re/mode",
+            Some(&fixture.token),
+            Some(json!({ "mode": "clean_room" })),
+        ))
+        .await
+        .expect("re mode");
+    assert_eq!(mode_resp.status(), StatusCode::OK);
+
+    let blocked = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/re/target/{tid}/js"),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("blocked js");
+    assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+
+    // Unknown lifecycle requires verified Evidence ID to resolve
+    let unk_resp = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/re/unknowns",
+            Some(&fixture.token),
+            Some(json!({ "question": "Does login rotate CSRF token?", "domain": "auth", "severity": "high" })),
+        ))
+        .await
+        .expect("create unk");
+    assert_eq!(unk_resp.status(), StatusCode::OK);
+    let unk = body_json(unk_resp).await;
+    let unk_id = unk["unknown"]["id"].as_str().expect("unk id").to_string();
+
+    let bad_resolve = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/api/re/unknowns/{unk_id}"),
+            Some(&fixture.token),
+            Some(json!({ "basedOnRevision": 1, "status": "resolved", "resolution": "No evidence yet" })),
+        ))
+        .await
+        .expect("bad resolve");
+    assert_eq!(bad_resolve.status(), StatusCode::BAD_REQUEST);
 }
