@@ -4,21 +4,25 @@ import {
   authApi,
   mcpApi,
   pluginApi,
+  providerApi,
+  type AgentInfo,
+  type AuthState,
+  type BuiltinMcpInfo,
+  type DeviceStart,
   type McpOAuthStatus,
   type McpServerConfig,
-  type PluginInfo,
-  loadToken,
-  providerApi,
-  type AuthState,
-  type DeviceStart,
   type Meter,
+  type ModelInfo,
+  type PluginInfo,
   type Project,
   type ProviderInfo,
 } from "../api";
 import type { Lang, T } from "../i18n";
 import { notify } from "../toast";
-import { BrandIcon, BRAND_COLORS, Icon } from "../kern/icons";
+import { BrandIcon, BRAND_COLORS, Icon, type IconName } from "../kern/icons";
 import { providerBrand } from "../kern/store";
+import { isTourCompleted, startTour } from "../kern/tour/TourController";
+import { TOURS } from "../kern/tour/tours";
 import {
   ACCENT_OPTIONS,
   kernAccent,
@@ -35,14 +39,26 @@ import {
   setKernTheme,
 } from "../kern/themePrefs";
 
-export type SettingsSection = "appearance" | "spaces" | "permissions" | "mcp" | "plugins" | "providers" | "connection" | "usage" | "shortcuts";
+export type SettingsSection =
+  | "appearance"
+  | "spaces"
+  | "permissions"
+  | "mcp"
+  | "plugins"
+  | "providers"
+  | "connection"
+  | "usage"
+  | "shortcuts";
 
 type Props = {
   t: T;
   lang: Lang;
   providers: Record<string, ProviderInfo>;
+  models?: ModelInfo[];
+  agents?: AgentInfo[];
   initialSection?: SettingsSection;
   initialProvider?: string;
+  onSectionChange?: (section: SettingsSection) => void;
   onLanguage: (lang: Lang) => void;
   onToken: (token: string) => void;
   onProvidersChanged: () => void;
@@ -58,30 +74,115 @@ type Usage = {
   budgets?: unknown[];
 };
 
-const SECTION_LABELS: Record<SettingsSection, string> = {
-  appearance: "Appearance",
-  spaces: "Spaces",
-  permissions: "Permissions",
-  providers: "Providers",
-  mcp: "MCP",
-  plugins: "Plugins",
-  connection: "Connection",
-  usage: "Usage",
-  shortcuts: "Shortcuts",
+type NavItem = {
+  id: SettingsSection;
+  icon: IconName;
+  label: (t: T) => string;
 };
 
+type NavGroup = {
+  label: (t: T) => string;
+  items: NavItem[];
+};
+
+const LAST_SECTION_KEY = "kern.settings.lastSection";
+
+const VALID_SECTIONS = new Set<SettingsSection>([
+  "appearance",
+  "spaces",
+  "permissions",
+  "shortcuts",
+  "mcp",
+  "plugins",
+  "providers",
+  "connection",
+  "usage",
+]);
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: (t) => t("settings.groupInterface"),
+    items: [
+      { id: "appearance", icon: "sun", label: (t) => t("settings.appearance") },
+      { id: "shortcuts", icon: "info", label: (t) => t("settings.helpNav") },
+    ],
+  },
+  {
+    label: (t) => t("settings.groupWorkspace"),
+    items: [
+      { id: "spaces", icon: "folder", label: (t) => t("kern.spaces") },
+      { id: "permissions", icon: "shield", label: (t) => t("settings.permissions") },
+      { id: "mcp", icon: "cpu", label: () => "MCP" },
+      { id: "plugins", icon: "layers", label: (t) => t("settings.pluginsNav") },
+    ],
+  },
+  {
+    label: (t) => t("settings.groupAccounts"),
+    items: [
+      { id: "connection", icon: "lock", label: (t) => t("settings.connection") },
+      { id: "providers", icon: "zap", label: (t) => t("settings.providers") },
+      { id: "usage", icon: "grid-2x2", label: (t) => t("settings.usageNav") },
+    ],
+  },
+];
+
+const FLAT_NAV: SettingsSection[] = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.id));
+
+type SearchEntry = {
+  section: SettingsSection;
+  title: (t: T) => string;
+  keywords: string;
+};
+
+const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
+  { section: "appearance", title: (t) => t("settings.theme"), keywords: "theme obsidian bone dark light mode apparence" },
+  { section: "appearance", title: (t) => t("settings.accentColor"), keywords: "accent color couleur ember cobalt jade violet amber crimson" },
+  { section: "appearance", title: (t) => t("settings.density"), keywords: "density comfortable compact densite" },
+  { section: "appearance", title: (t) => t("settings.language"), keywords: "language langue francais english fr en" },
+  { section: "appearance", title: (t) => t("settings.motion"), keywords: "motion animation reduced off mouvement" },
+  { section: "appearance", title: (t) => t("settings.statusEmblem"), keywords: "emblem logo status actif statique" },
+  { section: "appearance", title: (t) => t("settings.chimes"), keywords: "chimes sound audio son" },
+  { section: "shortcuts", title: (t) => t("settings.helpGettingStarted"), keywords: "help getting started tour onboarding guide replay aide visite tutoriel" },
+  { section: "shortcuts", title: (t) => t("settings.keyboardShortcuts"), keywords: "shortcuts keyboard raccourcis clavier cmd ctrl" },
+  { section: "spaces", title: (t) => t("kern.spaces"), keywords: "spaces projects instructions default model agent espace projet" },
+  { section: "permissions", title: (t) => t("settings.neverAsk"), keywords: "permissions never ask approval full access supervised autorisations" },
+  { section: "mcp", title: (t) => t("settings.mcpServers"), keywords: "mcp servers stdio oauth remote tools" },
+  { section: "plugins", title: (t) => t("settings.pluginsNav"), keywords: "plugins extensions runtime t3 wasm quickjs" },
+  { section: "connection", title: (t) => t("settings.antigravityTitle"), keywords: "antigravity agy google ai oauth login gemini claude" },
+  { section: "connection", title: (t) => t("settings.console"), keywords: "opencode console device flow auth connexion" },
+  { section: "connection", title: (t) => t("settings.apiKeyCard"), keywords: "service api key token" },
+  { section: "providers", title: (t) => t("settings.providers"), keywords: "providers models openai anthropic google groq custom api key" },
+  { section: "usage", title: (t) => t("settings.usage"), keywords: "usage quota rolling weekly monthly meters" },
+];
+
+function readInitialSection(propSection?: SettingsSection): SettingsSection {
+  if (propSection && VALID_SECTIONS.has(propSection) && propSection !== "appearance") {
+    return propSection;
+  }
+  try {
+    const saved = localStorage.getItem(LAST_SECTION_KEY) as SettingsSection | null;
+    if (saved && VALID_SECTIONS.has(saved)) return saved;
+  } catch {
+    // Ignore storage access failures.
+  }
+  return propSection && VALID_SECTIONS.has(propSection) ? propSection : "appearance";
+}
+
 export default function Settings(props: Props) {
-  const [section, setSection] = createSignal<SettingsSection>(props.initialSection ?? "appearance");
+  const [section, setSection] = createSignal<SettingsSection>(readInitialSection(props.initialSection));
+  const [settingsQuery, setSettingsQuery] = createSignal("");
   const [usage, setUsage] = createSignal<Usage | null>(null);
   const [auth, setAuth] = createSignal<AuthState | null>(null);
   const [device, setDevice] = createSignal<DeviceStart | null>(null);
-  const [authError, setAuthError] = createSignal("");
+  const [paneError, setPaneError] = createSignal("");
   const [apiKey, setApiKey] = createSignal("");
   const [providerQuery, setProviderQuery] = createSignal(props.initialProvider ?? "");
+  const [providerFilter, setProviderFilter] = createSignal<"all" | "active">("all");
   const [keyFor, setKeyFor] = createSignal<string | null>(null);
   const [providerKeys, setProviderKeys] = createSignal<Record<string, string>>({});
   const [providerStatus, setProviderStatus] = createSignal<Record<string, string>>({});
   const [savingProvider, setSavingProvider] = createSignal<string | null>(null);
+  const [customOpen, setCustomOpen] = createSignal(false);
   const [customId, setCustomId] = createSignal("");
   const [customName, setCustomName] = createSignal("");
   const [customBase, setCustomBase] = createSignal("");
@@ -98,17 +199,39 @@ export default function Settings(props: Props) {
   const [spaceModel, setSpaceModel] = createSignal("");
   const [savingSpace, setSavingSpace] = createSignal(false);
   const [mcpServers, setMcpServers] = createSignal<Record<string, McpServerConfig>>({});
+  const [builtinMcp, setBuiltinMcp] = createSignal<BuiltinMcpInfo | null>(null);
+  const [showBuiltinSkills, setShowBuiltinSkills] = createSignal(false);
   const [mcpStatus, setMcpStatus] = createSignal<Record<string, McpOAuthStatus>>({});
   const [mcpBusy, setMcpBusy] = createSignal<string | null>(null);
   const [plugins, setPlugins] = createSignal<PluginInfo[]>([]);
   const isMacPlatform =
     typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
   const [shortcutPlatform, setShortcutPlatform] = createSignal<"ctrl" | "mac">(isMacPlatform ? "mac" : "ctrl");
+  const [agyStatus, setAgyStatus] = createSignal<{ installed: boolean; binary?: string | null; modelCount: number } | null>(null);
+  const [agyLoggingIn, setAgyLoggingIn] = createSignal(false);
   let pollTimer: number | undefined;
+  let searchInputRef: HTMLInputElement | undefined;
+  let contentRef: HTMLDivElement | undefined;
+  const navRefs = new Map<SettingsSection, HTMLButtonElement>();
+
+  function selectSection(next: SettingsSection) {
+    setSection(next);
+    setPaneError("");
+    props.onSectionChange?.(next);
+    try {
+      localStorage.setItem(LAST_SECTION_KEY, next);
+    } catch {
+      // Ignore storage failures.
+    }
+    if (contentRef) {
+      contentRef.scrollTop = 0;
+    }
+  }
 
   createEffect(() => {
-    const next = props.initialSection ?? "appearance";
-    setSection(next in SECTION_LABELS ? next : "appearance");
+    if (props.initialSection && VALID_SECTIONS.has(props.initialSection) && props.initialSection !== "appearance") {
+      setSection(props.initialSection);
+    }
     if (props.initialProvider) setProviderQuery(props.initialProvider);
   });
 
@@ -119,7 +242,11 @@ export default function Settings(props: Props) {
 
   async function loadMcp() {
     try {
-      const servers = await mcpApi.servers();
+      const [servers, builtin] = await Promise.all([
+        mcpApi.servers(),
+        mcpApi.builtin().catch(() => null),
+      ]);
+      setBuiltinMcp(builtin);
       setMcpServers(servers);
       const statuses: Record<string, McpOAuthStatus> = {};
       await Promise.all(
@@ -136,6 +263,27 @@ export default function Settings(props: Props) {
   }
 
   createEffect(() => {
+    if (section() !== "connection" && section() !== "providers") return;
+    void authApi.antigravityStatus().then(setAgyStatus).catch(() => setAgyStatus(null));
+  });
+
+  async function loginAntigravity() {
+    setAgyLoggingIn(true);
+    setPaneError("");
+    try {
+      await authApi.antigravityLogin();
+      const status = await authApi.antigravityStatus();
+      setAgyStatus(status);
+      props.onCatalogChanged();
+      notify(props.t("settings.antigravityConnected"), { tone: "success" });
+    } catch (cause) {
+      setPaneError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setAgyLoggingIn(false);
+    }
+  }
+
+  createEffect(() => {
     if (section() === "mcp") void loadMcp();
     if (section() === "plugins") {
       void pluginApi.list().then(setPlugins).catch(() => setPlugins([]));
@@ -143,8 +291,24 @@ export default function Settings(props: Props) {
   });
 
   onMount(() => {
+    void api.usage().then(setUsage).catch(() => undefined);
+    void api.config().then((config) => setNeverAsk(Boolean(config.neverAskPermissions))).catch(() => undefined);
+    void authApi.antigravityStatus().then(setAgyStatus).catch(() => setAgyStatus(null));
+    refreshAuth();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+        event.preventDefault();
+        searchInputRef?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
     const timer = window.setInterval(() => {
-      if (section() !== "mcp") return;
+      if (section() !== "mcp" || document.hidden) return;
       for (const [name, server] of Object.entries(mcpServers())) {
         if (server.type !== "remote" || !server.oauth) continue;
         void mcpApi.oauthStatus(name).then((status) => {
@@ -152,7 +316,10 @@ export default function Settings(props: Props) {
         });
       }
     }, 2000);
-    onCleanup(() => window.clearInterval(timer));
+    onCleanup(() => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.clearInterval(timer);
+    });
   });
 
   const [copiedField, setCopiedField] = createSignal<string | null>(null);
@@ -165,9 +332,9 @@ export default function Settings(props: Props) {
       setCopiedField(field);
       window.clearTimeout(copyTimer);
       copyTimer = window.setTimeout(() => setCopiedField(null), 1800);
-      notify("Copied to clipboard", { tone: "success", timeout: 1400 });
+      notify(props.t("settings.copyToClipboard"), { tone: "success", timeout: 1400 });
     } catch {
-      notify("Clipboard copy failed — copy it manually", { tone: "error", timeout: 2200 });
+      notify(props.t("settings.clipboardFailed"), { tone: "error", timeout: 2200 });
     }
   }
 
@@ -181,15 +348,16 @@ export default function Settings(props: Props) {
     try {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       if (!opened) {
-        notify("Could not open browser automatically — use Copy URL.", { tone: "info", timeout: 2600 });
+        notify(props.t("settings.browserOpenFailed"), { tone: "info", timeout: 2600 });
       }
     } catch {
-      notify("Could not open browser automatically — use Copy URL.", { tone: "info", timeout: 2600 });
+      notify(props.t("settings.browserOpenFailed"), { tone: "info", timeout: 2600 });
     }
   }
 
   async function connectMcp(name: string) {
     setMcpBusy(name);
+    setPaneError("");
     try {
       await mcpApi.oauthStart(name);
       let opened = false;
@@ -210,7 +378,7 @@ export default function Settings(props: Props) {
         }
       }
     } catch (cause) {
-      notify(String(cause), { tone: "error" });
+      setPaneError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setMcpBusy(null);
     }
@@ -218,38 +386,62 @@ export default function Settings(props: Props) {
 
   async function disconnectMcp(name: string) {
     setMcpBusy(name);
+    setPaneError("");
     try {
       await mcpApi.oauthDisconnect(name);
       setMcpStatus((all) => ({ ...all, [name]: { status: "idle" } }));
       notify(`${name} disconnected.`, { tone: "info", timeout: 1800 });
     } catch (cause) {
-      notify(String(cause), { tone: "error" });
+      setPaneError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setMcpBusy(null);
     }
   }
 
+  const searchMatches = createMemo(() => {
+    const q = settingsQuery().trim().toLowerCase();
+    if (!q) return [];
+    return SETTINGS_SEARCH_INDEX.filter((entry) => {
+      const title = entry.title(props.t).toLowerCase();
+      return title.includes(q) || entry.keywords.includes(q) || entry.section.includes(q);
+    }).slice(0, 8);
+  });
+
   const providerList = createMemo(() => {
     const query = providerQuery().trim().toLowerCase();
+    const activeOnly = providerFilter() === "active";
     return Object.values(props.providers)
+      .filter((provider) => (activeOnly ? Boolean(provider.configured) : true))
       .filter((provider) => (query ? `${provider.id} ${provider.name}`.toLowerCase().includes(query) : true))
       .sort((a, b) => {
         if (Boolean(a.configured) !== Boolean(b.configured)) return a.configured ? -1 : 1;
-        return a.name.localeCompare(b.name);
+        return (a.name || a.id).localeCompare(b.name || b.id);
       });
   });
+
+  const configuredProviders = createMemo(() =>
+    providerList().filter((provider) => Boolean(provider.configured)),
+  );
+  const catalogProviders = createMemo(() =>
+    providerList().filter((provider) => !provider.configured),
+  );
 
   const configuredCount = () => Object.values(props.providers).filter((provider) => provider.configured).length;
   const opencodeConnected = () =>
     Boolean(auth()?.credentials.some((credential) => credential.integrationID === "opencode"));
 
+  const activeAccentLabel = createMemo(
+    () => ACCENT_OPTIONS.find((opt) => opt.id === kernAccent())?.label ?? kernAccent(),
+  );
+
   async function refreshCatalog() {
+    setPaneError("");
     try {
       await api.refreshModels();
       props.onCatalogChanged();
       notify(props.t("settings.catalogRefreshed"), { tone: "success" });
     } catch (cause) {
-      setAuthError(String(cause));
+      setPaneError(cause instanceof Error ? cause.message : String(cause));
     }
   }
 
@@ -257,12 +449,14 @@ export default function Settings(props: Props) {
     const value = providerKeys()[provider.id]?.trim();
     if (!value) return;
     setSavingProvider(provider.id);
+    setPaneError("");
     try {
       const integration = provider.integrationId || provider.id;
       await authApi.storeKey(value, `${provider.name || provider.id} API key`, integration);
       setProviderKeys((keys) => ({ ...keys, [provider.id]: "" }));
       setProviderStatus((status) => ({ ...status, [provider.id]: props.t("settings.providerSaved") }));
       setKeyFor(null);
+      refreshAuth();
       props.onProvidersChanged();
       notify(`${provider.name || provider.id} connected`, { tone: "success" });
     } catch (cause) {
@@ -272,8 +466,30 @@ export default function Settings(props: Props) {
     }
   }
 
+  async function removeProviderKey(provider: ProviderInfo) {
+    setSavingProvider(provider.id);
+    setPaneError("");
+    try {
+      const integration = provider.integrationId || provider.id;
+      await authApi.logout(integration);
+      setProviderStatus((status) => ({ ...status, [provider.id]: props.t("settings.keyRemoved") }));
+      setKeyFor(null);
+      refreshAuth();
+      props.onProvidersChanged();
+      notify(props.t("settings.keyRemoved"), { tone: "info" });
+    } catch (cause) {
+      setProviderStatus((status) => ({ ...status, [provider.id]: String(cause) }));
+    } finally {
+      setSavingProvider(null);
+    }
+  }
+
   async function addCustomProvider() {
-    if (!customId().trim() || !customBase().trim() || !customModels().trim()) return;
+    setPaneError("");
+    if (!customId().trim() || !customBase().trim() || !customModels().trim()) {
+      setPaneError(props.t("settings.customRequiredError"));
+      return;
+    }
     try {
       await providerApi.add({
         id: customId().trim(),
@@ -291,10 +507,11 @@ export default function Settings(props: Props) {
       setCustomBase("");
       setCustomModels("");
       setCustomKey("");
+      setCustomOpen(false);
       props.onProvidersChanged();
       notify(props.t("settings.providerAdded"), { tone: "success" });
     } catch (cause) {
-      setAuthError(String(cause));
+      setPaneError(cause instanceof Error ? cause.message : String(cause));
     }
   }
 
@@ -302,22 +519,17 @@ export default function Settings(props: Props) {
     void authApi.list().then(setAuth).catch(() => undefined);
   }
 
-  onMount(() => {
-    void api.usage().then(setUsage).catch(() => undefined);
-    void api.config().then((config) => setNeverAsk(Boolean(config.neverAskPermissions))).catch(() => undefined);
-    refreshAuth();
-  });
-
   async function toggleNeverAsk() {
     const next = !neverAsk();
     setSavingPermissions(true);
+    setPaneError("");
     try {
       const result = await api.setNeverAskPermissions(next);
       setNeverAsk(Boolean(result.neverAskPermissions));
       props.onConfigChanged?.();
       notify(props.t("settings.neverAskSaved"), { tone: next ? "info" : "success", timeout: 2200 });
     } catch (cause) {
-      setAuthError(String(cause));
+      setPaneError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSavingPermissions(false);
     }
@@ -329,13 +541,13 @@ export default function Settings(props: Props) {
   });
 
   async function startDevice() {
-    setAuthError("");
+    setPaneError("");
     try {
       const start = await authApi.start();
       setDevice(start);
       poll(start);
     } catch (cause) {
-      setAuthError(String(cause));
+      setPaneError(cause instanceof Error ? cause.message : String(cause));
     }
   }
 
@@ -355,12 +567,13 @@ export default function Settings(props: Props) {
         poll({ ...start, interval: result.interval ?? start.interval });
       } catch (cause) {
         setDevice(null);
-        setAuthError(String(cause));
+        setPaneError(cause instanceof Error ? cause.message : String(cause));
       }
     }, Math.max(2, start.interval) * 1000);
   }
 
   async function logout() {
+    setPaneError("");
     await authApi.logout("opencode").catch(() => undefined);
     refreshAuth();
     setUsage(null);
@@ -369,6 +582,7 @@ export default function Settings(props: Props) {
 
   async function saveKey() {
     if (!apiKey().trim()) return;
+    setPaneError("");
     try {
       await authApi.storeKey(apiKey().trim(), "API key (service account)");
       setApiKey("");
@@ -376,35 +590,35 @@ export default function Settings(props: Props) {
       props.onProvidersChanged();
       notify(props.t("settings.providerSaved"), { tone: "success" });
     } catch (cause) {
-      setAuthError(String(cause));
+      setPaneError(cause instanceof Error ? cause.message : String(cause));
     }
   }
 
   function meterList(u: Usage) {
     if (!u.go) return [];
     return [
-      { key: "Rolling", meter: u.go.rolling },
-      { key: "Weekly", meter: u.go.weekly },
-      { key: "Monthly", meter: u.go.monthly },
+      { key: props.t("settings.rolling"), meter: u.go.rolling },
+      { key: props.t("settings.weekly"), meter: u.go.weekly },
+      { key: props.t("settings.monthly"), meter: u.go.monthly },
     ];
   }
 
   const sectionLabel = createMemo(() => {
     switch (section()) {
       case "appearance":
-        return "Appearance";
+        return props.t("settings.appearance");
       case "spaces":
-        return "Spaces";
+        return props.t("kern.spaces");
       case "shortcuts":
-        return "Shortcuts";
+        return props.t("settings.helpNav");
       case "permissions":
         return props.t("settings.permissions");
       case "providers":
         return props.t("settings.providers");
       case "mcp":
-        return "MCP servers";
+        return props.t("settings.mcpServers");
       case "plugins":
-        return "Plugins";
+        return props.t("settings.pluginsNav");
       case "connection":
         return props.t("settings.connection");
       case "usage":
@@ -414,6 +628,134 @@ export default function Settings(props: Props) {
     }
   });
 
+  function onNavKeyDown(event: KeyboardEvent, currentId: SettingsSection) {
+    const idx = FLAT_NAV.indexOf(currentId);
+    if (idx === -1) return;
+    let nextIdx: number | null = null;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      nextIdx = (idx + 1) % FLAT_NAV.length;
+    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      nextIdx = (idx - 1 + FLAT_NAV.length) % FLAT_NAV.length;
+    } else if (event.key === "Home") {
+      nextIdx = 0;
+    } else if (event.key === "End") {
+      nextIdx = FLAT_NAV.length - 1;
+    }
+    if (nextIdx === null) return;
+    event.preventDefault();
+    const target = FLAT_NAV[nextIdx];
+    selectSection(target);
+    navRefs.get(target)?.focus();
+  }
+
+  function renderProviderRow(provider: ProviderInfo) {
+    const isOpen = () => keyFor() === provider.id;
+    const isAgy = () => provider.id === "antigravity";
+    const brand = () => providerBrand(provider.id);
+    const inputId = `provider-key-${provider.id}`;
+    return (
+      <div class="provider-row provider-row-key" classList={{ configured: Boolean(provider.configured) }}>
+        <div class="provider-row-main">
+          <span class="provider-logo">
+            <BrandIcon name={brand()} size={15} color={BRAND_COLORS[brand()] ?? "currentColor"} />
+          </span>
+          <div class="provider-meta">
+            <div class="provider-name">
+              <span>{provider.name || provider.id}</span>
+            </div>
+            <div class="provider-subline">
+              <span>
+                {provider.modelCount} {provider.modelCount === 1 ? props.t("settings.modelOne") : props.t("settings.models")}
+              </span>
+              <Show when={provider.configured}>
+                <span> · </span>
+                <span>{props.t("settings.connected")}</span>
+              </Show>
+              <Show when={provider.env?.length}>
+                <span> · </span>
+                <code>{provider.env!.join(", ")}</code>
+              </Show>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn ghost small"
+            aria-expanded={isOpen()}
+            onClick={() => {
+              setKeyFor((value) => (value === provider.id ? null : provider.id));
+              setProviderStatus((status) => ({ ...status, [provider.id]: "" }));
+            }}
+          >
+            {isOpen() ? props.t("common.cancel") : props.t("settings.configure")}
+          </button>
+        </div>
+        <div class="rc-collapse" data-open={isOpen() ? "true" : "false"}>
+          <div class="rc-collapse-inner">
+            <Show
+              when={!isAgy()}
+              fallback={
+                <div class="provider-key provider-key-inline">
+                  <span class="micro faint" style={{ flex: 1 }}>
+                    {props.t("settings.antigravityManageHint")}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn primary small"
+                    onClick={() => selectSection("connection")}
+                  >
+                    {props.t("settings.openConnection")}
+                  </button>
+                </div>
+              }
+            >
+              <div class="provider-key provider-key-inline">
+                <label class="visually-hidden" for={inputId}>
+                  {`${provider.name || provider.id} ${props.t("settings.apiKey")}`}
+                </label>
+                <input
+                  id={inputId}
+                  class="input"
+                  type="password"
+                  autocomplete="off"
+                  placeholder={props.t("settings.apiKey")}
+                  value={providerKeys()[provider.id] ?? ""}
+                  onInput={(event) =>
+                    setProviderKeys((keys) => ({ ...keys, [provider.id]: event.currentTarget.value }))
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void saveProviderKey(provider);
+                    if (event.key === "Escape") setKeyFor(null);
+                  }}
+                />
+                <button
+                  type="button"
+                  class="btn primary small"
+                  disabled={savingProvider() === provider.id || !(providerKeys()[provider.id] ?? "").trim()}
+                  onClick={() => void saveProviderKey(provider)}
+                >
+                  {savingProvider() === provider.id ? props.t("settings.saving") : props.t("settings.save")}
+                </button>
+                <Show when={provider.configured && !provider.envReady}>
+                  <button
+                    type="button"
+                    class="btn ghost small"
+                    disabled={savingProvider() === provider.id}
+                    onClick={() => void removeProviderKey(provider)}
+                  >
+                    {props.t("settings.disconnectKey")}
+                  </button>
+                </Show>
+              </div>
+            </Show>
+          </div>
+        </div>
+        <Show when={providerStatus()[provider.id]}>
+          <span class="provider-status-line">{providerStatus()[provider.id]}</span>
+        </Show>
+      </div>
+    );
+  }
+
   return (
     <div class="settings">
       <header class="settings-head">
@@ -421,119 +763,202 @@ export default function Settings(props: Props) {
       </header>
 
       <div class="settings-layout">
-        <nav class="settings-nav" aria-label={props.t("settings.title")}>
-          <button classList={{ active: section() === "appearance" }} onClick={() => setSection("appearance")}>
-            <Icon name="sun" size={15} /> {props.t("settings.appearance")}
-          </button>
-          <button classList={{ active: section() === "spaces" }} onClick={() => setSection("spaces")}>
-            <Icon name="folder" size={15} /> Spaces
-          </button>
-          <button classList={{ active: section() === "permissions" }} onClick={() => setSection("permissions")}>
-            <Icon name="shield" size={15} /> {props.t("settings.permissions")}
-          </button>
-          <button classList={{ active: section() === "shortcuts" }} onClick={() => setSection("shortcuts")}>
-            <Icon name="keyboard" size={15} /> Shortcuts
-          </button>
-          <button classList={{ active: section() === "mcp" }} onClick={() => setSection("mcp")}>
-            <Icon name="cpu" size={15} /> MCP
-          </button>
-          <button classList={{ active: section() === "plugins" }} onClick={() => setSection("plugins")}>
-            <Icon name="layers" size={15} /> Plugins
-          </button>
-          <button classList={{ active: section() === "providers" }} onClick={() => setSection("providers")}>
-            <Icon name="zap" size={15} /> {props.t("settings.providers")}
-            <span class="settings-nav-count">{configuredCount()}</span>
-          </button>
-          <button classList={{ active: section() === "connection" }} onClick={() => setSection("connection")}>
-            <Icon name="lock" size={15} /> {props.t("settings.connection")}
-          </button>
-          <button classList={{ active: section() === "usage" }} onClick={() => setSection("usage")}>
-            <Icon name="grid" size={15} /> {props.t("settings.usageNav")}
-          </button>
-        </nav>
+        <aside class="settings-sidebar" aria-label={props.t("settings.title")}>
+          <div class="settings-search">
+            <Icon name="search" size={14} />
+            <label class="visually-hidden" for="settings-quick-search">
+              {props.t("settings.searchPlaceholder")}
+            </label>
+            <input
+              id="settings-quick-search"
+              ref={searchInputRef}
+              type="search"
+              value={settingsQuery()}
+              placeholder={props.t("settings.searchPlaceholder")}
+              onInput={(e) => setSettingsQuery(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && settingsQuery()) {
+                  e.stopPropagation();
+                  setSettingsQuery("");
+                } else if (e.key === "Enter" && searchMatches().length > 0) {
+                  e.preventDefault();
+                  selectSection(searchMatches()[0].section);
+                  setSettingsQuery("");
+                }
+              }}
+            />
+            <Show when={settingsQuery()}>
+              <button
+                type="button"
+                class="settings-search-clear"
+                aria-label={props.t("settings.clearSearch")}
+                onClick={() => setSettingsQuery("")}
+              >
+                <Icon name="x" size={12} />
+              </button>
+            </Show>
+          </div>
 
-        <div class="settings-content">
+          <Show
+            when={settingsQuery().trim().length === 0}
+            fallback={
+              <div class="settings-search-results" role="list">
+                <For
+                  each={searchMatches()}
+                  fallback={
+                    <p class="settings-search-empty">
+                      {props.t("settings.searchNoMatch", { query: settingsQuery().trim() })}
+                    </p>
+                  }
+                >
+                  {(entry) => (
+                    <button
+                      type="button"
+                      class="settings-search-hit"
+                      onClick={() => {
+                        selectSection(entry.section);
+                        setSettingsQuery("");
+                      }}
+                    >
+                      <span class="settings-search-hit-title">{entry.title(props.t)}</span>
+                      <span class="settings-search-hit-pane">{SECTION_LABELS_LOCALE(entry.section, props.t)}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            }
+          >
+            <nav class="settings-nav" role="tablist" aria-label={props.t("settings.title")}>
+              <For each={NAV_GROUPS}>
+                {(group) => (
+                  <div class="settings-nav-group">
+                    <span class="settings-nav-group-label">{group.label(props.t)}</span>
+                    <For each={group.items}>
+                      {(item) => {
+                        const isActive = () => section() === item.id;
+                        return (
+                          <button
+                            ref={(el) => navRefs.set(item.id, el)}
+                            type="button"
+                            role="tab"
+                            id={`settings-tab-${item.id}`}
+                            aria-selected={isActive()}
+                            tabIndex={isActive() ? 0 : -1}
+                            classList={{ active: isActive() }}
+                            onClick={() => selectSection(item.id)}
+                            onKeyDown={(e) => onNavKeyDown(e, item.id)}
+                          >
+                            <Icon name={item.icon} size={15} />
+                            <span>{item.label(props.t)}</span>
+                            <Show when={item.id === "providers"}>
+                              <span class="settings-nav-count tabular">{configuredCount()}</span>
+                            </Show>
+                          </button>
+                        );
+                      }}
+                    </For>
+                  </div>
+                )}
+              </For>
+            </nav>
+          </Show>
+        </aside>
+
+        <div
+          ref={contentRef}
+          class="settings-content"
+          role="tabpanel"
+          aria-labelledby={`settings-tab-${section()}`}
+        >
           <header class="settings-pane-head">
-            <h2>{sectionLabel()}</h2>
+            <h2 id="settings-dialog-title">{sectionLabel()}</h2>
           </header>
+
+          <Show when={paneError()}>
+            <div class="settings-error-banner" role="alert">
+              <Icon name="alert-triangle" size={14} />
+              <span>{paneError()}</span>
+              <button
+                type="button"
+                class="btn ghost tiny"
+                onClick={() => setPaneError("")}
+                aria-label={props.t("common.dismiss")}
+              >
+                <Icon name="x" size={12} />
+              </button>
+            </div>
+          </Show>
+
           <Show when={section() === "appearance"}>
             <section class="settings-block">
               <div class="section-head">
-                <p class="micro">Theme & Accent</p>
+                <p class="micro">{props.t("settings.themeAccent")}</p>
+                <span class="settings-count-label">
+                  {kernTheme() === "obsidian" ? "Obsidian" : "Bone"} · {activeAccentLabel()}
+                </span>
               </div>
               <div class="form-row">
-                <label class="micro">Theme</label>
-                <div class="segmented">
-                  <button classList={{ active: kernTheme() === "obsidian" }} onClick={() => setKernTheme("obsidian")}>
+                <span id="settings-theme-label" class="micro">{props.t("settings.theme")}</span>
+                <div class="segmented" role="group" aria-labelledby="settings-theme-label">
+                  <button type="button" classList={{ active: kernTheme() === "obsidian" }} onClick={() => setKernTheme("obsidian")}>
                     Obsidian
                   </button>
-                  <button classList={{ active: kernTheme() === "bone" }} onClick={() => setKernTheme("bone")}>
+                  <button type="button" classList={{ active: kernTheme() === "bone" }} onClick={() => setKernTheme("bone")}>
                     Bone
                   </button>
                 </div>
               </div>
               <div class="form-row">
-                <label class="micro">Accent color</label>
-                <div class="accent-picker" role="group" aria-label="Accent color">
+                <div>
+                  <span id="settings-accent-label" class="micro">{props.t("settings.accentColor")}</span>
+                  <p class="micro faint">{props.t("settings.activeAccent", { name: activeAccentLabel() })}</p>
+                </div>
+                <div class="accent-picker" role="group" aria-labelledby="settings-accent-label">
                   <For each={ACCENT_OPTIONS}>
-                    {(opt) => (
-                      <button
-                        type="button"
-                        class="accent-swatch"
-                        classList={{ active: kernAccent() === opt.id }}
-                        aria-label={`${opt.label} accent`}
-                        title={opt.label}
-                        style={{ background: kernTheme() === "bone" ? opt.lightHex : opt.darkHex }}
-                        onClick={() => setKernAccent(opt.id)}
-                      />
-                    )}
+                    {(opt) => {
+                      const active = () => kernAccent() === opt.id;
+                      return (
+                        <button
+                          type="button"
+                          class="accent-swatch"
+                          classList={{ active: active() }}
+                          aria-label={`${opt.label} accent`}
+                          aria-pressed={active()}
+                          title={opt.label}
+                          style={{ background: kernTheme() === "bone" ? opt.lightHex : opt.darkHex }}
+                          onClick={() => setKernAccent(opt.id)}
+                        >
+                          <Show when={active()}>
+                            <Icon name="check" size={11} />
+                          </Show>
+                        </button>
+                      );
+                    }}
                   </For>
                 </div>
               </div>
               <div class="form-row">
-                <label class="micro">Density</label>
-                <div class="segmented">
-                  <button classList={{ active: kernDensity() === "comfortable" }} onClick={() => setKernDensity("comfortable")}>
-                    Comfortable
+                <span id="settings-density-label" class="micro">{props.t("settings.density")}</span>
+                <div class="segmented" role="group" aria-labelledby="settings-density-label">
+                  <button type="button" classList={{ active: kernDensity() === "comfortable" }} onClick={() => setKernDensity("comfortable")}>
+                    {props.t("settings.comfortable")}
                   </button>
-                  <button classList={{ active: kernDensity() === "compact" }} onClick={() => setKernDensity("compact")}>
-                    Compact
-                  </button>
-                </div>
-              </div>
-              <div class="form-row">
-                <label class="micro">Motion</label>
-                <div class="segmented">
-                  <button classList={{ active: kernMotion() === "full" }} onClick={() => setKernMotion("full")}>
-                    Full
-                  </button>
-                  <button classList={{ active: kernMotion() === "reduced" }} onClick={() => setKernMotion("reduced")}>
-                    Reduced
-                  </button>
-                  <button classList={{ active: kernMotion() === "off" }} onClick={() => setKernMotion("off")}>
-                    Off
+                  <button type="button" classList={{ active: kernDensity() === "compact" }} onClick={() => setKernDensity("compact")}>
+                    {props.t("settings.compact")}
                   </button>
                 </div>
               </div>
               <div class="form-row">
-                <label class="micro">Status-reactive emblem</label>
-                <div class="segmented">
-                  <button classList={{ active: kernLiveLogo() }} onClick={() => setKernLiveLogo(true)}>
-                    Active
-                  </button>
-                  <button classList={{ active: !kernLiveLogo() }} onClick={() => setKernLiveLogo(false)}>
-                    Static
-                  </button>
+                <div>
+                  <span id="settings-lang-label" class="micro">{props.t("settings.language")}</span>
+                  <p class="micro faint">{props.t("settings.languageHint")}</p>
                 </div>
-              </div>
-              <div class="form-row">
-                <label class="micro">Subtle settle chimes</label>
-                <div class="segmented">
-                  <button classList={{ active: kernSound() }} onClick={() => setKernSound(true)}>
-                    On
+                <div id="lang" class="segmented" role="group" aria-labelledby="settings-lang-label">
+                  <button type="button" classList={{ active: props.lang === "fr" }} onClick={() => props.onLanguage("fr")}>
+                    Français
                   </button>
-                  <button classList={{ active: !kernSound() }} onClick={() => setKernSound(false)}>
-                    Off
+                  <button type="button" classList={{ active: props.lang === "en" }} onClick={() => props.onLanguage("en")}>
+                    English
                   </button>
                 </div>
               </div>
@@ -541,22 +966,41 @@ export default function Settings(props: Props) {
 
             <section class="settings-block">
               <div class="section-head">
-                <p class="micro">{props.t("settings.language")}</p>
-                <span class="settings-count-label">{props.lang === "fr" ? "Français" : "English"}</span>
+                <p class="micro">{props.t("settings.behaviorFeedback")}</p>
               </div>
               <div class="form-row">
-                <div>
-                  <label class="micro" for="lang">
-                    {props.t("settings.language")}
-                  </label>
-                  <p class="micro faint">{props.t("settings.languageHint")}</p>
-                </div>
-                <div id="lang" class="segmented">
-                  <button classList={{ active: props.lang === "fr" }} onClick={() => props.onLanguage("fr")}>
-                    Français
+                <span id="settings-motion-label" class="micro">{props.t("settings.motion")}</span>
+                <div class="segmented" role="group" aria-labelledby="settings-motion-label">
+                  <button type="button" classList={{ active: kernMotion() === "full" }} onClick={() => setKernMotion("full")}>
+                    {props.t("settings.full")}
                   </button>
-                  <button classList={{ active: props.lang === "en" }} onClick={() => props.onLanguage("en")}>
-                    English
+                  <button type="button" classList={{ active: kernMotion() === "reduced" }} onClick={() => setKernMotion("reduced")}>
+                    {props.t("settings.reduced")}
+                  </button>
+                  <button type="button" classList={{ active: kernMotion() === "off" }} onClick={() => setKernMotion("off")}>
+                    {props.t("settings.off")}
+                  </button>
+                </div>
+              </div>
+              <div class="form-row">
+                <span id="settings-emblem-label" class="micro">{props.t("settings.statusEmblem")}</span>
+                <div class="segmented" role="group" aria-labelledby="settings-emblem-label">
+                  <button type="button" classList={{ active: kernLiveLogo() }} onClick={() => setKernLiveLogo(true)}>
+                    {props.t("settings.active")}
+                  </button>
+                  <button type="button" classList={{ active: !kernLiveLogo() }} onClick={() => setKernLiveLogo(false)}>
+                    {props.t("settings.static")}
+                  </button>
+                </div>
+              </div>
+              <div class="form-row">
+                <span id="settings-chimes-label" class="micro">{props.t("settings.chimes")}</span>
+                <div class="segmented" role="group" aria-labelledby="settings-chimes-label">
+                  <button type="button" classList={{ active: kernSound() }} onClick={() => setKernSound(true)}>
+                    {props.t("settings.on")}
+                  </button>
+                  <button type="button" classList={{ active: !kernSound() }} onClick={() => setKernSound(false)}>
+                    {props.t("settings.off")}
                   </button>
                 </div>
               </div>
@@ -566,14 +1010,14 @@ export default function Settings(props: Props) {
           <Show when={section() === "spaces"}>
             <section class="settings-block">
               <div class="section-head">
-                <p class="micro">Spaces</p>
-                <span class="settings-count-label">{spaces().length} projects</span>
+                <p class="micro">{props.t("kern.spaces")}</p>
+                <span class="settings-count-label tabular">
+                  {spaces().length === 1 ? props.t("settings.spaceOne") : props.t("settings.spacesCount", { count: spaces().length })}
+                </span>
               </div>
-              <p class="settings-copy">
-                A Space is a real folder. Configure default model, agent, and Space instructions injected automatically into every session here.
-              </p>
+              <p class="settings-copy">{props.t("settings.spacesHint")}</p>
               <div class="provider-list">
-                <For each={spaces()} fallback={<p class="notification-empty">No projects yet.</p>}>
+                <For each={spaces()} fallback={<p class="notification-empty">{props.t("kern.noProjects")}</p>}>
                   {(project) => {
                     const editing = () => editingSpaceId() === project.id;
                     const startEdit = () => {
@@ -593,6 +1037,7 @@ export default function Settings(props: Props) {
                     };
                     const saveEdit = async () => {
                       setSavingSpace(true);
+                      setPaneError("");
                       try {
                         const updated = await api.updateProject(project.id, {
                           name: spaceName(),
@@ -602,86 +1047,135 @@ export default function Settings(props: Props) {
                         });
                         setSpaces((list) => list.map((p) => (p.id === updated.id ? updated : p)));
                         setEditingSpaceId(null);
-                        notify("Space updated", { tone: "success", timeout: 1800 });
+                        notify(props.t("settings.spaceUpdated"), { tone: "success", timeout: 1800 });
                       } catch (cause) {
-                        notify(cause instanceof Error ? cause.message : String(cause), { tone: "error" });
+                        setPaneError(cause instanceof Error ? cause.message : String(cause));
                       } finally {
                         setSavingSpace(false);
                       }
                     };
+                    const modelIds = () =>
+                      (props.models ?? []).map((m) => `${m.providerID}/${m.modelID}`);
+                    const agentNames = () =>
+                      (props.agents ?? []).map((a) => a.name);
                     return (
                       <div class="provider-row">
                         <div class="provider-row-main">
                           <div class="provider-meta">
                             <div class="provider-name">
                               <span>{project.name ?? project.worktree.split(/[\\/]/).filter(Boolean).pop()}</span>
-                              <Show when={project.instructions}>
-                                <span class="rc-status-pill ok">Custom instructions</span>
-                              </Show>
                             </div>
                             <div class="provider-subline">
                               <code>{project.worktree}</code>
+                              <Show when={project.instructions}>
+                                <span> · {props.t("settings.customInstructions")}</span>
+                              </Show>
                             </div>
                           </div>
-                          <button class="btn ghost small" onClick={startEdit}>
-                            {editing() ? "Close" : "Configure"}
+                          <button type="button" class="btn ghost small" aria-expanded={editing()} onClick={startEdit}>
+                            {editing() ? props.t("settings.close") : props.t("settings.configureSpace")}
                           </button>
-                          <button class="btn ghost small" onClick={() => props.onOpenSpace?.(project.id)}>
-                            Open
+                          <button type="button" class="btn ghost small" onClick={() => props.onOpenSpace?.(project.id)}>
+                            {props.t("kern.open")}
                           </button>
                         </div>
                         <Show when={editing()}>
-                          <div style={{ display: "grid", gap: "8px", "padding-top": "8px", "border-top": "1px solid var(--border-faint)" }}>
+                          <div class="space-edit-form">
                             <label class="studio-field">
-                              <span class="micro">Space name</span>
+                              <span class="micro">{props.t("settings.spaceName")}</span>
                               <input
                                 class="input"
                                 value={spaceName()}
                                 onInput={(e) => setSpaceName(e.currentTarget.value)}
-                                placeholder="Project display name"
+                                placeholder={props.t("settings.projectDisplayName")}
                               />
                             </label>
-                            <div style={{ display: "grid", "grid-template-columns": "1fr 1fr", gap: "8px" }}>
+                            <div class="space-edit-grid">
                               <label class="studio-field">
-                                <span class="micro">Default agent</span>
-                                <input
-                                  class="input"
-                                  value={spaceAgent()}
-                                  onInput={(e) => setSpaceAgent(e.currentTarget.value)}
-                                  placeholder="build or plan"
-                                />
+                                <span class="micro">{props.t("settings.defaultAgent")}</span>
+                                <Show
+                                  when={agentNames().length > 0}
+                                  fallback={
+                                    <input
+                                      class="input"
+                                      value={spaceAgent()}
+                                      onInput={(e) => setSpaceAgent(e.currentTarget.value)}
+                                      placeholder="build"
+                                    />
+                                  }
+                                >
+                                  <select
+                                    class="select"
+                                    value={spaceAgent()}
+                                    onChange={(e) => setSpaceAgent(e.currentTarget.value)}
+                                  >
+                                    <option value="">{props.t("settings.inheritDefault")}</option>
+                                    <For each={props.agents ?? []}>
+                                      {(agent) => <option value={agent.name}>{agent.name}</option>}
+                                    </For>
+                                    <Show when={spaceAgent() && !agentNames().includes(spaceAgent())}>
+                                      <option value={spaceAgent()}>{spaceAgent()}</option>
+                                    </Show>
+                                  </select>
+                                </Show>
                               </label>
                               <label class="studio-field">
-                                <span class="micro">Default model</span>
-                                <input
-                                  class="input"
-                                  value={spaceModel()}
-                                  onInput={(e) => setSpaceModel(e.currentTarget.value)}
-                                  placeholder="provider/model"
-                                />
+                                <span class="micro">{props.t("settings.defaultModel")}</span>
+                                <Show
+                                  when={modelIds().length > 0}
+                                  fallback={
+                                    <input
+                                      class="input"
+                                      value={spaceModel()}
+                                      onInput={(e) => setSpaceModel(e.currentTarget.value)}
+                                      placeholder="provider/model"
+                                    />
+                                  }
+                                >
+                                  <select
+                                    class="select"
+                                    value={spaceModel()}
+                                    onChange={(e) => setSpaceModel(e.currentTarget.value)}
+                                  >
+                                    <option value="">{props.t("settings.inheritDefault")}</option>
+                                    <For each={props.models ?? []}>
+                                      {(model) => {
+                                        const val = `${model.providerID}/${model.modelID}`;
+                                        return (
+                                          <option value={val}>
+                                            {model.name ? `${model.name} (${model.providerID})` : val}
+                                          </option>
+                                        );
+                                      }}
+                                    </For>
+                                    <Show when={spaceModel() && !modelIds().includes(spaceModel())}>
+                                      <option value={spaceModel()}>{spaceModel()}</option>
+                                    </Show>
+                                  </select>
+                                </Show>
                               </label>
                             </div>
                             <label class="studio-field">
-                              <span class="micro">Space instructions</span>
+                              <span class="micro">{props.t("settings.spaceInstructions")}</span>
                               <textarea
                                 class="input"
                                 rows={3}
-                                style={{ height: "auto", padding: "8px 10px" }}
                                 value={spaceInstructions()}
                                 onInput={(e) => setSpaceInstructions(e.currentTarget.value)}
-                                placeholder="Conventions, stack choices, or rules injected into every chat in this Space…"
+                                placeholder={props.t("settings.spaceInstructionsPlaceholder")}
                               />
                             </label>
-                            <div style={{ display: "flex", "justify-content": "flex-end", gap: "6px" }}>
-                              <button class="btn ghost small" onClick={() => setEditingSpaceId(null)}>
-                                Cancel
+                            <div class="space-edit-actions">
+                              <button type="button" class="btn ghost small" onClick={() => setEditingSpaceId(null)}>
+                                {props.t("common.cancel")}
                               </button>
                               <button
+                                type="button"
                                 class="btn primary small huly-glow"
                                 disabled={savingSpace()}
                                 onClick={() => void saveEdit()}
                               >
-                                {savingSpace() ? "Saving…" : "Save Space"}
+                                {savingSpace() ? props.t("settings.saving") : props.t("settings.saveSpace")}
                               </button>
                             </div>
                           </div>
@@ -697,8 +1191,60 @@ export default function Settings(props: Props) {
           <Show when={section() === "shortcuts"}>
             <section class="settings-block">
               <div class="section-head">
-                <p class="micro">Keyboard shortcuts</p>
-                <div class="segmented" role="group" aria-label="Shortcut modifier key">
+                <p class="micro">{props.t("settings.helpGettingStarted")}</p>
+              </div>
+              <div class="form-row">
+                <div>
+                  <span class="micro">{TOURS.core.title(props.t)}</span>
+                  <p class="micro faint">
+                    {TOURS.core.description(props.t)} · {TOURS.core.durationLabel(props.t)}
+                    {isTourCompleted("core") ? ` · ${props.t("tour.completedLabel")}` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="btn primary small huly-glow"
+                  onClick={() => void startTour("core")}
+                >
+                  <Icon name="play" size={12} /> {props.t("settings.replayGuidedTour")}
+                </button>
+              </div>
+              <div class="form-row">
+                <div>
+                  <span class="micro">{TOURS.models.title(props.t)}</span>
+                  <p class="micro faint">
+                    {TOURS.models.description(props.t)} · {TOURS.models.durationLabel(props.t)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="btn ghost small"
+                  onClick={() => void startTour("models")}
+                >
+                  {props.t("settings.startTour")}
+                </button>
+              </div>
+              <div class="form-row">
+                <div>
+                  <span class="micro">{TOURS.workbench.title(props.t)}</span>
+                  <p class="micro faint">
+                    {TOURS.workbench.description(props.t)} · {TOURS.workbench.durationLabel(props.t)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="btn ghost small"
+                  onClick={() => void startTour("workbench")}
+                >
+                  {props.t("settings.startTour")}
+                </button>
+              </div>
+            </section>
+
+            <section class="settings-block">
+              <div class="section-head">
+                <p class="micro">{props.t("settings.shortcutsNavGroup")}</p>
+                <div class="segmented" role="group" aria-label={props.t("settings.shortcutModifier")}>
                   <button
                     type="button"
                     classList={{ active: shortcutPlatform() === "ctrl" }}
@@ -720,35 +1266,48 @@ export default function Settings(props: Props) {
                 return (
                   <>
                     <div class="form-row">
-                      <span class="micro">Search chats, projects and actions</span>
+                      <span class="micro">{props.t("settings.searchChatsActions")}</span>
                       <span class="shortcut-keys">
                         <kbd class="kbd">{modKey()}</kbd>
                         <kbd class="kbd">K</kbd>
                       </span>
                     </div>
                     <div class="form-row">
-                      <span class="micro">New chat</span>
+                      <span class="micro">{props.t("settings.newChat")}</span>
                       <span class="shortcut-keys">
                         <kbd class="kbd">{modKey()}</kbd>
                         <kbd class="kbd">N</kbd>
                       </span>
                     </div>
                     <div class="form-row">
-                      <span class="micro">Open Settings</span>
+                      <span class="micro">{props.t("settings.openSettings")}</span>
                       <span class="shortcut-keys">
                         <kbd class="kbd">{modKey()}</kbd>
                         <kbd class="kbd">,</kbd>
                       </span>
                     </div>
                     <div class="form-row">
-                      <span class="micro">Close active chat tab</span>
+                      <span class="micro">{props.t("settings.closeActiveTab")}</span>
                       <span class="shortcut-keys">
                         <kbd class="kbd">{modKey()}</kbd>
                         <kbd class="kbd">W</kbd>
                       </span>
                     </div>
+                  </>
+                );
+              })()}
+            </section>
+
+            <section class="settings-block">
+              <div class="section-head">
+                <p class="micro">{props.t("settings.shortcutsPanelsGroup")}</p>
+              </div>
+              {(() => {
+                const modKey = () => (shortcutPlatform() === "mac" ? "⌘" : "Ctrl");
+                return (
+                  <>
                     <div class="form-row">
-                      <span class="micro">Toggle Studio split-view</span>
+                      <span class="micro">{props.t("settings.toggleStudioSplit")}</span>
                       <span class="shortcut-keys">
                         <kbd class="kbd">Shift</kbd>
                         <kbd class="kbd">{modKey()}</kbd>
@@ -756,29 +1315,35 @@ export default function Settings(props: Props) {
                       </span>
                     </div>
                     <div class="form-row">
-                      <span class="micro">Toggle Terminal</span>
+                      <span class="micro">{props.t("settings.toggleTerminal")}</span>
                       <span class="shortcut-keys">
                         <kbd class="kbd">Shift</kbd>
                         <kbd class="kbd">{modKey()}</kbd>
                         <kbd class="kbd">T</kbd>
                       </span>
                     </div>
-                    <div class="form-row">
-                      <span class="micro">Send message</span>
-                      <span class="shortcut-keys">
-                        <kbd class="kbd">Enter</kbd>
-                      </span>
-                    </div>
-                    <div class="form-row">
-                      <span class="micro">New line in the composer</span>
-                      <span class="shortcut-keys">
-                        <kbd class="kbd">Shift</kbd>
-                        <kbd class="kbd">Enter</kbd>
-                      </span>
-                    </div>
                   </>
                 );
               })()}
+            </section>
+
+            <section class="settings-block">
+              <div class="section-head">
+                <p class="micro">{props.t("settings.shortcutsComposerGroup")}</p>
+              </div>
+              <div class="form-row">
+                <span class="micro">{props.t("settings.sendMessage")}</span>
+                <span class="shortcut-keys">
+                  <kbd class="kbd">Enter</kbd>
+                </span>
+              </div>
+              <div class="form-row">
+                <span class="micro">{props.t("settings.newLine")}</span>
+                <span class="shortcut-keys">
+                  <kbd class="kbd">Shift</kbd>
+                  <kbd class="kbd">Enter</kbd>
+                </span>
+              </div>
             </section>
           </Show>
 
@@ -786,29 +1351,26 @@ export default function Settings(props: Props) {
             <section class="settings-block">
               <div class="section-head">
                 <p class="micro">{props.t("settings.permissions")}</p>
-                <span class={`rc-status-pill ${neverAsk() ? "warn" : "ok"}`}>
-                  <Icon name={neverAsk() ? "alert-triangle" : "shield"} size={12} />
+                <span class="settings-count-label">
                   {neverAsk() ? props.t("settings.neverAskOn") : props.t("settings.neverAskOff")}
                 </span>
               </div>
               <p class="settings-copy">{props.t("settings.neverAskHint")}</p>
-              <div class="form-row permission-toggle-row">
+              <label for="perm-never-ask" class="form-row permission-toggle-row">
                 <div>
                   <span class="micro">{props.t("settings.neverAsk")}</span>
                   <p class="micro faint">{props.t("settings.neverAskToggleHint")}</p>
                 </div>
-                <button
-                  class="rc-switch"
-                  classList={{ on: neverAsk() }}
-                  role="switch"
-                  aria-checked={neverAsk()}
-                  aria-label={props.t("settings.neverAsk")}
+                <input
+                  id="perm-never-ask"
+                  ref={(el) => el.setAttribute("switch", "")}
+                  type="checkbox"
+                  class="rc-native-switch"
+                  checked={neverAsk()}
                   disabled={savingPermissions()}
-                  onClick={() => void toggleNeverAsk()}
-                >
-                  <span />
-                </button>
-              </div>
+                  onChange={() => void toggleNeverAsk()}
+                />
+              </label>
               <Show when={neverAsk()}>
                 <div class="rc-permission-warning">
                   <Icon name="alert" size={15} />
@@ -826,34 +1388,94 @@ export default function Settings(props: Props) {
           <Show when={section() === "mcp"}>
             <section class="settings-block">
               <div class="section-head">
-                <p class="micro">MCP servers</p>
-                <button class="btn ghost small" onClick={() => void loadMcp()}>
-                  <Icon name="refresh" size={13} /> Refresh
+                <p class="micro">{props.t("settings.mcpBuiltin")}</p>
+                <Show when={builtinMcp()}>
+                  <span class="settings-count-label">{props.t("settings.mcpBuiltinActive")}</span>
+                </Show>
+              </div>
+              <Show when={builtinMcp()}>
+                {(info) => (
+                  <>
+                    <p class="settings-copy">
+                      {props.t("settings.mcpBuiltinDesc", {
+                        uiCount: info().uiSkillCount,
+                        total: info().skillCount,
+                      })}
+                    </p>
+                    <p class="micro faint">
+                      {props.t("settings.mcpBuiltinTools", { list: info().tools.join(", ") })}
+                    </p>
+                    <Show when={info().hostReaCli}>
+                      <p class="micro faint">
+                        {props.t("settings.mcpHostRea")}
+                      </p>
+                    </Show>
+                    <div class="form-row">
+                      <span class="micro faint">
+                        {info().skillCount} skills · {info().reSkillCount} RE · {info().uiSkillCount} UI
+                      </span>
+                      <button
+                        type="button"
+                        class="btn ghost small"
+                        onClick={() => setShowBuiltinSkills((v) => !v)}
+                      >
+                        {showBuiltinSkills() ? props.t("settings.hideSkills") : props.t("settings.showSkills")}
+                      </button>
+                    </div>
+                    <Show when={showBuiltinSkills()}>
+                      <div class="provider-list">
+                        <For each={info().skills}>
+                          {(sk) => (
+                            <div class="provider-row">
+                              <div class="provider-row-main">
+                                <div class="provider-meta">
+                                  <span class="provider-name">{sk.displayName}</span>
+                                  <div class="provider-subline">
+                                    <span>{sk.category === "re" ? "RE" : "UI"} · {sk.fileCount} docs</span>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </>
+                )}
+              </Show>
+            </section>
+
+            <section class="settings-block">
+              <div class="section-head">
+                <p class="micro">{props.t("settings.mcpExternal")}</p>
+                <button type="button" class="btn ghost small" onClick={() => void loadMcp()}>
+                  <Icon name="refresh" size={13} /> {props.t("settings.refresh")}
                 </button>
               </div>
               <p class="settings-copy">
-                Remote servers with OAuth are authorized in your browser. Tokens stay in the local credential vault.
+                {props.t("settings.mcpExternalHint")} · {props.t("settings.remoteOauthHint")}
               </p>
               <div class="provider-list">
-                <For each={Object.entries(mcpServers())} fallback={<p class="notification-empty">No MCP servers configured.</p>}>
+                <For each={Object.entries(mcpServers())} fallback={<p class="notification-empty">{props.t("settings.noMcp")}</p>}>
                   {([name, server]) => (
                     <div class="provider-row">
                       <div class="provider-row-main">
                         <div class="provider-meta">
                           <span class="provider-name">{name}</span>
                           <div class="provider-subline">
-                            <span>{server.type === "remote" ? server.url : "Local stdio bridge"}</span>
+                            <span>{server.type === "remote" ? server.url : props.t("settings.localStdio")}</span>
                           </div>
                         </div>
                         <Show when={server.type === "remote" && server.oauth}>
-                          <span class={`rc-status-pill ${mcpStatus()[name]?.status === "connected" ? "ok" : mcpStatus()[name]?.status === "error" ? "warn" : ""}`}>
+                          <span class="settings-count-label">
                             {mcpStatus()[name]?.status === "connected"
-                              ? "Connected"
+                              ? props.t("settings.connectedState")
                               : mcpStatus()[name]?.status === "error"
-                                ? "Error"
-                                : "Idle"}
+                                ? props.t("settings.errorState")
+                                : props.t("settings.idleState")}
                           </span>
                           <button
+                            type="button"
                             class="btn ghost small"
                             disabled={mcpBusy() === name}
                             onClick={() =>
@@ -862,11 +1484,11 @@ export default function Settings(props: Props) {
                                 : void connectMcp(name)
                             }
                           >
-                            {mcpStatus()[name]?.status === "connected" ? "Disconnect" : "Connect"}
+                            {mcpStatus()[name]?.status === "connected" ? props.t("settings.disconnect") : props.t("settings.connect")}
                           </button>
                         </Show>
                         <Show when={server.type === "local"}>
-                          <span class="rc-status-pill">stdio</span>
+                          <span class="settings-count-label">stdio</span>
                         </Show>
                       </div>
                       <Show when={mcpStatus()[name]?.url}>
@@ -885,7 +1507,7 @@ export default function Settings(props: Props) {
                               onClick={() => void copyValue(authUrl(), `mcp-${name}`)}
                             >
                               <Icon name={copiedField() === `mcp-${name}` ? "check" : "copy"} size={12} />
-                              {copiedField() === `mcp-${name}` ? "Copied" : "Copy URL"}
+                              {copiedField() === `mcp-${name}` ? props.t("settings.copied") : props.t("settings.copyUrl")}
                             </button>
                           </div>
                         )}
@@ -900,14 +1522,14 @@ export default function Settings(props: Props) {
           <Show when={section() === "plugins"}>
             <section class="settings-block">
               <div class="section-head">
-                <p class="micro">Plugins</p>
-                <span class="settings-count-label">{plugins().filter((plugin) => plugin.enabled).length} enabled</span>
+                <p class="micro">{props.t("settings.pluginsNav")}</p>
+                <span class="settings-count-label tabular">
+                  {props.t("settings.pluginsEnabled", { count: plugins().filter((plugin) => plugin.enabled).length })}
+                </span>
               </div>
-              <p class="settings-copy">
-                Plugins are declared in rcode.json. T3 Node bridges require experimental.t3 = true and a signed-off portability sheet.
-              </p>
+              <p class="settings-copy">{props.t("settings.pluginsHint")}</p>
               <div class="provider-list">
-                <For each={plugins()} fallback={<p class="notification-empty">No plugins configured.</p>}>
+                <For each={plugins()} fallback={<p class="notification-empty">{props.t("settings.noPlugins")}</p>}>
                   {(plugin) => (
                     <div class="provider-row">
                       <div class="provider-row-main">
@@ -915,13 +1537,13 @@ export default function Settings(props: Props) {
                           <span class="provider-name">{plugin.id}</span>
                           <div class="provider-subline">
                             <span>
-                              {plugin.runtime ?? "Unknown runtime"} · {plugin.manifest ?? "No manifest"} ·{" "}
-                              {plugin.capabilities.join(", ") || "No capabilities"}
+                              {plugin.runtime ?? props.t("settings.unknownRuntime")} · {plugin.manifest ?? props.t("settings.noManifest")} ·{" "}
+                              {plugin.capabilities.join(", ") || props.t("settings.noCapabilities")}
                             </span>
                           </div>
                         </div>
-                        <span class={`rc-status-pill ${plugin.enabled ? "ok" : ""}`}>
-                          {plugin.enabled ? "Enabled" : "Disabled"}
+                        <span class="settings-count-label">
+                          {plugin.enabled ? props.t("settings.enabled") : props.t("settings.disabled")}
                         </span>
                       </div>
                     </div>
@@ -936,143 +1558,122 @@ export default function Settings(props: Props) {
               <div class="section-head">
                 <p class="micro">{props.t("settings.providers")}</p>
                 <div class="row">
-                  <span class="settings-count-label">
-                    {configuredCount()} connected · {Object.keys(props.providers).length} total
+                  <span class="settings-count-label tabular">
+                    {props.t("settings.totalProviders", { connected: configuredCount(), total: Object.keys(props.providers).length })}
                   </span>
-                  <button class="btn ghost small" onClick={() => void refreshCatalog()}>
+                  <button type="button" class="btn ghost small" onClick={() => void refreshCatalog()}>
                     <Icon name="refresh" size={13} /> {props.t("settings.refreshCatalog")}
                   </button>
                 </div>
               </div>
               <p class="settings-copy settings-provider-hint">{props.t("settings.providerHint")}</p>
-              <div class="search-field provider-search-x">
-                <Icon name="search" size={14} />
-                <input
-                  value={providerQuery()}
-                  placeholder={props.t("settings.filterProviders")}
-                  onInput={(event) => setProviderQuery(event.currentTarget.value)}
-                />
-              </div>
-              <div class="provider-list">
-                <For each={providerList()} fallback={<p class="settings-copy">{props.t("settings.noProviders")}</p>}>
-                  {(provider) => {
-                    const isOpen = () => keyFor() === provider.id;
-                    const brand = () => providerBrand(provider.id);
-                    return (
-                      <div class="provider-row provider-row-key" classList={{ configured: Boolean(provider.configured) }}>
-                        <div class="provider-row-main">
-                          <span class="provider-logo">
-                            <BrandIcon name={brand()} size={15} color={BRAND_COLORS[brand()] ?? "currentColor"} />
-                          </span>
-                          <div class="provider-meta">
-                            <div class="provider-name">
-                              <span>{provider.name || provider.id}</span>
-                              <Show when={provider.configured}>
-                                <span class="rc-status-pill ok">
-                                  <Icon name="check" size={11} /> Connected
-                                </span>
-                              </Show>
-                            </div>
-                            <div class="provider-subline">
-                              <span>{provider.modelCount} {props.t("settings.models")}</span>
-                              <Show when={provider.env?.length}>
-                                <span> · </span>
-                                <code>{provider.env!.join(", ")}</code>
-                              </Show>
-                            </div>
-                          </div>
-                          <button
-                            class="btn ghost small"
-                            onClick={() => {
-                              setKeyFor((value) => (value === provider.id ? null : provider.id));
-                              setProviderStatus((status) => ({ ...status, [provider.id]: "" }));
-                            }}
-                          >
-                            {isOpen() ? props.t("common.cancel") : props.t("settings.configure")}
-                          </button>
-                        </div>
-                        <div class="rc-collapse" data-open={isOpen() ? "true" : "false"}>
-                          <div class="rc-collapse-inner">
-                            <div class="provider-key provider-key-inline">
-                              <input
-                                class="input"
-                                type="password"
-                                placeholder={props.t("settings.apiKey")}
-                                value={providerKeys()[provider.id] ?? ""}
-                                onInput={(event) =>
-                                  setProviderKeys((keys) => ({ ...keys, [provider.id]: event.currentTarget.value }))
-                                }
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter") void saveProviderKey(provider);
-                                  if (event.key === "Escape") setKeyFor(null);
-                                }}
-                              />
-                              <button
-                                class="btn primary small"
-                                disabled={savingProvider() === provider.id || !(providerKeys()[provider.id] ?? "").trim()}
-                                onClick={() => void saveProviderKey(provider)}
-                              >
-                                {savingProvider() === provider.id ? "Saving…" : props.t("settings.save")}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                        <Show when={providerStatus()[provider.id]}>
-                          <span class="provider-status-line">{providerStatus()[provider.id]}</span>
-                        </Show>
-                      </div>
-                    );
-                  }}
-                </For>
+              <div class="provider-toolbar" data-tour="settings-providers-toolbar">
+                <div class="search-field provider-search-x">
+                  <Icon name="search" size={14} />
+                  <label class="visually-hidden" for="provider-filter-input">
+                    {props.t("settings.filterProviders")}
+                  </label>
+                  <input
+                    id="provider-filter-input"
+                    value={providerQuery()}
+                    placeholder={props.t("settings.filterProviders")}
+                    onInput={(event) => setProviderQuery(event.currentTarget.value)}
+                  />
+                </div>
+                <div class="segmented" role="group" aria-label={props.t("settings.providers")}>
+                  <button
+                    type="button"
+                    classList={{ active: providerFilter() === "all" }}
+                    onClick={() => setProviderFilter("all")}
+                  >
+                    {props.t("settings.filterAll")}
+                  </button>
+                  <button
+                    type="button"
+                    classList={{ active: providerFilter() === "active" }}
+                    onClick={() => setProviderFilter("active")}
+                  >
+                    {props.t("settings.filterActive")} ({configuredCount()})
+                  </button>
+                </div>
               </div>
 
-              <details class="custom-provider">
-                <summary class="micro">{props.t("settings.addProvider")}</summary>
-                <div class="custom-grid">
-                  <label class="micro faint">
-                    {props.t("settings.customId")}
-                    <input class="input" placeholder="nvidia" value={customId()} onInput={(event) => setCustomId(event.currentTarget.value)} />
-                  </label>
-                  <label class="micro faint">
-                    {props.t("settings.customName")}
-                    <input class="input" placeholder="NVIDIA" value={customName()} onInput={(event) => setCustomName(event.currentTarget.value)} />
-                  </label>
-                  <label class="micro faint">
-                    {props.t("settings.customBase")}
-                    <input class="input" placeholder="https://integrate.api.nvidia.com/v1" value={customBase()} onInput={(event) => setCustomBase(event.currentTarget.value)} />
-                  </label>
-                  <label class="micro faint">
-                    {props.t("settings.customProtocol")}
-                    <select class="select" value={customProtocol()} onChange={(event) => setCustomProtocol(event.currentTarget.value)}>
-                      <option value="chat-completions">chat-completions</option>
-                      <option value="responses">responses</option>
-                      <option value="messages">messages (Anthropic)</option>
-                      <option value="openai-compatible">openai-compatible</option>
-                      <option value="anthropic-compatible">anthropic-compatible</option>
-                    </select>
-                  </label>
-                  <label class="micro faint custom-wide">
-                    {props.t("settings.customModels")}
-                    <input class="input" placeholder="meta/llama-3.1-70b-instruct" value={customModels()} onInput={(event) => setCustomModels(event.currentTarget.value)} />
-                  </label>
-                  <label class="micro faint">
-                    {props.t("settings.customKey")}
-                    <input class="input" type="password" value={customKey()} onInput={(event) => setCustomKey(event.currentTarget.value)} />
-                  </label>
+              <Show
+                when={providerList().length > 0}
+                fallback={<p class="settings-copy">{props.t("settings.noProviders")}</p>}
+              >
+                <Show when={configuredProviders().length > 0 && catalogProviders().length > 0 && providerFilter() === "all"}>
+                  <p class="provider-group-label">{props.t("settings.connectedGroup")}</p>
+                </Show>
+                <div class="provider-list">
+                  <For each={configuredProviders()}>{renderProviderRow}</For>
                 </div>
-                <button class="btn primary small" onClick={() => void addCustomProvider()}>
-                  {props.t("settings.add")}
+                <Show when={catalogProviders().length > 0}>
+                  <Show when={configuredProviders().length > 0 && providerFilter() === "all"}>
+                    <p class="provider-group-label">{props.t("settings.catalogGroup")}</p>
+                  </Show>
+                  <div class="provider-list">
+                    <For each={catalogProviders()}>{renderProviderRow}</For>
+                  </div>
+                </Show>
+              </Show>
+
+              <div class="custom-provider">
+                <button
+                  type="button"
+                  class="btn ghost small custom-provider-trigger"
+                  aria-expanded={customOpen()}
+                  onClick={() => setCustomOpen((open) => !open)}
+                >
+                  <Icon name={customOpen() ? "chevron-down" : "plus"} size={13} />
+                  {props.t("settings.addProvider")}
                 </button>
-              </details>
+                <Show when={customOpen()}>
+                  <div class="custom-grid">
+                    <label class="micro faint">
+                      {props.t("settings.customId")}
+                      <input class="input" placeholder="nvidia" value={customId()} onInput={(event) => setCustomId(event.currentTarget.value)} />
+                    </label>
+                    <label class="micro faint">
+                      {props.t("settings.customName")}
+                      <input class="input" placeholder="NVIDIA" value={customName()} onInput={(event) => setCustomName(event.currentTarget.value)} />
+                    </label>
+                    <label class="micro faint">
+                      {props.t("settings.customBase")}
+                      <input class="input" placeholder="https://integrate.api.nvidia.com/v1" value={customBase()} onInput={(event) => setCustomBase(event.currentTarget.value)} />
+                    </label>
+                    <label class="micro faint">
+                      {props.t("settings.customProtocol")}
+                      <select class="select" value={customProtocol()} onChange={(event) => setCustomProtocol(event.currentTarget.value)}>
+                        <option value="chat-completions">chat-completions</option>
+                        <option value="responses">responses</option>
+                        <option value="messages">messages (Anthropic)</option>
+                        <option value="openai-compatible">openai-compatible</option>
+                        <option value="anthropic-compatible">anthropic-compatible</option>
+                      </select>
+                    </label>
+                    <label class="micro faint custom-wide">
+                      {props.t("settings.customModels")}
+                      <input class="input" placeholder="meta/llama-3.1-70b-instruct" value={customModels()} onInput={(event) => setCustomModels(event.currentTarget.value)} />
+                    </label>
+                    <label class="micro faint">
+                      {props.t("settings.customKey")}
+                      <input class="input" type="password" autocomplete="off" value={customKey()} onInput={(event) => setCustomKey(event.currentTarget.value)} />
+                    </label>
+                  </div>
+                  <button type="button" class="btn primary small" onClick={() => void addCustomProvider()}>
+                    {props.t("settings.add")}
+                  </button>
+                </Show>
+              </div>
             </section>
           </Show>
 
           <Show when={section() === "connection"}>
-            <section class="settings-block">
+            <section class="settings-block" data-tour="settings-connection-card">
               <div class="section-head">
                 <p class="micro">{props.t("settings.auth")}</p>
-                <span class={`rc-status-pill ${opencodeConnected() ? "ok" : ""}`}>
-                  <Icon name={opencodeConnected() ? "check" : "info"} size={12} />
+                <span class="settings-count-label">
                   {opencodeConnected() ? props.t("settings.connected") : props.t("settings.disconnected")}
                 </span>
               </div>
@@ -1099,7 +1700,7 @@ export default function Settings(props: Props) {
                         </div>
                       )}
                     </For>
-                    <button class="btn ghost small" onClick={() => void logout()}>
+                    <button type="button" class="btn ghost small" onClick={() => void logout()}>
                       {props.t("settings.disconnect")}
                     </button>
                   </div>
@@ -1107,12 +1708,12 @@ export default function Settings(props: Props) {
               >
                 <div class="auth-grid">
                   <div class="auth-card">
-                    <p class="micro">OpenCode Console</p>
+                    <p class="micro">{props.t("settings.console")}</p>
                     <p class="micro faint">{props.t("settings.consoleHint")}</p>
                     <Show
                       when={device()}
                       fallback={
-                        <button class="btn primary small auth-connect-btn" onClick={() => void startDevice()}>
+                        <button type="button" class="btn primary small auth-connect-btn" onClick={() => void startDevice()}>
                           {props.t("settings.connect")}
                         </button>
                       }
@@ -1128,7 +1729,7 @@ export default function Settings(props: Props) {
                               onClick={() => void copyValue(start().userCode, "device-code")}
                             >
                               <Icon name={copiedField() === "device-code" ? "check" : "copy"} size={12} />
-                              {copiedField() === "device-code" ? "Copied" : "Copy code"}
+                              {copiedField() === "device-code" ? props.t("settings.copied") : props.t("settings.copyCode")}
                             </button>
                           </div>
                           <div class="device-actions">
@@ -1145,7 +1746,7 @@ export default function Settings(props: Props) {
                               onClick={() => void copyValue(start().verificationUri, "device-url")}
                             >
                               <Icon name={copiedField() === "device-url" ? "check" : "copy"} size={12} />
-                              {copiedField() === "device-url" ? "Copied" : "Copy URL"}
+                              {copiedField() === "device-url" ? props.t("settings.copied") : props.t("settings.copyUrl")}
                             </button>
                           </div>
                           <div class="device-url-row">
@@ -1160,14 +1761,20 @@ export default function Settings(props: Props) {
                     <p class="micro">{props.t("settings.apiKeyCard")}</p>
                     <p class="micro faint">{props.t("settings.apiKeyHint")}</p>
                     <div class="row auth-key-row">
+                      <label class="visually-hidden" for="service-api-key">
+                        {props.t("settings.apiKeyCard")}
+                      </label>
                       <input
+                        id="service-api-key"
                         class="input"
                         type="password"
+                        autocomplete="off"
                         placeholder="sk-…"
                         value={apiKey()}
                         onInput={(event) => setApiKey(event.currentTarget.value)}
                       />
                       <button
+                        type="button"
                         class="btn small"
                         disabled={!apiKey().trim()}
                         onClick={() => void saveKey()}
@@ -1178,9 +1785,32 @@ export default function Settings(props: Props) {
                   </div>
                 </div>
               </Show>
-              <Show when={authError()}>
-                <p class="error-text">{authError()}</p>
-              </Show>
+
+              <div class="auth-card auth-card-standalone">
+                <div class="section-head">
+                  <p class="micro">{props.t("settings.antigravityTitle")}</p>
+                  <span class="settings-count-label">
+                    {agyStatus()?.installed
+                      ? props.t("settings.antigravityReadyBadge", { count: agyStatus()?.modelCount ?? 0 })
+                      : props.t("settings.antigravityUnavailable")}
+                  </span>
+                </div>
+                <p class="micro faint">
+                  {agyStatus()?.installed
+                    ? props.t("settings.antigravityDetected", { path: agyStatus()?.binary ?? "agy" })
+                    : props.t("settings.antigravityMissing")}
+                </p>
+                <Show when={agyStatus()?.installed}>
+                  <button
+                    type="button"
+                    class="btn primary small auth-connect-btn"
+                    disabled={agyLoggingIn()}
+                    onClick={() => void loginAntigravity()}
+                  >
+                    {agyLoggingIn() ? props.t("settings.antigravityLoggingIn") : props.t("settings.antigravityLogin")}
+                  </button>
+                </Show>
+              </div>
             </section>
           </Show>
 
@@ -1194,10 +1824,9 @@ export default function Settings(props: Props) {
                     class="btn ghost small"
                     onClick={() => void api.usage().then(setUsage).catch(() => undefined)}
                   >
-                    <Icon name="refresh" size={12} /> Refresh
+                    <Icon name="refresh" size={12} /> {props.t("settings.refresh")}
                   </button>
-                  <span class={`rc-status-pill ${usage()?.connected ? "ok" : ""}`}>
-                    <Icon name={usage()?.connected ? "check" : "info"} size={12} />
+                  <span class="settings-count-label">
                     {usage()?.connected ? props.t("settings.connected") : props.t("settings.disconnected")}
                   </span>
                 </div>
@@ -1207,7 +1836,7 @@ export default function Settings(props: Props) {
                   {(orgLabel) => (
                     <div class="usage-org-row">
                       <span class="usage-org-name">{orgLabel()}</span>
-                      <span class="settings-count-label">Workspace</span>
+                      <span class="settings-count-label">{props.t("settings.workspace")}</span>
                     </div>
                   )}
                 </Show>
@@ -1215,8 +1844,8 @@ export default function Settings(props: Props) {
                   when={usage() && meterList(usage()!).length > 0}
                   fallback={
                     <p class="usage-empty-hint">
-                      No active usage quota meters reported for this workspace
-                      {usage()?.budgets?.length ? ` · ${usage()!.budgets!.length} budget rule(s) configured` : "."}
+                      {props.t("settings.noMeters")}
+                      {usage()?.budgets?.length ? ` · ${props.t("settings.budgetRules", { count: usage()!.budgets!.length })}` : "."}
                     </p>
                   }
                 >
@@ -1236,9 +1865,9 @@ export default function Settings(props: Props) {
                   </div>
                 </Show>
               </Show>
-              <Show when={usage() && !usage()?.connected}>
+              <Show when={!usage() || !usage()?.connected}>
                 <p class="usage-empty-hint">{props.t("settings.usageHint")}</p>
-                <button class="btn primary small" style={{ "align-self": "flex-start", "margin-bottom": "14px" }} onClick={() => setSection("connection")}>
+                <button type="button" class="btn primary small auth-connect-btn" onClick={() => selectSection("connection")}>
                   {props.t("settings.connect")}
                 </button>
               </Show>
@@ -1248,4 +1877,27 @@ export default function Settings(props: Props) {
       </div>
     </div>
   );
+}
+
+function SECTION_LABELS_LOCALE(section: SettingsSection, t: T): string {
+  switch (section) {
+    case "appearance":
+      return t("settings.appearance");
+    case "spaces":
+      return t("kern.spaces");
+    case "shortcuts":
+      return t("settings.helpNav");
+    case "permissions":
+      return t("settings.permissions");
+    case "providers":
+      return t("settings.providers");
+    case "mcp":
+      return "MCP";
+    case "plugins":
+      return t("settings.pluginsNav");
+    case "connection":
+      return t("settings.connection");
+    case "usage":
+      return t("settings.usageNav");
+  }
 }

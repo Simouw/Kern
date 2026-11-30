@@ -14,16 +14,16 @@ echo "==> UI"
 if [ ! -d ui/node_modules ]; then
   (cd ui && npm ci)
 fi
-(cd ui && npm run typecheck && npm run build)
+(cd ui && npm run typecheck && npm run check:i18n && npm run build)
 
 echo "==> Release binary"
-cargo build --release -p rcode-cli
+cargo build --release -p kern-cli
 
 echo "==> Package"
 NAME="kern-${VERSION}-${TARGET}"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
-cp "target/release/rcode" "$STAGE/"
+cp "target/release/kern" "$STAGE/"
 cp README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md "$STAGE/"
 mkdir -p dist
 tar -C "$STAGE" -czf "dist/${NAME}.tar.gz" .

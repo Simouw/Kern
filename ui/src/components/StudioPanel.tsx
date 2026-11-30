@@ -10,7 +10,7 @@ import type { T } from "../i18n";
 import { notify } from "../toast";
 import { onStudioCommand } from "../studioBus";
 import { Icon } from "../kern/icons";
-import { openFilePeek, studioCompat, studioPreviewTick } from "../kern/store";
+import { lang, openFilePeek, studioCompat, studioPreviewTick } from "../kern/store";
 
 type Props = {
   t: T;
@@ -41,17 +41,23 @@ export default function StudioPanel(props: Props) {
 
   const attachments = () => studio()?.attachments ?? [];
 
+  function previewUrl(base: string) {
+    const url = new URL(base);
+    url.searchParams.set("lang", lang());
+    return url.toString();
+  }
+
   createEffect(() => props.onAttachmentCountChange?.(attachments().length));
 
   function message(event: MessageEvent) {
     const data = event.data;
     const current = studio();
     if (!data || !current) return;
-    if (data.type === "rcode-inspect-toggle" && data.token === current.token) {
+    if (data.type === "kern-inspect-toggle" && data.token === current.token) {
       toggleSelectMode();
       return;
     }
-    if (data.type === "rcode-comment-save" && data.token === current.token) {
+    if (data.type === "kern-comment-save" && data.token === current.token) {
       const body = String(data.body ?? "").trim();
       if (!body) return;
       const selection = (data.selection ?? null) as Selection | null;
@@ -87,11 +93,11 @@ export default function StudioPanel(props: Props) {
       })();
       return;
     }
-    if (data.type === "rcode-comment-delete" && data.token === current.token) {
+    if (data.type === "kern-comment-delete" && data.token === current.token) {
       void removeAttachment({ id: String(data.id) } as StudioAttachment);
       return;
     }
-    if (data.type !== "rcode-selection" || data.token !== current.token) return;
+    if (data.type !== "kern-selection" || data.token !== current.token) return;
     const payload = {
       url: data.url,
       viewport: data.viewport,
@@ -120,8 +126,8 @@ export default function StudioPanel(props: Props) {
     window.addEventListener("message", message);
     window.addEventListener("keydown", shortcut);
     const syncAttachments = () => void refresh();
-    window.addEventListener("rcode:studio-attachments-changed", syncAttachments);
-    onCleanup(() => window.removeEventListener("rcode:studio-attachments-changed", syncAttachments));
+    window.addEventListener("kern:studio-attachments-changed", syncAttachments);
+    onCleanup(() => window.removeEventListener("kern:studio-attachments-changed", syncAttachments));
   });
   onCleanup(() => {
     window.removeEventListener("message", message);
@@ -154,9 +160,9 @@ export default function StudioPanel(props: Props) {
     const tick = studioPreviewTick();
     if (tick > 0 && tick !== lastPreviewTick && studio() && frame) {
       lastPreviewTick = tick;
-      const base = studio()!.previewUrl;
-      const sep = base.includes("?") ? "&" : "?";
-      frame.src = `${base}${sep}_ts=${tick}`;
+      const next = new URL(previewUrl(studio()!.previewUrl));
+      next.searchParams.set("_ts", String(tick));
+      frame.src = next.toString();
       void checkPreview();
       setLiveUpdated(true);
       const timer = window.setTimeout(() => setLiveUpdated(false), 3200);
@@ -186,7 +192,7 @@ export default function StudioPanel(props: Props) {
         selection: attachment.selection ?? null,
       }));
     frame.contentWindow.postMessage(
-      { type: "rcode-annotations", token: info.token, annotations },
+      { type: "kern-annotations", token: info.token, annotations },
       "*",
     );
   }
@@ -260,7 +266,7 @@ export default function StudioPanel(props: Props) {
           toggleSelectMode();
           break;
         case "refresh":
-          if (frame && studio()) frame.src = studio()!.previewUrl;
+          if (frame && studio()) frame.src = previewUrl(studio()!.previewUrl);
           void checkPreview();
           break;
         case "toggle-chat":
@@ -284,16 +290,16 @@ export default function StudioPanel(props: Props) {
       <header class="studio-head">
         <div class="studio-head-copy">
           <p class="studio-title-label">
-            Studio
+            {props.t("kern.studioLabel")}
             <Show when={liveUpdated()}>
-              <span class="studio-updated-badge">Updated</span>
+              <span class="studio-updated-badge">{props.t("studio.updated")}</span>
             </Show>
           </p>
           <p class="studio-sub">
             {studio()
               ? `${props.t("studio.live")} · ${studio()!.source}`
               : studioCompat()?.frameworks.length
-                ? `Detected: ${studioCompat()!.frameworks.join(", ")}`
+                ? props.t("studio.detectedFrameworks", { list: studioCompat()!.frameworks.join(", ") })
                 : props.t("studio.subtitle")}
           </p>
         </div>
@@ -302,27 +308,27 @@ export default function StudioPanel(props: Props) {
             <button
               class="btn tiny onlook-select-btn"
               classList={{ active: selectMode() }}
-              title="Pick element in preview (⌘I)"
+              title={props.t("studio.pickElement")}
               onClick={toggleSelectMode}
             >
-              <Icon name="target" size={12} /> {selectMode() ? "Selecting…" : "Select"}
+              <Icon name="target" size={12} /> {selectMode() ? props.t("studio.selecting") : props.t("studio.select")}
             </button>
-            <div class="onlook-vp-group" role="group" aria-label="Preview viewport">
+            <div class="onlook-vp-group" role="group" aria-label={props.t("studio.viewport")}>
               <button
                 type="button"
                 class="onlook-vp-btn"
                 classList={{ active: viewportMode() === "desktop" }}
                 onClick={() => setViewportMode("desktop")}
-                title="Desktop (100%)"
+                title={props.t("studio.desktop")}
               >
-                Full
+                {props.t("studio.fullViewport")}
               </button>
               <button
                 type="button"
                 class="onlook-vp-btn"
                 classList={{ active: viewportMode() === "tablet" }}
                 onClick={() => setViewportMode("tablet")}
-                title="Tablet (768px)"
+                title={props.t("studio.tablet")}
               >
                 768
               </button>
@@ -331,7 +337,7 @@ export default function StudioPanel(props: Props) {
                 class="onlook-vp-btn"
                 classList={{ active: viewportMode() === "mobile" }}
                 onClick={() => setViewportMode("mobile")}
-                title="Mobile (390px)"
+                title={props.t("studio.mobile")}
               >
                 390
               </button>
@@ -341,7 +347,7 @@ export default function StudioPanel(props: Props) {
               title={props.t("studio.refresh")}
               aria-label={props.t("studio.refresh")}
               onClick={() => {
-                if (frame && studio()) frame.src = studio()!.previewUrl;
+                if (frame && studio()) frame.src = previewUrl(studio()!.previewUrl);
                 void checkPreview();
               }}
             >
@@ -427,8 +433,8 @@ export default function StudioPanel(props: Props) {
               <iframe
                 ref={frame}
                 class="studio-frame"
-                title="Studio live"
-                src={info().previewUrl}
+                title={props.t("studio.liveTitle")}
+                src={previewUrl(info().previewUrl)}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
                 referrerpolicy="no-referrer"
                 onLoad={() => {
@@ -440,7 +446,7 @@ export default function StudioPanel(props: Props) {
                 <div class="preview-error">
                   <p class="micro">{props.t("studio.previewUnavailable")}</p>
                   <p class="micro faint">
-                    HTTP {preview()!.status} · {preview()!.message || "aucune page"}
+                    HTTP {preview()!.status} · {preview()!.message || props.t("studio.noPage")}
                   </p>
                   <p class="micro faint">{props.t("studio.previewHelp")}</p>
                   <button class="btn ghost small" onClick={() => void checkPreview()}>

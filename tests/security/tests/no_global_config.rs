@@ -1,4 +1,4 @@
-//! R-Code must never create or modify another agent's configuration.
+//! Kern must never create or modify another agent's configuration.
 //! This test redirects every XDG path into a temporary directory and verifies that
 //! opening the store and loading config only touches `rcode` directories.
 
@@ -12,24 +12,24 @@ fn paths_and_store_stay_inside_rcode_directories() {
     std::env::set_var("XDG_DATA_HOME", home.path().join("data"));
     std::env::set_var("XDG_CACHE_HOME", home.path().join("cache"));
 
-    let paths = rcode_core::Paths::discover();
+    let paths = kern_core::Paths::discover();
     paths.ensure().expect("ensure");
-    assert!(paths.config.ends_with("rcode"));
-    assert!(paths.data.ends_with("rcode"));
-    assert!(paths.cache.ends_with("rcode"));
+    assert!(paths.config.ends_with("kern"));
+    assert!(paths.data.ends_with("kern"));
+    assert!(paths.cache.ends_with("kern"));
     for path in [&paths.config, &paths.data, &paths.cache] {
         assert!(
             !path.to_string_lossy().contains("opencode"),
-            "R-Code path must not reference OpenCode: {}",
+            "Kern path must not reference OpenCode: {}",
             path.display()
         );
     }
 
-    let store = rcode_storage::Store::open(paths.database()).expect("store");
+    let store = kern_storage::Store::open(paths.database()).expect("store");
     store
         .kv_set("theme", &serde_json::json!("dark"))
         .expect("kv");
-    let _ = rcode_core::load_config(Some(home.path()));
+    let _ = kern_core::load_config(Some(home.path()));
 
     // No OpenCode directory was created anywhere under the fake home.
     assert_no_opencode(home.path());

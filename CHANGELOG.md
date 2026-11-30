@@ -4,26 +4,86 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [1.0.1] — 2026-11-28
+## [1.1.0] — 2026-11-30
 
-Kern 1.0.1 replaces the Tauri/web desktop shell with a native Rust + GPUI control room.
+Full **Kern** rebrand, Antigravity CLI support, Settings overhaul, interactive guided
+onboarding tour, built-in internal MCP server bundling REA + UI skills, clearer
+direct UI terminology, and multi-OS CLI + desktop releases.
+
+### Added
+
+- Built-in internal MCP (`kern mcp-server`, `/api/mcp/builtin`, and native
+  `kern_skills_list` / `kern_skill_load` / `kern_skills_search` tools) bundling REA
+  (`reverse-engineer-anything`) and 36 third-party MIT/Apache-2.0 UI engineering skills.
+- Native **Antigravity CLI (`agy acp`)** provider integration via stdio JSON-RPC.
+- Interactive first-launch welcome and spotlight guided tour (`WelcomeModal`,
+  `TourOverlay`) with **Help & Getting Started → Replay guided tour** in Settings.
+- Built-in pure-Rust **App & Binary Inspector** powered by `kern-re` and
+  `craft-anything-*` (static disassembly/pseudo-C, Electron/ASAR recovery, archive/DB
+  inspection, clean-room web study, and proof-gated evidence ledger).
 
 ### Changed
 
-- New native GPUI interface: navigation rail, sessions/Space sidebar, tabs, transcript,
-  composer, run inspector, Studio, Git and Settings surfaces.
-- Full Dark (Obsidian) / Bone light themes with six accent palettes, density, text-size,
-  motion and glass preferences persisted in `~/.config/rcode/kern-ui.json`.
-- Animated status-reactive Kern K monogram: idle snap on hover, slow breathing pulse while
-  any agent is running, respecting reduced-motion settings.
-- Real provider/model metadata, live token and cost telemetry, Git working tree, LSP
-  diagnostics, MCP/plugin inventory, Console auth, usage meters and real approval cards.
-- Native command palette, model picker, project picker, notifications sheet, dialogs and
-  toasts. No WebView, HTML, CSS or JavaScript is used.
+- Renamed project, workspace crates (`crates/kern-*`), binary (`kern`), desktop app
+  identifier (`ai.kern.desktop`), and remote repositories to **Kern** (`Simouw/Kern`
+  & `simolorotor/Kern`), with fallback support for `rcode.json` / `RCODE_*` variables.
+- Replaced opaque UI labels and removed third-party Craft/REA brand references inside the
+  UI in favor of self-explanatory surface names (**Live Preview**, **App & Binary
+  Inspector**, **Activity & Approvals**, **Quick Notes**, **Sandbox Tasks**,
+  **Code Diagnostics**), while preserving full attributions in documentation and notices.
 
-### Removed
+### Previous Unreleased Improvements (now included in 1.1.0)
 
-- Tauri runtime, webview shell and the web UI bundle from the desktop process.
+### Changed
+
+- Removed 24 unused direct dependency declarations (including `schemars`,
+  `hmac`, `http`, `similar`, and `chrono`/`rand`/`subtle` in the CLI) and disabled
+  unused `axum` and `tower-http` features. The resolved package graph shrank from
+  994 to 992 unique packages; its build surface shrank more because unused
+  features and duplicate direct edges were removed.
+- Removed the stale `xattr` patch and the vendored `third_party/xattr` crate; the
+  dependency is no longer in the graph.
+- Development builds now keep line tables for first-party code and drop dependency
+  debuginfo, reducing target size and link time.
+- CI uses Rust 1.97, matching the workspace MSRV, instead of the incompatible 1.88
+  image.
+- The initial UI bundle is about 58% smaller: terminal/xterm, Git, Settings, Studio
+  and the RE Workbench are lazy-loaded.
+- Inbox rendering batches state, project and queue reads; message timelines group
+  parts in one pass.
+- Background polling pauses while the window is hidden and SSE reconnects use
+  bounded exponential backoff.
+- Status glyph animation stops when off screen, hidden or reduced-motion.
+- The desktop opens as soon as the embedded server accepts connections instead of
+  sleeping a fixed 120 ms.
+- The Studio preview inspector is bilingual and follows the application language.
+- The language switch is functional again and covers the shell, composer, inbox,
+  settings, model picker, Studio, RE Workbench and shared UI.
+- Documentation is English, accurate to the Tauri v2 shell, and consolidated;
+  superseded French design/prompt archives were removed.
+- `tauri.conf.json`, the UI package and the lockfile now report 1.0.1.
+
+### Fixed
+
+- The 1.0.1 notes below no longer claim a GPUI desktop that is not in the tree.
+
+## [1.0.1] — 2026-11-28
+
+Kern 1.0.1 is the Tauri v2 desktop release with the RE Workbench.
+
+### Added
+
+- Kern AI reverse engineering: the `rcode-re` engine, the pure-Rust
+  `craft-anything-*` crates, the `re` agent, RE REST routes and the RE Workbench.
+- Native/web/archive/database/capture inspection, pseudo-C, xrefs, source maps,
+  clean-room web study, evidence and unknowns ledgers, and optional host engines.
+
+### Changed
+
+- The desktop is a Tauri v2 shell around the embedded server.
+- The UI is bilingual (English and French) across the shell and shared surfaces.
+- Desktop bundles are produced by the Tauri release workflow; signing and
+  notarization still require platform secrets.
 
 ## [1.0.0] — 2026-11-27
 

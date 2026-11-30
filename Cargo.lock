@@ -270,7 +270,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
- "axum-macros",
  "base64 0.22.1",
  "bytes",
  "form_urlencoded",
@@ -317,17 +316,6 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "tracing",
-]
-
-[[package]]
-name = "axum-macros"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7aa268c23bfbbd2c4363b9cd302a4f504fb2a9dfe7e3451d66f35dd392e20aca"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -4454,6 +4442,355 @@ dependencies = [
 ]
 
 [[package]]
+name = "kern-agent"
+version = "1.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "kern-core",
+ "kern-provider",
+ "kern-schema",
+ "kern-skills",
+ "kern-storage",
+ "kern-tools",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ulid",
+]
+
+[[package]]
+name = "kern-auth"
+version = "1.1.0"
+dependencies = [
+ "argon2",
+ "axum",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "hex",
+ "kern-schema",
+ "kern-storage",
+ "keyring",
+ "open",
+ "rand 0.8.8",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "kern-cli"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "kern-agent",
+ "kern-auth",
+ "kern-core",
+ "kern-mcp",
+ "kern-plugin",
+ "kern-provider",
+ "kern-schema",
+ "kern-server",
+ "kern-storage",
+ "kern-studio",
+ "kern-tools",
+ "open",
+ "reqwest 0.12.28",
+ "rpassword",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "ulid",
+]
+
+[[package]]
+name = "kern-core"
+version = "1.1.0"
+dependencies = [
+ "kern-schema",
+ "kern-storage",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "kern-desktop"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "kern-agent",
+ "kern-auth",
+ "kern-core",
+ "kern-mcp",
+ "kern-plugin",
+ "kern-provider",
+ "kern-schema",
+ "kern-server",
+ "kern-storage",
+ "kern-tools",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "kern-git"
+version = "1.1.0"
+dependencies = [
+ "gix",
+ "kern-schema",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "kern-lsp"
+version = "1.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "kern-mcp"
+version = "1.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "eventsource-stream",
+ "futures",
+ "kern-auth",
+ "kern-core",
+ "kern-schema",
+ "kern-skills",
+ "kern-storage",
+ "kern-tools",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "kern-plugin"
+version = "1.1.0"
+dependencies = [
+ "async-trait",
+ "kern-core",
+ "kern-schema",
+ "kern-tools",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "wasmtime",
+]
+
+[[package]]
+name = "kern-provider"
+version = "1.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "axum",
+ "bytes",
+ "chrono",
+ "eventsource-stream",
+ "futures",
+ "kern-schema",
+ "reqwest 0.12.28",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "kern-re"
+version = "1.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "craft-anything-analysis",
+ "craft-anything-disasm",
+ "craft-anything-evidence",
+ "craft-anything-formats",
+ "craft-anything-js",
+ "craft-anything-testkit",
+ "hex",
+ "kern-core",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "ulid",
+ "url",
+]
+
+[[package]]
+name = "kern-schema"
+version = "1.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ulid",
+]
+
+[[package]]
+name = "kern-security-tests"
+version = "1.1.0"
+dependencies = [
+ "kern-core",
+ "kern-schema",
+ "kern-storage",
+ "kern-tools",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "kern-server"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "async-trait",
+ "axum",
+ "futures",
+ "hex",
+ "http-body-util",
+ "kern-agent",
+ "kern-auth",
+ "kern-core",
+ "kern-git",
+ "kern-lsp",
+ "kern-mcp",
+ "kern-provider",
+ "kern-re",
+ "kern-schema",
+ "kern-storage",
+ "kern-studio",
+ "kern-tools",
+ "portable-pty",
+ "rand 0.8.8",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tower-http",
+ "tracing",
+ "ulid",
+ "url",
+]
+
+[[package]]
+name = "kern-skills"
+version = "1.1.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kern-storage"
+version = "1.1.0"
+dependencies = [
+ "hex",
+ "kern-schema",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "kern-studio"
+version = "1.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "kern-core",
+ "kern-schema",
+ "kern-storage",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "kern-tools"
+version = "1.1.0"
+dependencies = [
+ "async-trait",
+ "globset",
+ "ignore",
+ "kern-core",
+ "kern-schema",
+ "kern-skills",
+ "regex",
+ "reqwest 0.12.28",
+ "serde_json",
+ "similar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6213,365 +6550,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ceda21af1ae61033b63175653a1af86cae399d79cd03ca80ba347eb3a6c4a7fe"
 dependencies = [
  "cipher 0.5.2",
-]
-
-[[package]]
-name = "rcode-agent"
-version = "1.0.1"
-dependencies = [
- "async-trait",
- "chrono",
- "futures",
- "rcode-core",
- "rcode-provider",
- "rcode-schema",
- "rcode-storage",
- "rcode-tools",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "ulid",
-]
-
-[[package]]
-name = "rcode-auth"
-version = "1.0.1"
-dependencies = [
- "argon2",
- "axum",
- "base64 0.22.1",
- "chacha20poly1305",
- "hex",
- "keyring",
- "open",
- "rand 0.8.8",
- "rcode-schema",
- "rcode-storage",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "rcode-cli"
-version = "1.0.1"
-dependencies = [
- "anyhow",
- "async-trait",
- "chrono",
- "clap",
- "open",
- "rand 0.8.8",
- "rcode-agent",
- "rcode-auth",
- "rcode-core",
- "rcode-mcp",
- "rcode-plugin",
- "rcode-provider",
- "rcode-schema",
- "rcode-server",
- "rcode-storage",
- "rcode-studio",
- "rcode-tools",
- "reqwest 0.12.28",
- "rpassword",
- "serde_json",
- "subtle",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "ulid",
-]
-
-[[package]]
-name = "rcode-core"
-version = "1.0.1"
-dependencies = [
- "rcode-schema",
- "rcode-storage",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "rcode-desktop"
-version = "1.0.1"
-dependencies = [
- "anyhow",
- "rcode-agent",
- "rcode-auth",
- "rcode-core",
- "rcode-mcp",
- "rcode-plugin",
- "rcode-provider",
- "rcode-schema",
- "rcode-server",
- "rcode-storage",
- "rcode-tools",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "rcode-git"
-version = "1.0.1"
-dependencies = [
- "gix",
- "rcode-schema",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "rcode-lsp"
-version = "1.0.1"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "rcode-mcp"
-version = "1.0.1"
-dependencies = [
- "async-trait",
- "axum",
- "eventsource-stream",
- "futures",
- "rcode-auth",
- "rcode-core",
- "rcode-schema",
- "rcode-storage",
- "rcode-tools",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "rcode-plugin"
-version = "1.0.1"
-dependencies = [
- "async-trait",
- "rcode-core",
- "rcode-schema",
- "rcode-tools",
- "rquickjs",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "wasmtime",
-]
-
-[[package]]
-name = "rcode-provider"
-version = "1.0.1"
-dependencies = [
- "async-stream",
- "async-trait",
- "axum",
- "bytes",
- "chrono",
- "eventsource-stream",
- "futures",
- "rcode-schema",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "rcode-re"
-version = "1.0.1"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "chrono",
- "craft-anything-analysis",
- "craft-anything-disasm",
- "craft-anything-evidence",
- "craft-anything-formats",
- "craft-anything-js",
- "craft-anything-testkit",
- "hex",
- "rcode-core",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "similar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "ulid",
- "url",
-]
-
-[[package]]
-name = "rcode-schema"
-version = "1.0.1"
-dependencies = [
- "chrono",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "ulid",
-]
-
-[[package]]
-name = "rcode-security-tests"
-version = "1.0.1"
-dependencies = [
- "rcode-core",
- "rcode-schema",
- "rcode-storage",
- "rcode-tools",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "rcode-server"
-version = "1.0.1"
-dependencies = [
- "anyhow",
- "async-stream",
- "async-trait",
- "axum",
- "futures",
- "hex",
- "http-body-util",
- "portable-pty",
- "rand 0.8.8",
- "rcode-agent",
- "rcode-auth",
- "rcode-core",
- "rcode-git",
- "rcode-lsp",
- "rcode-provider",
- "rcode-re",
- "rcode-schema",
- "rcode-storage",
- "rcode-studio",
- "rcode-tools",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tower",
- "tower-http",
- "tracing",
- "ulid",
- "url",
-]
-
-[[package]]
-name = "rcode-storage"
-version = "1.0.1"
-dependencies = [
- "hex",
- "rcode-schema",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "rcode-studio"
-version = "1.0.1"
-dependencies = [
- "axum",
- "bytes",
- "rcode-core",
- "rcode-schema",
- "rcode-storage",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "rcode-tools"
-version = "1.0.1"
-dependencies = [
- "async-trait",
- "globset",
- "ignore",
- "rcode-core",
- "rcode-schema",
- "regex",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "similar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "url",
 ]
 
 [[package]]
@@ -8489,7 +8467,6 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
- "tracing",
  "url",
 ]
 
@@ -9992,7 +9969,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[patch.unused]]
-name = "xattr"
-version = "0.2.3"

@@ -1,15 +1,23 @@
-# Node plugin host (T3) — not shipped
+# Node plugin host (T3)
 
-This directory is reserved for the optional Node bridge used by T3 plugins.
+The T3 bridge is implemented as a process-isolated, line-delimited JSON-RPC host.
+No Node process is started unless all of these are true:
 
-Status: **not implemented and disabled by default.** No Node process is started by
-R-Code. `rcode-plugin` already refuses to load any T3 plugin unless the global profile
-enables the bridge *and* the plugin opts in with a portability sheet.
+- the global profile enables T3 (`experimental.t3 = true`);
+- the plugin opts in with `bridgeOptIn: true`;
+- the plugin manifest passes the portability triage and declares a Node entrypoint;
+- a `node` executable is available on the host.
 
-Planned contract (see `docs/PLUGIN_PORTABILITY.md`):
+The Node runtime is **not bundled** in this repository. Packaging a pinned Node
+runtime, if desired, is a distribution decision made at build time; it is never
+downloaded at runtime.
 
-- Node LTS pinned and embedded at packaging time, never downloaded at runtime;
+Contract:
+
 - one process per plugin, JSON-RPC over stdin/stdout, never a shell;
 - no credentials, no system prompt, no database, no keyring;
 - deny-by-default capabilities (`fs:read:<path>`, `net:<host>`, `exec:<binary>`);
-- timeouts, memory/CPU limits, process-group kill, crash isolation.
+- timeouts, process-group kill and crash isolation;
+- the child environment is cleared except `PATH` and `RCODE_PLUGIN`.
+
+See `docs/PLUGIN_PORTABILITY.md` for the triage rules.

@@ -1,0 +1,272 @@
+/* ==========================================================================
+   KERN UNIFIED TOKENS & ACCESSIBILITY FOUNDATION
+   Semantic dark/light palette (Obsidian / Bone), 6 WCAG-verified accents,
+   legacy variable parity for shared components, forced-colors & scrollbars.
+   ========================================================================== */
+
+:root,
+[data-theme="obsidian"] {
+  color-scheme: dark;
+
+  /* Core surfaces */
+  --bg-canvas: #0E0F11;
+  --bg-sidebar: #0A0B0C;
+  --bg-surface: #16181B;
+  --bg-elevated: #1D2024;
+  --bg-hover: rgba(243, 239, 230, 0.06);
+  --bg-active: rgba(243, 239, 230, 0.10);
+  --bg-inset: #08090A;
+
+  /* Typography contrast >= 4.7:1 across obsidian surfaces */
+  --text-primary: #F5F3EE;
+  --text-secondary: #C8C2B7;
+  --text-tertiary: #A7A094;
+  --text-quaternary: #938C80;
+  --text-inverse: #0A0A08;
+
+  /* Borders */
+  --border-faint: rgba(243, 239, 230, 0.08);
+  --border-soft: rgba(243, 239, 230, 0.14);
+  --border-strong: rgba(243, 239, 230, 0.24);
+  --border-highlight: rgba(243, 239, 230, 0.12);
+
+  /* Accent (Ember default; overridden per data-accent) */
+  --ember: #EA7044;
+  --ember-fill: #E4683B;
+  --ember-soft: rgba(228, 104, 59, 0.15);
+  --ember-border: rgba(228, 104, 59, 0.38);
+  --on-ember: #0A0A08;
+
+  --accent: var(--ember);
+  --accent-hover: var(--ember-fill);
+  --on-accent: var(--on-ember);
+
+  /* Semantic state colors */
+  --state-working: #7FA6C8;
+  --state-attention: #E7B34B;
+  --state-danger: #EB6E63;
+  --state-success: #5AC994;
+  --state-neutral: #9B9488;
+
+  /* Scrollbars */
+  --scrollbar-thumb: rgba(243, 239, 230, 0.24);
+  --scrollbar-thumb-hover: rgba(243, 239, 230, 0.38);
+  --scrollbar-track: transparent;
+
+  /* Legacy alias parity (prevents dark leaks in Bone or shared modules) */
+  --bg: var(--bg-canvas);
+  --side: var(--bg-sidebar);
+  --surface: var(--bg-surface);
+  --surface-2: var(--bg-elevated);
+  --surface-3: #262A30;
+  --surface-inset: var(--bg-inset);
+  --border: var(--border-soft);
+  --text: var(--text-primary);
+  --text-dim: var(--text-secondary);
+  --text-faint: var(--text-tertiary);
+  --solid: var(--ember-fill);
+  --on-solid: var(--on-ember);
+  --focus: var(--ember);
+  --success: var(--state-success);
+  --danger: var(--state-danger);
+  --warning: var(--state-attention);
+  --cover-rap: var(--ember);
+  --accent-soft: var(--ember-soft);
+  --success-soft: rgba(90, 201, 148, 0.15);
+  --warning-soft: rgba(231, 179, 75, 0.16);
+  --danger-soft: rgba(235, 110, 99, 0.16);
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-huly: cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+[data-theme="bone"] {
+  color-scheme: light;
+
+  /* Warm daylight stone surfaces */
+  --bg-canvas: #F5F0E6;
+  --bg-sidebar: #EEE8DC;
+  --bg-surface: #FCF9F2;
+  --bg-elevated: #FFFFFF;
+  --bg-hover: rgba(24, 22, 17, 0.055);
+  --bg-active: rgba(24, 22, 17, 0.095);
+  --bg-inset: #E8E1D3;
+
+  /* Typography contrast >= 4.7:1 across Bone surfaces */
+  --text-primary: #181611;
+  --text-secondary: #464137;
+  --text-tertiary: #5B5448;
+  --text-quaternary: #645D50;
+  --text-inverse: #FBF8F1;
+
+  --border-faint: rgba(24, 22, 17, 0.10);
+  --border-soft: rgba(24, 22, 17, 0.17);
+  --border-strong: rgba(24, 22, 17, 0.28);
+  --border-highlight: rgba(255, 255, 255, 0.85);
+
+  --ember: #AD3E1A;
+  --ember-fill: #B8441F;
+  --ember-soft: rgba(173, 62, 26, 0.11);
+  --ember-border: rgba(173, 62, 26, 0.34);
+  --on-ember: #FFFFFF;
+
+  --state-working: #2D5C88;
+  --state-attention: #8D600B;
+  --state-danger: #A63327;
+  --state-success: #1D6E49;
+  --state-neutral: #5B5448;
+
+  /* Scrollbars >= 3:1 contrast against Bone canvas */
+  --scrollbar-thumb: rgba(24, 22, 17, 0.28);
+  --scrollbar-thumb-hover: rgba(24, 22, 17, 0.44);
+  --scrollbar-track: transparent;
+
+  --surface-3: #E3DBCD;
+  --success-soft: rgba(29, 110, 73, 0.12);
+  --warning-soft: rgba(141, 96, 11, 0.12);
+  --danger-soft: rgba(166, 51, 39, 0.12);
+}
+
+/* Accents with WCAG-verified contrast in Obsidian (>= 5.2:1) & Bone (>= 5.4:1) */
+[data-theme="obsidian"][data-accent="cobalt"] { --ember: #6AA4FF; --ember-fill: #4E92FA; --ember-soft: rgba(99, 164, 255, 0.15); --ember-border: rgba(99, 164, 255, 0.38); --on-ember: #08111E; }
+[data-theme="obsidian"][data-accent="jade"]   { --ember: #48C78E; --ember-fill: #30B384; --ember-soft: rgba(72, 199, 142, 0.15); --ember-border: rgba(72, 199, 142, 0.38); --on-ember: #06180F; }
+[data-theme="obsidian"][data-accent="violet"] { --ember: #B197FC; --ember-fill: #9D78FA; --ember-soft: rgba(167, 139, 250, 0.16); --ember-border: rgba(167, 139, 250, 0.40); --on-ember: #0B0718; }
+[data-theme="obsidian"][data-accent="amber"]  { --ember: #EAB646; --ember-fill: #DCA02C; --ember-soft: rgba(229, 172, 56, 0.15); --ember-border: rgba(229, 172, 56, 0.38); --on-ember: #161004; }
+[data-theme="obsidian"][data-accent="crimson"]{ --ember: #F6768A; --ember-fill: #F26386; --ember-soft: rgba(242, 109, 125, 0.15); --ember-border: rgba(242, 109, 125, 0.38); --on-ember: #17060B; }
+
+[data-theme="bone"][data-accent="cobalt"] { --ember: #1952BD; --ember-fill: #1D5FD6; --ember-soft: rgba(29, 95, 214, 0.11); --ember-border: rgba(29, 95, 214, 0.34); --on-ember: #FFFFFF; }
+[data-theme="bone"][data-accent="jade"]   { --ember: #0F6647; --ember-fill: #127350; --ember-soft: rgba(18, 115, 80, 0.11); --ember-border: rgba(18, 115, 80, 0.34); --on-ember: #FFFFFF; }
+[data-theme="bone"][data-accent="violet"] { --ember: #532FB8; --ember-fill: #5E38C7; --ember-soft: rgba(94, 56, 199, 0.11); --ember-border: rgba(94, 56, 199, 0.34); --on-ember: #FFFFFF; }
+[data-theme="bone"][data-accent="amber"]  { --ember: #7D5408; --ember-fill: #8D600B; --ember-soft: rgba(141, 96, 11, 0.11); --ember-border: rgba(141, 96, 11, 0.34); --on-ember: #FFFFFF; }
+[data-theme="bone"][data-accent="crimson"]{ --ember: #A3173C; --ember-fill: #B81D46; --ember-soft: rgba(184, 29, 70, 0.11); --ember-border: rgba(184, 29, 70, 0.34); --on-ember: #FFFFFF; }
+
+/* Huly workbench variable bridge synced for both Obsidian & Bone */
+:root[data-shell="huly"] {
+  --huly-back: var(--bg-sidebar);
+  --huly-bg: var(--bg-canvas);
+  --huly-nav: var(--bg-sidebar);
+  --huly-comp-header: var(--bg-surface);
+  --huly-divider: var(--border-faint);
+  --huly-nav-divider: var(--border-soft);
+  --huly-popup: var(--bg-elevated);
+  --huly-hover: var(--bg-hover);
+  --huly-selected: var(--bg-active);
+  --huly-primary-btn: var(--ember-fill);
+  --huly-primary-btn-hover: color-mix(in srgb, var(--ember-fill) 88%, #ffffff);
+  --huly-notify: var(--ember-fill);
+  --huly-won: var(--state-success);
+  --huly-busy: var(--state-attention);
+  --huly-error: var(--state-danger);
+  --huly-link: var(--ember);
+}
+
+/* Forced-Colors (Windows High Contrast) system color fallbacks */
+@media (forced-colors: active) {
+  :root,
+  [data-theme="obsidian"],
+  [data-theme="bone"],
+  :root[data-shell="huly"] {
+    --bg-canvas: Canvas;
+    --bg-sidebar: Canvas;
+    --bg-surface: Canvas;
+    --bg-elevated: Canvas;
+    --bg-inset: Canvas;
+    --bg-hover: Highlight;
+    --bg-active: Highlight;
+    --text-primary: CanvasText;
+    --text-secondary: CanvasText;
+    --text-tertiary: GrayText;
+    --text-quaternary: GrayText;
+    --border-faint: CanvasText;
+    --border-soft: CanvasText;
+    --border-strong: Highlight;
+    --ember: LinkText;
+    --ember-fill: Highlight;
+    --on-ember: HighlightText;
+    --accent: LinkText;
+    --accent-hover: Highlight;
+    --on-accent: HighlightText;
+    --huly-back: Canvas;
+    --huly-bg: Canvas;
+    --huly-nav: Canvas;
+    --huly-popup: Canvas;
+    --huly-divider: CanvasText;
+  }
+
+  button,
+  [role="tab"],
+  [role="menuitem"],
+  a,
+  input,
+  select,
+  textarea {
+    forced-color-adjust: auto;
+  }
+}
+
+/* Visually hidden helper for accessible form labels */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Accessible scrollbar styling (standard CSS properties + WebKit fallback) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+    background-clip: padding-box;
+  }
+}
+
+/* Typography wrapping and focus ring defaults */
+h1, h2, h3,
+.dialog-title,
+.onboarding-title,
+.spotlight-empty,
+.welcome-title {
+  text-wrap: balance;
+}
+
+p,
+.timeline-prose,
+.settings-copy,
+.notif-body,
+.dialog-message {
+  text-wrap: pretty;
+}
+
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ember);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+  }
+}

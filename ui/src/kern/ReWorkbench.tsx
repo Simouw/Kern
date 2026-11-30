@@ -18,6 +18,7 @@ import {
   reInitialPath,
   sendPromptToComposer,
   setReInitialPath,
+  t,
 } from "./store";
 
 type ReTab = "study" | "native" | "js" | "formats" | "compare" | "ledger";
@@ -232,7 +233,7 @@ export default function ReWorkbench() {
       else if (res.target.kind === "java_script") setTab("js");
       else if (res.target.kind === "sqlite" || res.target.kind === "har" || res.target.kind === "pcap" || res.target.kind === "android" || res.target.kind === "archive" || res.target.kind === "wasm" || res.target.kind === "ai_model") setTab("formats");
       else setTab("study");
-      notify(`Loaded ${res.target.name}`, { tone: "success", timeout: 2000 });
+      notify(t("kern.reLoadedTarget", { name: res.target.name }), { tone: "success", timeout: 2000 });
     } catch (err) {
       setStatusError(String(err));
     } finally {
@@ -250,7 +251,7 @@ export default function ReWorkbench() {
       await refreshOverview();
       setSelectedStudyId(res.study.id);
       setTab("study");
-      notify(`Studied ${res.study.title}`, { tone: "success", timeout: 2200 });
+      notify(t("kern.reStudiedSite", { title: res.study.title }), { tone: "success", timeout: 2200 });
     } catch (err) {
       setStatusError(String(err));
     } finally {
@@ -286,7 +287,7 @@ export default function ReWorkbench() {
       await inspectFunction(target.id, fnRef);
       const list = await reApi.functions(target.id, fnQuery(), 0, 150);
       setFunctions(list.functions);
-      notify("Saved annotation & refreshed pseudo-C", { tone: "success", timeout: 1800 });
+      notify(t("kern.save"), { tone: "success", timeout: 1800 });
     } catch (err) {
       setStatusError(String(err));
     }
@@ -316,7 +317,7 @@ export default function ReWorkbench() {
       setResolveText("");
       setResolveEvId("");
       await refreshOverview();
-      notify("Unknown resolved with verified Evidence", { tone: "success", timeout: 2000 });
+      notify(t("kern.tabEvidence"), { tone: "success", timeout: 2000 });
     } catch (err) {
       setStatusError(String(err));
     }
@@ -375,28 +376,28 @@ export default function ReWorkbench() {
       {/* Top Bar */}
       <header class="re-header">
         <div class="re-header-left">
-          <div class="re-title">
+          <h1 class="re-title">
             <HulyIcon name="re" size={16} />
-            <span>Reverse Engineering</span>
-          </div>
-          <div class="re-mode-switch" role="group" aria-label="RE Analysis Mode">
+            <span>{t("kern.reTitle")}</span>
+          </h1>
+          <div class="re-mode-switch" role="group" aria-label={t("kern.reMode")}>
             <button
               type="button"
               class="re-mode-btn"
               classList={{ active: mode() === "clean_room" }}
               onClick={() => void handleSwitchMode("clean_room")}
-              title="External behavior, DOM, APIs & clean rebuild spec only"
+              title={t("kern.cleanRoomHint")}
             >
-              Clean Room
+              {t("kern.cleanRoom")}
             </button>
             <button
               type="button"
               class="re-mode-btn"
               classList={{ active: mode() === "deep" }}
               onClick={() => void handleSwitchMode("deep")}
-              title="Full offline disasm, pseudo-C, ASAR, sourcemaps & host engines"
+              title={t("kern.deepHint")}
             >
-              Deep
+              {t("kern.deep")}
             </button>
           </div>
         </div>
@@ -411,13 +412,14 @@ export default function ReWorkbench() {
           >
             <input
               class="re-input"
+              aria-label={t("kern.reTargetPathAria")}
               value={openPathInput()}
               onInput={(e) => setOpenPathInput(e.currentTarget.value)}
-              placeholder="File or folder path (ELF, PE, Mach-O, ASAR, APK, SQLite, HAR, WASM…)"
+              placeholder={t("kern.openPathPlaceholder")}
               disabled={busy()}
             />
             <button type="submit" class="btn primary tiny" disabled={busy() || mode() === "clean_room"}>
-              Inspect
+              {t("kern.inspect")}
             </button>
           </form>
 
@@ -430,19 +432,20 @@ export default function ReWorkbench() {
           >
             <input
               class="re-input"
+              aria-label={t("kern.reStudyUrlAria")}
               value={webUrlInput()}
               onInput={(e) => setWebUrlInput(e.currentTarget.value)}
-              placeholder="https://site.com (Clean-Room Web Study)"
+              placeholder={t("kern.reStudyUrlPlaceholder")}
               disabled={busy()}
             />
             <button type="submit" class="btn tiny" disabled={busy()}>
-              Study Site
+              {t("kern.studySite")}
             </button>
           </form>
         </div>
 
         <div class="re-header-right">
-          <button type="button" class="icon-btn" onClick={closeRe} aria-label="Close Reverse Engineering">
+          <button type="button" class="icon-btn" onClick={closeRe} aria-label={t("kern.closeRe")}>
             <HulyIcon name="close" size={16} />
           </button>
         </div>
@@ -452,7 +455,7 @@ export default function ReWorkbench() {
       <div class="re-subbar">
         <div class="re-target-tabs">
           <Show when={(overview()?.targets.length ?? 0) === 0 && studies().length === 0}>
-            <span class="re-muted">No target loaded — inspect a binary, ASAR, APK, DB or study a URL.</span>
+            <span class="re-muted">{t("kern.noTarget")}</span>
           </Show>
           <For each={overview()?.targets ?? []}>
             {(tgt) => (
@@ -474,7 +477,7 @@ export default function ReWorkbench() {
                     e.stopPropagation();
                     void reApi.closeTarget(tgt.id).then(() => refreshOverview());
                   }}
-                  title="Close target"
+                  title={t("kern.closeTarget")}
                 >
                   ×
                 </button>
@@ -483,11 +486,10 @@ export default function ReWorkbench() {
           </For>
         </div>
 
-        <div class="re-engines-strip" title="Detected native RE & inspection tools on host">
+        <div class="re-engines-strip" title={t("kern.hostEngines")}>
           <For each={enginesAvailable()}>
             {(eng) => (
               <span class="re-engine-chip" classList={{ ready: eng.available }} title={eng.version ?? eng.note}>
-                <span class="re-engine-dot" />
                 {eng.id}
               </span>
             )}
@@ -496,30 +498,30 @@ export default function ReWorkbench() {
       </div>
 
       {/* Mode tabs */}
-      <nav class="re-tabs">
-        <button type="button" class="re-tab" classList={{ active: tab() === "study" }} onClick={() => setTab("study")}>
-          Study &amp; Rebuild
+      <nav class="re-tabs" role="tablist" aria-label={t("kern.reTitle")}>
+        <button type="button" role="tab" aria-selected={tab() === "study"} class="re-tab" classList={{ active: tab() === "study" }} onClick={() => setTab("study")}>
+          {t("kern.tabStudy")}
         </button>
-        <button type="button" class="re-tab" classList={{ active: tab() === "native" }} onClick={() => setTab("native")}>
-          Native Code
+        <button type="button" role="tab" aria-selected={tab() === "native"} class="re-tab" classList={{ active: tab() === "native" }} onClick={() => setTab("native")}>
+          {t("kern.tabNative")}
           <Show when={activeTarget()?.kind === "native"}>
             <span class="re-tab-badge">{activeTarget()!.stats.functions}</span>
           </Show>
         </button>
-        <button type="button" class="re-tab" classList={{ active: tab() === "js" }} onClick={() => setTab("js")}>
-          JS &amp; Web App
+        <button type="button" role="tab" aria-selected={tab() === "js"} class="re-tab" classList={{ active: tab() === "js" }} onClick={() => setTab("js")}>
+          {t("kern.tabJs")}
           <Show when={activeTarget()?.kind === "java_script"}>
             <span class="re-tab-badge">{activeTarget()!.stats.modules}</span>
           </Show>
         </button>
-        <button type="button" class="re-tab" classList={{ active: tab() === "formats" }} onClick={() => setTab("formats")}>
-          Strings &amp; Formats
+        <button type="button" role="tab" aria-selected={tab() === "formats"} class="re-tab" classList={{ active: tab() === "formats" }} onClick={() => setTab("formats")}>
+          {t("kern.tabFormats")}
         </button>
-        <button type="button" class="re-tab" classList={{ active: tab() === "compare" }} onClick={() => setTab("compare")}>
-          Compare Diff
+        <button type="button" role="tab" aria-selected={tab() === "compare"} class="re-tab" classList={{ active: tab() === "compare" }} onClick={() => setTab("compare")}>
+          {t("kern.tabCompare")}
         </button>
         <button type="button" class="re-tab" classList={{ active: tab() === "ledger" }} onClick={() => setTab("ledger")}>
-          Evidence &amp; Unknowns
+          {t("kern.tabEvidence")}
           <Show when={(overview()?.openUnknowns ?? 0) > 0}>
             <span class="re-tab-badge warn">{overview()!.openUnknowns}</span>
           </Show>
@@ -530,7 +532,7 @@ export default function ReWorkbench() {
         <div class="re-banner-error">
           <span>{statusError()}</span>
           <button type="button" class="btn ghost tiny" onClick={() => setStatusError("")}>
-            Dismiss
+            {t("kern.dismiss")}
           </button>
         </div>
       </Show>
@@ -543,11 +545,8 @@ export default function ReWorkbench() {
             <div class="re-cards-grid">
               <Show when={activeTarget()} fallback={
                 <div class="re-card">
-                  <h3>Quick Start</h3>
-                  <p class="re-muted">
-                    Open a project directory, ELF/PE/Mach-O binary, Electron <code>.asar</code>, Android <code>.apk</code>,
-                    SQLite database, HAR/PCAP capture, WASM module, or enter a public URL in <strong>Study Site</strong>.
-                  </p>
+                  <h3>{t("kern.quickStart")}</h3>
+                  <p class="re-muted">{t("kern.quickStartBody")}</p>
                   <div class="re-btn-row">
                     <Show when={current()?.directory || activeProject()?.worktree}>
                       <button
@@ -556,7 +555,7 @@ export default function ReWorkbench() {
                         disabled={mode() === "clean_room"}
                         onClick={() => void handleOpenPath(current()?.directory ?? activeProject()?.worktree)}
                       >
-                        Analyze Current Space
+                        {t("kern.analyzeCurrentSpace")}
                       </button>
                     </Show>
                     <button
@@ -568,7 +567,7 @@ export default function ReWorkbench() {
                         )
                       }
                     >
-                      Ask AI Agent to Investigate
+                      {t("kern.askAiInvestigate")}
                     </button>
                   </div>
                 </div>
@@ -591,7 +590,7 @@ export default function ReWorkbench() {
                           )
                         }
                       >
-                        Ask AI about Target
+                        {t("kern.askAiTarget")}
                       </button>
                     </div>
                     <p class="re-summary-text">{tgt().summary}</p>
@@ -624,7 +623,7 @@ export default function ReWorkbench() {
                           )
                         }
                       >
-                        Build Clean Clone with AI
+                        {t("kern.buildClone")}
                       </button>
                     </div>
                     <Show when={study().screenshotBase64}>
@@ -670,7 +669,7 @@ export default function ReWorkbench() {
               <Show when={rebuildData()}>
                 {(plan) => (
                   <div class="re-card re-card-wide">
-                    <h3>Study → Resolve Unknowns → Build &amp; Check Plan</h3>
+                    <h3>{t("kern.studyResolvePlan")}</h3>
                     <pre class="re-code-pre">{JSON.stringify(plan(), null, 2)}</pre>
                   </div>
                 )}
@@ -679,7 +678,7 @@ export default function ReWorkbench() {
               <Show when={triageData()}>
                 {(tr) => (
                   <div class="re-card re-card-wide">
-                    <h3>Triage Dossier</h3>
+                    <h3>{t("kern.triageDossier")}</h3>
                     <pre class="re-code-pre">{JSON.stringify(tr(), null, 2)}</pre>
                   </div>
                 )}
@@ -692,7 +691,7 @@ export default function ReWorkbench() {
         <Show when={tab() === "native"}>
           <Show
             when={activeTarget()?.kind === "native"}
-            fallback={<div class="re-empty-state">Select a native binary (ELF, PE, Mach-O, DOS) to view recovered functions, disassembly, pseudo-C &amp; xrefs.</div>}
+            fallback={<div class="re-empty-state">{t("kern.selectNative")}</div>}
           >
             <div class="re-split">
               <aside class="re-side-list">
@@ -701,7 +700,7 @@ export default function ReWorkbench() {
                     class="re-input"
                     value={fnQuery()}
                     onInput={(e) => setFnQuery(e.currentTarget.value)}
-                    placeholder={`Filter ${functionsTotal()} functions…`}
+                    placeholder={t("kern.filterFunctions", { count: functionsTotal() })}
                   />
                 </div>
                 <div class="re-list-scroll">
@@ -734,21 +733,21 @@ export default function ReWorkbench() {
                       classList={{ active: nativeSubView() === "pseudo" }}
                       onClick={() => setNativeSubView("pseudo")}
                     >
-                      Pseudo-C
+                      {t("kern.pseudoC")}
                     </button>
                     <button
                       type="button"
                       classList={{ active: nativeSubView() === "disasm" }}
                       onClick={() => setNativeSubView("disasm")}
                     >
-                      Assembly
+                      {t("kern.assembly")}
                     </button>
                     <button
                       type="button"
                       classList={{ active: nativeSubView() === "xrefs" }}
                       onClick={() => setNativeSubView("xrefs")}
                     >
-                      Xrefs &amp; Path
+                      {t("kern.xrefsPath")}
                     </button>
                   </div>
 
@@ -757,16 +756,16 @@ export default function ReWorkbench() {
                       class="re-input tiny"
                       value={renameValue()}
                       onInput={(e) => setRenameValue(e.currentTarget.value)}
-                      placeholder="Rename symbol"
+                      placeholder={t("kern.renameSymbol")}
                     />
                     <input
                       class="re-input tiny"
                       value={commentValue()}
                       onInput={(e) => setCommentValue(e.currentTarget.value)}
-                      placeholder="Add note"
+                      placeholder={t("kern.addNote")}
                     />
                     <button type="button" class="btn tiny" onClick={() => void handleSaveAnnotation()}>
-                      Save
+                      {t("kern.save")}
                     </button>
                     <button
                       type="button"
@@ -830,9 +829,9 @@ export default function ReWorkbench() {
                           class="re-input"
                           value={callPathTo()}
                           onInput={(e) => setCallPathTo(e.currentTarget.value)}
-                          placeholder="Trace call path to function or import (e.g. connect, puts, 0x401200)"
+                          placeholder={t("kern.findPathPlaceholder")}
                         />
-                        <button type="submit" class="btn tiny">Find Path</button>
+                        <button type="submit" class="btn tiny">{t("kern.findPath")}</button>
                       </form>
                       <Show when={callPathResult()}>
                         {(cp) => <pre class="re-code-pre">{JSON.stringify(cp(), null, 2)}</pre>}
@@ -852,7 +851,7 @@ export default function ReWorkbench() {
         <Show when={tab() === "js"}>
           <Show
             when={activeTarget()?.kind === "java_script"}
-            fallback={<div class="re-empty-state">Open an Electron `.asar`, JS/TS directory, `.zip` web bundle, or `.js` file to browse modules, IPC channels, endpoints &amp; recovered sourcemaps.</div>}
+            fallback={<div class="re-empty-state">{t("kern.openJs")}</div>}
           >
             <div class="re-split">
               <aside class="re-side-list">
@@ -871,13 +870,13 @@ export default function ReWorkbench() {
                       class="re-input"
                       value={jsTraceQuery()}
                       onInput={(e) => setJsTraceQuery(e.currentTarget.value)}
-                      placeholder="Trace IPC / endpoint / symbol…"
+                      placeholder={t("kern.tracePlaceholder")}
                     />
-                    <button type="submit" class="btn tiny">Trace</button>
+                    <button type="submit" class="btn tiny">{t("kern.trace")}</button>
                   </form>
                 </div>
                 <div class="re-list-scroll">
-                  <div class="re-group-label">Modules &amp; Sourcemaps</div>
+                  <div class="re-group-label">{t("kern.modulesSourcemaps")}</div>
                   <For each={((jsData()?.graph as { modules?: { path: string; role: string; bytes: number }[] } | undefined)?.modules) ?? []}>
                     {(m) => (
                       <button
@@ -902,7 +901,7 @@ export default function ReWorkbench() {
                   {(tr) => (
                     <div class="re-card">
                       <div class="re-card-top">
-                        <h3>Feature Trace</h3>
+                        <h3>{t("kern.featureTrace")}</h3>
                         <button type="button" class="btn ghost tiny" onClick={() => setJsTraceResult(null)}>
                           Clear
                         </button>
@@ -928,7 +927,7 @@ export default function ReWorkbench() {
                   <Show when={jsData()}>
                     {(g) => (
                       <div class="re-card" style={{ "margin-top": "12px" }}>
-                        <h3>App Graph (IPC Channels, Endpoints, Bridges, Routes)</h3>
+                        <h3>{t("kern.appGraph")}</h3>
                         <pre class="re-code-pre">
                           {JSON.stringify(
                             {
@@ -959,12 +958,12 @@ export default function ReWorkbench() {
             <div class="re-cards-grid">
               <div class="re-card">
                 <div class="re-card-top">
-                  <h3>Extracted Strings</h3>
+                  <h3>{t("kern.extractedStrings")}</h3>
                   <input
                     class="re-input tiny"
                     value={strQuery()}
                     onInput={(e) => setStrQuery(e.currentTarget.value)}
-                    placeholder="Filter strings…"
+                    placeholder={t("kern.filterStrings")}
                   />
                 </div>
                 <div class="re-mini-scroll">
@@ -1019,7 +1018,7 @@ export default function ReWorkbench() {
               <Show when={activeTarget()?.kind === "sqlite" && formatDetail()}>
                 {(fmt) => (
                   <div class="re-card re-card-wide">
-                    <h3>SQLite Tables</h3>
+                    <h3>{t("kern.sqliteTables")}</h3>
                     <div class="re-btn-row">
                       <For each={((fmt().tables as { name: string; rowCount: number }[]) ?? [])}>
                         {(tbl) => (
@@ -1084,7 +1083,7 @@ export default function ReWorkbench() {
         <Show when={tab() === "compare"}>
           <div class="re-scroll-pane">
             <div class="re-card">
-              <h3>Compare Versions / Builds</h3>
+              <h3>{t("kern.compareVersions")}</h3>
               <p class="re-muted">
                 Pair functions across builds (exact bytes, masked relocations, Rust demangled names, CFG structure) or compare two JS/Electron bundles.
               </p>
@@ -1135,7 +1134,7 @@ export default function ReWorkbench() {
                       <div class="re-fn-top">
                         <span class="re-kind-tag">{ev.operation}</span>
                         <span class="re-badge" classList={{ ok: ev.verified }}>
-                          {ev.verified ? "SHA-256 Verified" : "Tamper Warning"}
+                          {ev.verified ? t("kern.shaVerified") : t("kern.tamperWarning")}
                         </span>
                       </div>
                       <p class="re-summary-text">{ev.summary}</p>
@@ -1146,10 +1145,10 @@ export default function ReWorkbench() {
                           class="btn ghost tiny"
                           onClick={() => {
                             setResolveEvId(ev.evidence_id);
-                            notify("Copied Evidence ID into resolver", { tone: "info", timeout: 1400 });
+                            notify(t("kern.copiedEvidence"), { tone: "info", timeout: 1400 });
                           }}
                         >
-                          Cite ID
+                          {t("kern.reCiteId")}
                         </button>
                       </div>
                     </div>
@@ -1159,7 +1158,7 @@ export default function ReWorkbench() {
             </section>
 
             <section class="re-card-col">
-              <h3>Residual Unknowns ({unknowns().length})</h3>
+              <h3>{t("kern.unknownsTitle")} ({unknowns().length})</h3>
               <form
                 class="re-unk-form"
                 onSubmit={(e) => {
@@ -1169,17 +1168,19 @@ export default function ReWorkbench() {
               >
                 <input
                   class="re-input"
+                  aria-label={t("kern.recordQuestion")}
                   value={newUnkQuestion()}
                   onInput={(e) => setNewUnkQuestion(e.currentTarget.value)}
-                  placeholder="Record an open question / hypothesis…"
+                  placeholder={t("kern.recordQuestion")}
                 />
                 <input
                   class="re-input tiny"
+                  aria-label={t("kern.reDomain")}
                   value={newUnkDomain()}
                   onInput={(e) => setNewUnkDomain(e.currentTarget.value)}
-                  placeholder="domain"
+                  placeholder={t("kern.reDomain")}
                 />
-                <button type="submit" class="btn primary tiny">Add</button>
+                <button type="submit" class="btn primary tiny">{t("kern.add")}</button>
               </form>
 
               <div class="re-list-scroll">
@@ -1194,7 +1195,7 @@ export default function ReWorkbench() {
                       </div>
                       <p class="re-summary-text"><strong>{u.question}</strong></p>
                       <Show when={u.resolution}>
-                        <p class="re-muted">Resolution: {u.resolution}</p>
+                        <p class="re-muted">{u.resolution}</p>
                       </Show>
                       <Show when={u.status !== "resolved"}>
                         <div class="re-btn-row">
@@ -1203,7 +1204,7 @@ export default function ReWorkbench() {
                             class="btn tiny"
                             onClick={() => setResolveTargetId(resolveTargetId() === u.id ? "" : u.id)}
                           >
-                            Resolve with Evidence
+                            {t("kern.reResolveEvidence")}
                           </button>
                           <button
                             type="button"
@@ -1214,25 +1215,27 @@ export default function ReWorkbench() {
                               )
                             }
                           >
-                            Investigate with AI
+                            {t("kern.reInvestigateAi")}
                           </button>
                         </div>
                         <Show when={resolveTargetId() === u.id}>
                           <div class="re-resolve-box">
                             <input
                               class="re-input"
+                              aria-label={t("kern.evidencePlaceholder")}
                               value={resolveEvId()}
                               onInput={(e) => setResolveEvId(e.currentTarget.value)}
-                              placeholder="Verified evidence_id (ev_...)"
+                              placeholder={t("kern.evidencePlaceholder")}
                             />
                             <input
                               class="re-input"
+                              aria-label={t("kern.resolutionPlaceholder")}
                               value={resolveText()}
                               onInput={(e) => setResolveText(e.currentTarget.value)}
-                              placeholder="Resolution citing observed proof"
+                              placeholder={t("kern.resolutionPlaceholder")}
                             />
                             <button type="button" class="btn primary tiny" onClick={() => void handleResolveUnknown(u)}>
-                              Confirm Resolution
+                              {t("kern.reConfirmResolution")}
                             </button>
                           </div>
                         </Show>

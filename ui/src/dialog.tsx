@@ -2,6 +2,8 @@ import { createEffect, createSignal, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { createPresence } from "./kern/effects";
 import { Icon } from "./kern/icons";
+import { t } from "./kern/store";
+import { useModalDialog } from "./kern/topLayer";
 
 type ConfirmOptions = {
   title: string;
@@ -84,6 +86,12 @@ export function DialogHost() {
     queueMicrotask(focus);
   });
 
+  function cancel() {
+    const current = state();
+    if (!current) return;
+    settle(current.kind === "confirm" ? false : null);
+  }
+
   function submit() {
     const current = state();
     if (!current) return;
@@ -96,104 +104,84 @@ export function DialogHost() {
   }
 
   const presence = createPresence(state, 180);
+  const modal = useModalDialog(
+    () => Boolean(state()),
+    cancel,
+    { lightDismiss: false },
+  );
 
   return (
     <Show when={presence.mounted() && presence.value()}>
       {(current) => (
         <Portal>
-          <div
-            class="dialog-backdrop"
+          <dialog
+            ref={modal.ref}
+            class="kern-modal dialog-card"
             data-state={presence.phase()}
-            role="presentation"
-            onPointerDown={(event) => {
-              if (event.target === event.currentTarget) settle(current().kind === "confirm" ? false : null);
+            aria-labelledby="dialog-title"
+            onCancel={modal.onCancel}
+            onClose={modal.onClose}
+            onPointerDown={modal.onPointerDown}
+            onPointerUp={modal.onPointerUp}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && document.activeElement !== secondary) {
+                event.preventDefault();
+                submit();
+              }
             }}
           >
-            <div
-              class="dialog-card"
-              data-state={presence.phase()}
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="dialog-title"
-              onKeyDown={(event) => {
-                if (event.key === "Tab") {
-                  const focusable = [
-                    ...event.currentTarget.querySelectorAll<HTMLElement>(
-                      'button:not(:disabled), input, select, textarea, [tabindex]:not([tabindex="-1"])',
-                    ),
-                  ].filter((element) => element.offsetParent !== null);
-                  if (focusable.length > 0) {
-                    const index = focusable.indexOf(document.activeElement as HTMLElement);
-                    const next = event.shiftKey
-                      ? (index - 1 + focusable.length) % focusable.length
-                      : (index + 1) % focusable.length;
-                    event.preventDefault();
-                    focusable[next]?.focus();
-                  }
-                  return;
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  settle(current().kind === "confirm" ? false : null);
-                }
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  submit();
-                }
-              }}
-            >
-              <div class="dialog-head">
-                <span class="dialog-mark" aria-hidden="true">
-                  <Icon name={isDanger(current()) ? "alert" : "info"} size={16} />
-                </span>
-                <div>
-                  <h2 id="dialog-title">{current().title}</h2>
-                  <Show when={current().message}>
-                    <p class="dialog-message">{current().message}</p>
-                  </Show>
-                </div>
-              </div>
-
-              <Show when={current().kind === "prompt"}>
-                <label class="dialog-field">
-                  <Show when={(current() as PromptOptions).label}>
-                    <span class="micro">{(current() as PromptOptions).label}</span>
-                  </Show>
-                  <input
-                    ref={input}
-                    class="input"
-                    value={inputValue()}
-                    placeholder={(current() as PromptOptions).placeholder}
-                    onInput={(event) => setInputValue(event.currentTarget.value)}
-                  />
-                </label>
-              </Show>
-
-              <div class="dialog-actions">
-                <button
-                  ref={secondary}
-                  class="btn ghost"
-                  onClick={() => settle(current().kind === "confirm" ? false : null)}
-                >
-                  {current().cancelLabel ?? "Annuler"}
-                </button>
-                <button
-                  ref={primary}
-                  class="btn"
-                  classList={{ danger: isDanger(current()), primary: !isDanger(current()) }}
-                  onClick={submit}
-                >
-                  {current().confirmLabel ??
-                    (current().kind === "confirm"
-                      ? isDanger(current())
-                        ? "Supprimer"
-                        : "Confirmer"
-                      : "Enregistrer")}
-                </button>
+            <div class="dialog-head">
+              <span class="dialog-mark" aria-hidden="true">
+                <Icon name={isDanger(current()) ? "alert" : "info"} size={16} />
+              </span>
+              <div class="dialog-copy">
+                <h2 id="dialog-title">{current().title}</h2>
+                <Show when={current().message}>
+                  <p class="dialog-message">{current().message}</p>
+                </Show>
               </div>
             </div>
-          </div>
+
+            <Show when={current().kind === "prompt"}>
+              <label class="dialog-field">
+                <Show when={(current() as PromptOptions).label}>
+                  <span class="micro">{(current() as PromptOptions).label}</span>
+                </Show>
+                <input
+                  ref={input}
+                  class="input"
+                  value={inputValue()}
+                  placeholder={(current() as PromptOptions).placeholder}
+                  onInput={(event) => setInputValue(event.currentTarget.value)}
+                />
+              </label>
+            </Show>
+
+            <div class="dialog-actions">
+              <button
+                ref={secondary}
+                type="button"
+                class="btn ghost"
+                onClick={cancel}
+              >
+                {current().cancelLabel ?? t("kern.cancel")}
+              </button>
+              <button
+                ref={primary}
+                type="button"
+                class="btn"
+                classList={{ danger: isDanger(current()), primary: !isDanger(current()) }}
+                onClick={submit}
+              >
+                {current().confirmLabel ??
+                  (current().kind === "confirm"
+                    ? isDanger(current())
+                      ? t("store.deleteConfirm")
+                      : t("common.confirm")
+                    : t("common.save"))}
+              </button>
+            </div>
+          </dialog>
         </Portal>
       )}
     </Show>

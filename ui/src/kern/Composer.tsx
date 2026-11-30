@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import { BrandIcon, BRAND_COLORS, Icon } from "./icons";
 import { ContextRing } from "./ContextRing";
 import { createPresence, useCursorGlow } from "./effects";
+import { SUPPORTS_POPOVER, useNativePopover } from "./topLayer";
 import {
   adoptSession,
   agents,
@@ -33,6 +34,7 @@ import {
   setStudioSelectRequested,
   stop,
   studioAttachments,
+  t,
   timeline,
 } from "./store";
 import { notify } from "../toast";
@@ -44,6 +46,19 @@ const MAX_FILE_BYTES = 96 * 1024;
 const MAX_TOTAL_BYTES = 256 * 1024;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024;
+
+function agentDisplayLabel(name: string): string {
+  switch (name) {
+    case "build":
+      return t("kern.agentBuild");
+    case "plan":
+      return t("kern.agentPlan");
+    case "re":
+      return t("kern.agentInspect");
+    default:
+      return name;
+  }
+}
 
 export default function Composer() {
   const [text, setText] = createSignal("");
@@ -183,7 +198,7 @@ export default function Composer() {
         continue;
       }
       if (total + file.size > MAX_TOTAL_BYTES) {
-        notify("Attachment limit reached (256 KB total).", { tone: "error", timeout: 3000 });
+        notify(t("kern.attachmentLimit"), { tone: "error", timeout: 3000 });
         break;
       }
       try {
@@ -228,7 +243,7 @@ export default function Composer() {
         continue;
       }
       if (total + file.size > MAX_IMAGE_TOTAL_BYTES) {
-        notify("Image attachment limit reached (8 MB total).", { tone: "error", timeout: 2800 });
+        notify(t("kern.imageLimit"), { tone: "error", timeout: 2800 });
         break;
       }
       try {
@@ -300,21 +315,36 @@ export default function Composer() {
     setPlusOpen(false);
   }
 
+  const primaryAgents = () => agents().filter((agent) => agent.mode === "primary");
+  const plusPop = useNativePopover(plusOpen, () => setPlusOpen(false));
+
+  function cycleAgent() {
+    const list = primaryAgents();
+    if (list.length <= 1) {
+      setPlusOpen((v) => !v);
+      return;
+    }
+    const idx = list.findIndex((a) => a.name === composerAgent());
+    const next = list[(idx + 1) % list.length];
+    if (next) setComposerAgent(next.name);
+  }
+
   return (
     <Show when={session()}>
       <div class="composer-wrap">
         <Show when={editingMessage()}>
           <div class="edit-banner">
             <Icon name="pencil" size={12} />
-            <span>Editing message</span>
+            <span>{t("kern.editingMessage")}</span>
             <button
+              type="button"
               class="link-btn"
               onClick={() => {
                 cancelEditMessage();
                 update("");
               }}
             >
-              Cancel
+              {t("kern.composerCancel")}
             </button>
           </div>
         </Show>
@@ -330,9 +360,9 @@ export default function Composer() {
             <Show when={recrafter()}>
               <span class="attachment-chip mode-chip">
                 <Icon name="scan-search" size={12} />
-                <span>Recrafter</span>
-                <span class="chip-sub">project inventory</span>
-                <button class="icon-btn" onClick={() => setRecrafter(false)} aria-label="Turn off Recrafter">
+                <span>{t("kern.recrafter")}</span>
+                <span class="chip-sub">{t("kern.projectInventory")}</span>
+                <button class="icon-btn" onClick={() => setRecrafter(false)} aria-label={t("kern.turnOffRecrafter")}>
                   <Icon name="x" size={10} />
                 </button>
               </span>
@@ -415,7 +445,7 @@ export default function Composer() {
                     onClick={() => {
                       void removeStudioAttachment(attachment.id);
                     }}
-                    aria-label="Remove attachment"
+                    aria-label={t("kern.removeAttachment")}
                   >
                     <Icon name="x" size={10} />
                   </button>
@@ -426,7 +456,7 @@ export default function Composer() {
         </Show>
 
         <Show when={queue().length > 0}>
-          <div class="queue" aria-label="Queued messages">
+          <div class="queue" aria-label={t("kern.queueLabel")}>
             <For each={queue().slice(0, 4)}>
               {(entry) => (
                 <span class="queue-chip">
@@ -434,8 +464,8 @@ export default function Composer() {
                   <span>{entry.texts.join(" ")}</span>
                   <button
                     class="icon-btn"
-                    title="Move up"
-                    aria-label="Move queued message up"
+                    title={t("kern.moveUp")}
+                    aria-label={t("kern.moveUp")}
                     disabled={queue().findIndex((item) => item.id === entry.id) === 0}
                     onClick={() => void moveQueue(entry, queue().findIndex((item) => item.id === entry.id) - 1)}
                   >
@@ -443,8 +473,8 @@ export default function Composer() {
                   </button>
                   <button
                     class="icon-btn"
-                    title="Move down"
-                    aria-label="Move queued message down"
+                    title={t("kern.moveDown")}
+                    aria-label={t("kern.moveDown")}
                     disabled={queue().findIndex((item) => item.id === entry.id) === queue().length - 1}
                     onClick={() => void moveQueue(entry, queue().findIndex((item) => item.id === entry.id) + 1)}
                   >
@@ -452,24 +482,24 @@ export default function Composer() {
                   </button>
                   <button
                     class="icon-btn"
-                    title="Edit"
-                    aria-label="Edit queued message"
+                    title={t("kern.edit")}
+                    aria-label={t("kern.edit")}
                     onClick={() => void editQueue(entry)}
                   >
                     <Icon name="pencil" size={11} />
                   </button>
                   <button
                     class="icon-btn"
-                    title="Send now"
-                    aria-label="Send queued message"
+                    title={t("kern.sendNow")}
+                    aria-label={t("kern.sendNow")}
                     onClick={() => void resumeQueue(entry)}
                   >
                     <Icon name="arrow-up" size={11} />
                   </button>
                   <button
                     class="icon-btn"
-                    title="Remove"
-                    aria-label="Remove queued message"
+                    title={t("kern.remove")}
+                    aria-label={t("kern.remove")}
                     onClick={() => void deleteQueue(entry)}
                   >
                     <Icon name="x" size={11} />
@@ -484,39 +514,53 @@ export default function Composer() {
         </Show>
 
         <Show when={plusPresence.mounted()}>
-          <div class="menu-scrim" data-state={plusPresence.phase()} onClick={() => setPlusOpen(false)} />
-          <div class="menu-popover composer-menu" data-state={plusPresence.phase()} role="menu" aria-label="Add">
+          <Show when={!SUPPORTS_POPOVER}>
+            <div class="menu-scrim" data-state={plusPresence.phase()} onClick={() => setPlusOpen(false)} />
+          </Show>
+          <div
+            ref={plusPop.ref}
+            popover="manual"
+            class="menu-popover composer-menu"
+            data-state={plusPresence.phase()}
+            role="menu"
+            aria-label={t("kern.composerAddShort")}
+            onToggle={plusPop.onToggle}
+          >
             <button
               class="menu-row"
+              role="menuitem"
               onClick={() => {
                 setPlusOpen(false);
                 fileInput?.click();
               }}
             >
               <Icon name="paperclip" size={15} />
-              <span class="menu-row-copy"><b>Attach text file…</b><span>Up to 96 KB · 256 KB total</span></span>
+              <span class="menu-row-copy"><b>{t("kern.attachTextFile")}</b><span>{t("kern.attachTextHint")}</span></span>
             </button>
             <button
               class="menu-row"
+              role="menuitem"
               onClick={() => {
                 setPlusOpen(false);
                 imageInput?.click();
               }}
             >
               <Icon name="image" size={15} />
-              <span class="menu-row-copy"><b>Attach image…</b><span>PNG, JPEG, WebP or GIF · 4 MB</span></span>
+              <span class="menu-row-copy"><b>{t("kern.attachImage")}</b><span>{t("kern.attachImageHint")}</span></span>
             </button>
             <div class="menu-sep" />
-            <div class="menu-head">Agent</div>
+            <div class="menu-head">{t("kern.agent")}</div>
             <For each={agents().filter((agent) => agent.mode === "primary")}>
               {(agent) => (
                 <button
                   class="menu-row"
+                  role="menuitemradio"
+                  aria-checked={composerAgent() === agent.name}
                   classList={{ active: composerAgent() === agent.name }}
                   onClick={() => pickAgent(agent.name)}
                 >
                   <Icon name="sparkles" size={15} />
-                  <span class="menu-row-copy"><b>{agent.name}</b><span>{agent.description}</span></span>
+                  <span class="menu-row-copy"><b>{agentDisplayLabel(agent.name)}</b><span>{agent.description}</span></span>
                   <Show when={composerAgent() === agent.name}>
                     <Icon name="check" size={14} />
                   </Show>
@@ -524,28 +568,28 @@ export default function Composer() {
               )}
             </For>
             <Show when={agents().filter((agent) => agent.mode === "primary").length === 0}>
-              <button class="menu-row" onClick={() => pickAgent("build")}>
+              <button class="menu-row" role="menuitem" onClick={() => pickAgent("build")}>
                 <Icon name="sparkles" size={15} />
-                <span class="menu-row-copy"><b>build</b></span>
+                <span class="menu-row-copy"><b>{agentDisplayLabel("build")}</b></span>
               </button>
             </Show>
             <div class="menu-sep" />
-            <button class="menu-row" onClick={() => { setRecrafter(!recrafter()); setPlusOpen(false); }}>
+            <button class="menu-row" role="menuitemcheckbox" aria-checked={recrafter()} onClick={() => { setRecrafter(!recrafter()); setPlusOpen(false); }}>
               <Icon name="scan-search" size={15} />
-              <span class="menu-row-copy"><b>Recrafter · AI RE</b><span>Inspect via Craft + REA tools</span></span>
+              <span class="menu-row-copy"><b>{t("kern.recrafter")}</b><span>{t("kern.inspectCraft")}</span></span>
               <span class="menu-switch" classList={{ on: recrafter() }} />
             </button>
-            <button class="menu-row" onClick={() => { setPlusOpen(false); openRe(current()?.directory); }}>
+            <button class="menu-row" role="menuitem" onClick={() => { setPlusOpen(false); openRe(current()?.directory); }}>
               <Icon name="scan-search" size={15} />
-              <span class="menu-row-copy"><b>RE Workbench</b><span>Open Craft + REA visual analyzer</span></span>
+              <span class="menu-row-copy"><b>{t("kern.reWorkbench")}</b><span>{t("kern.openReAnalyzer")}</span></span>
             </button>
-            <button class="menu-row" onClick={selectStudio}>
+            <button class="menu-row" role="menuitem" onClick={selectStudio}>
               <Icon name="target" size={15} />
-              <span class="menu-row-copy"><b>Select in Studio</b></span>
+              <span class="menu-row-copy"><b>{t("kern.selectInStudio")}</b></span>
             </button>
-            <button class="menu-row" onClick={() => { setPlusOpen(false); openSettings("permissions"); }}>
+            <button class="menu-row" role="menuitem" onClick={() => { setPlusOpen(false); openSettings("permissions"); }}>
               <Icon name="shield" size={15} />
-              <span class="menu-row-copy"><b>Permissions</b></span>
+              <span class="menu-row-copy"><b>{t("kern.permissions")}</b></span>
             </button>
           </div>
         </Show>
@@ -571,69 +615,86 @@ export default function Composer() {
             event.currentTarget.value = "";
           }}
         />
-        <div class="composer">
-          <textarea
-            ref={area}
-            id="composer-input"
-            rows={1}
-            placeholder={
-              readOnly()
-                ? "This session is read-only. Adopt to continue."
-                : editingMessage()
-                  ? "Edit your message…"
-                  : recrafter()
-                    ? "Ask Recrafter to inventory this project or site…"
-                    : "Ask Kern to build, fix, review…"
-            }
-            value={text()}
-            disabled={readOnly()}
-            onInput={(event) => {
-              setArmedDelete(false);
-              update(event.currentTarget.value);
-              event.currentTarget.style.height = "auto";
-              event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 200)}px`;
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Backspace" && !text()) {
-                const studios = studioAttachments();
-                const imgs = attachedImages();
-                const files = attachedFiles();
-                if (studios.length > 0 || imgs.length > 0 || files.length > 0) {
-                  if (!armedDelete()) {
-                    setArmedDelete(true);
+        <div class="composer" data-tour="composer">
+          <label for="composer-input" class="visually-hidden">
+            {t("kern.composerLabel")}
+          </label>
+          <div class="composer-grow-wrap" data-replicated-value={text() || " "}>
+            <textarea
+              ref={area}
+              id="composer-input"
+              rows={1}
+              placeholder={
+                readOnly()
+                  ? t("kern.readonlyPlaceholder")
+                  : editingMessage()
+                    ? t("kern.editPlaceholder")
+                    : recrafter()
+                      ? t("kern.recrafterPlaceholder")
+                      : t("kern.placeholder")
+              }
+              value={text()}
+              disabled={readOnly()}
+              onInput={(event) => {
+                setArmedDelete(false);
+                update(event.currentTarget.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.isComposing || event.keyCode === 229) return;
+                if (event.key === "Backspace" && !text()) {
+                  const studios = studioAttachments();
+                  const imgs = attachedImages();
+                  const files = attachedFiles();
+                  if (studios.length > 0 || imgs.length > 0 || files.length > 0) {
+                    if (!armedDelete()) {
+                      setArmedDelete(true);
+                      return;
+                    }
+                    setArmedDelete(false);
+                    if (studios.length > 0) {
+                      void removeStudioAttachment(studios[studios.length - 1].id);
+                    } else if (imgs.length > 0) {
+                      setAttachedImages((list) => list.slice(0, -1));
+                    } else if (files.length > 0) {
+                      setAttachedFiles((list) => list.slice(0, -1));
+                    }
                     return;
                   }
+                } else {
                   setArmedDelete(false);
-                  if (studios.length > 0) {
-                    void removeStudioAttachment(studios[studios.length - 1].id);
-                  } else if (imgs.length > 0) {
-                    setAttachedImages((list) => list.slice(0, -1));
-                  } else if (files.length > 0) {
-                    setAttachedFiles((list) => list.slice(0, -1));
-                  }
-                  return;
                 }
-              } else {
-                setArmedDelete(false);
-              }
-              if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-                event.preventDefault();
-                submit();
-              }
-            }}
-          />
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  submit();
+                }
+              }}
+            />
+          </div>
           <div class="composer-bar">
-            <button class="model-inline" onClick={(e) => openModelPicker(e.currentTarget)} title="Change model">
-              <span class="model-inline-logo">
-                <BrandIcon name={brand()} size={13} color={color()} />
-              </span>
-              <span>{model()?.name ?? "Choose model"}</span>
-              <Icon name="chevron-down" size={11} />
-            </button>
+            <div class="composer-model-group" data-tour="model-agent">
+              <button type="button" data-tour="model-picker" class="model-inline" onClick={(e) => openModelPicker(e.currentTarget)} title={t("kern.changeModel")}>
+                <span class="model-inline-logo">
+                  <BrandIcon name={brand()} size={13} color={color()} />
+                </span>
+                <span>{model()?.name ?? t("kern.chooseModel")}</span>
+                <Icon name="chevron-down" size={11} />
+              </button>
+              <button
+                type="button"
+                data-tour="agent-pill"
+                class="composer-agent-pill"
+                onClick={cycleAgent}
+                title={t("kern.agent")}
+                aria-label={`${t("kern.agent")}: ${agentDisplayLabel(composerAgent())}`}
+              >
+                <span>{agentDisplayLabel(composerAgent())}</span>
+              </button>
+            </div>
             <button
-              class="icon-btn"
+              type="button"
+              class="icon-btn composer-plus-anchor"
               on:click={() => setPlusOpen((value) => !value)}
-              aria-label="Composer add"
+              aria-label={t("kern.composerAdd")}
               aria-haspopup="menu"
               aria-expanded={plusOpen()}
             >
@@ -649,23 +710,24 @@ export default function Composer() {
               cost={contextUsage().cost}
             />
             <Show when={readOnly()}>
-              <button class="btn small" onClick={() => void adoptSession(session()!)}>
-                Adopt
+              <button type="button" class="btn small" onClick={() => void adoptSession(session()!)}>
+                {t("kern.composerAdopt")}
               </button>
             </Show>
             <Show when={busy()}>
-              <button class="stop-btn" onClick={() => void stop()} title="Stop current run">
-                <Icon name="square" size={12} /> Stop
+              <button type="button" class="stop-btn" onClick={() => void stop()} title={t("kern.stopRun")}>
+                <Icon name="square" size={12} /> {t("kern.composerStop")}
               </button>
             </Show>
             <span class="composer-hint">
-              {busy() && text().trim() ? "↵ queue" : "↵ send · ⇧↵ line"}
+              {busy() && text().trim() ? t("kern.queueHint") : t("kern.sendHint")}
             </span>
             <button
               ref={sendBtn}
+              type="button"
               class="send-btn"
               onClick={submit}
-              aria-label={busy() && text().trim() ? "Queue message" : "Send"}
+              aria-label={busy() && text().trim() ? t("kern.queueMessage") : t("kern.send")}
               disabled={readOnly() || (!text().trim() && attachedFiles().length === 0 && attachedImages().length === 0)}
             >
               <Icon name={busy() && text().trim() ? "plus" : "arrow-up"} size={16} class="icon-nudge-up" />

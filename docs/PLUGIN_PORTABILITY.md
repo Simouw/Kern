@@ -4,7 +4,7 @@ Rule: **a plugin without a triage sheet is not loadable.** T0 (Rust) is the defa
 T3 (Node bridge) is an exception that must be justified, opt-in, sandboxed, and
 incapable of reading secrets or the system prompt.
 
-`rcode-plugin` enforces the mechanical part of this policy at load time:
+`kern-plugin` enforces the mechanical part of this policy at load time:
 
 - manifest must declare `runtime` and a matching `portability.level`;
 - `justification` (≥ 20 chars), `reviewed` date and `tests` are required;
@@ -17,7 +17,7 @@ incapable of reading secrets or the system prompt.
 
 1. **Hooks** — declarative hooks only (tool, provider transform, event, command,
    permission, formatter)? → **T0/T1**. No Node.
-2. **Dependencies** — pure-JS, bundlable, no native I/O? → **T2** with R-Code shims.
+2. **Dependencies** — pure-JS, bundlable, no native I/O? → **T2** with Kern shims.
 3. **Node APIs** — `child_process`, `net`/`dgram`, streamed `fs`, `worker_threads`,
    `node:module`, N-API, native addons, an HTTP server? → T3 candidate.
 4. **Closed SDK** — proprietary JS-only SDK with no documented protocol? If a

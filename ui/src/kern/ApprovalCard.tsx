@@ -2,7 +2,7 @@ import { Show, createSignal } from "solid-js";
 import type { PermissionRequest, Session } from "../api";
 import { basename } from "../lib";
 import { Icon } from "./icons";
-import { setFullAccessConfirm } from "./store";
+import { setFullAccessConfirm, t } from "./store";
 
 function risk(permission: string) {
   if (["shell", "bash", "execute"].includes(permission)) return "high";
@@ -29,7 +29,7 @@ export default function ApprovalCard(props: {
           <Icon name="shield" size={15} />
         </span>
         <span>
-          {props.request.permission.toUpperCase()} · {props.request.title || "Permission required"}
+          {props.request.permission.toUpperCase()} · {props.request.title || t("kern.permissionRequired")}
         </span>
         <span class="risk">Risk: {kind()}</span>
       </div>
@@ -44,7 +44,7 @@ export default function ApprovalCard(props: {
         <div class="rc-collapse-inner">
           <div class="deny-note">
             <input
-              placeholder="Tell Kern what to do instead…"
+              placeholder={t("kern.denyPlaceholder")}
               value={note()}
               onInput={(event) => setNote(event.currentTarget.value)}
               onKeyDown={(event) => {

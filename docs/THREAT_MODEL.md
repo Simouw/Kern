@@ -5,10 +5,10 @@
 | Asset | Where it lives | Impact if disclosed |
 |---|---|---|
 | Provider API keys, OAuth tokens | OS keyring or encrypted vault | Unauthorized spend, account takeover |
-| System prompt | compiled into `rcode` | Loss of product/security instruction integrity |
+| System prompt | compiled into `kern` | Loss of product/security instruction integrity |
 | Tool registry / MCP tools | in-process runtime | Unauthorized machine actions |
 | Source code / workspace files | user filesystem | Code and secret disclosure |
-| Session history | SQLite (`rcode.db`) | Conversation and path disclosure |
+| Session history | SQLite (`kern.db`) | Conversation and path disclosure |
 | Preview page + DOM snapshots | Studio cache | XSS/iframe escape if rendered unsafely |
 | Session token | process memory, printed once | Local API access |
 
@@ -51,7 +51,7 @@
   When added: per-session 256-bit token, peer UID/GID checks, rotation on resume,
   scope filtering, no unauthenticated discovery.
 - Console `client_id` acceptance is controlled by the server. If the public
-  `opencode-cli` id is refused, `RCODE_CONSOLE_CLIENT_ID` is the documented escape
+  `opencode-cli` id is refused, `KERN_CONSOLE_CLIENT_ID` is the documented escape
   hatch; no token scraping.
 
 ## Review triggers

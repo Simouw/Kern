@@ -3,7 +3,7 @@ import { api, type StickyNote } from "../api";
 import { createPresence } from "./effects";
 import { Icon } from "./icons";
 import { notify } from "../toast";
-import { activeProject } from "./store";
+import { activeProject, t } from "./store";
 
 const STICKY_COLORS = [
   { id: "amber", label: "Amber", dot: "#dca02c" },
@@ -112,16 +112,16 @@ export default function StickiesDrawer(props: {
 
   return (
     <Show when={presence.mounted()}>
-      <aside class="stickies-drawer glass-surface-pop" data-state={presence.phase()} aria-label="Space scratchpad">
+      <aside class="stickies-drawer glass-surface-pop" data-state={presence.phase()} aria-label={t("kern.scratchpadTitle")}>
         <div class="stickies-head">
           <div class="stickies-title">
             <Icon name="sparkles" size={14} />
             <div>
-              <b>Space Scratchpad</b>
-              <span>{activeProject()?.name || "Active Space"}</span>
+              <b>{t("kern.scratchpadTitle")}</b>
+              <span>{activeProject()?.name || t("kern.activeSpace")}</span>
             </div>
           </div>
-          <button type="button" class="icon-btn" aria-label="Close scratchpad" onClick={() => props.onClose()}>
+          <button type="button" class="icon-btn" aria-label={t("kern.closeScratchpad")} onClick={() => props.onClose()}>
             <Icon name="close" size={14} />
           </button>
         </div>
@@ -129,22 +129,27 @@ export default function StickiesDrawer(props: {
         <form class="sticky-composer" onSubmit={createNote}>
           <input
             type="text"
-            placeholder="Quick note, idea, or prompt…"
+            aria-label={t("kern.notePlaceholder")}
+            placeholder={t("kern.notePlaceholder")}
             value={title()}
             onInput={(e) => setTitle(e.currentTarget.value)}
           />
           <textarea
             rows={2}
-            placeholder="Optional details or prompt instructions…"
+            aria-label={t("kern.detailsPlaceholder")}
+            placeholder={t("kern.detailsPlaceholder")}
             value={body()}
             onInput={(e) => setBody(e.currentTarget.value)}
           />
           <div class="sticky-composer-bar">
-            <div class="sticky-colors" role="radiogroup" aria-label="Sticky color">
+            <div class="sticky-colors" role="radiogroup" aria-label={t("kern.stickyColor")}>
               <For each={STICKY_COLORS}>
                 {(c) => (
                   <button
                     type="button"
+                    role="radio"
+                    aria-checked={color() === c.id}
+                    aria-label={c.label}
                     class="sticky-color-dot"
                     classList={{ active: color() === c.id }}
                     style={{ "--dot": c.dot }}
@@ -159,31 +164,32 @@ export default function StickiesDrawer(props: {
               class="btn primary small huly-glow"
               disabled={saving() || (!title().trim() && !body().trim())}
             >
-              Add note
+              {t("kern.addNoteBtn")}
             </button>
           </div>
         </form>
 
         <div class="stickies-list">
           <Show when={loading()}>
-            <p class="stickies-empty">Loading notes…</p>
+            <p class="stickies-empty">{t("kern.loadingNotes")}</p>
           </Show>
           <Show when={!loading() && notes().length === 0}>
             <div class="stickies-empty">
-              <p>Zero clutter. Jot quick prompts, bugs, or vibe ideas here and send them to Kern when ready.</p>
+              <p>{t("kern.stickiesEmpty")}</p>
             </div>
           </Show>
           <For each={notes()}>
             {(note) => (
               <div class={`sticky-card tone-${note.color}`} classList={{ pinned: note.pinned }}>
                 <div class="sticky-card-head">
-                  <b>{note.title || "Note"}</b>
+                  <b>{note.title || t("kern.note")}</b>
                   <div class="sticky-card-actions">
                     <button
                       type="button"
                       class="sticky-act"
                       classList={{ active: note.pinned }}
-                      title={note.pinned ? "Unpin" : "Pin to top"}
+                      aria-label={note.pinned ? t("kern.unpin") : t("kern.pinTop")}
+                      title={note.pinned ? t("kern.unpin") : t("kern.pinTop")}
                       onClick={() => void togglePin(note)}
                     >
                       <Icon name="pin" size={12} />
@@ -191,7 +197,8 @@ export default function StickiesDrawer(props: {
                     <button
                       type="button"
                       class="sticky-act"
-                      title="Delete note"
+                      aria-label={t("kern.deleteNote")}
+                      title={t("kern.deleteNote")}
                       onClick={() => void removeNote(note.id)}
                     >
                       <Icon name="trash" size={12} />
@@ -203,7 +210,7 @@ export default function StickiesDrawer(props: {
                 </Show>
                 <div class="sticky-card-foot">
                   <button type="button" class="btn ghost tiny" onClick={() => sendToChat(note)}>
-                    <Icon name="send" size={11} /> Send to chat
+                    <Icon name="send" size={11} /> {t("kern.sendToChatBtn")}
                   </button>
                 </div>
               </div>

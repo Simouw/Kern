@@ -21,6 +21,7 @@ import {
   studioOpen,
   terminalOpen,
   view,
+  t,
 } from "./store";
 
 export default function Rail() {
@@ -31,12 +32,12 @@ export default function Rail() {
   );
 
   const brandLabel = () => {
-    if (!kernLiveLogo()) return "Kern · Static emblem";
-    return isWorking() ? "Kern · Working — agents active" : "Kern · Idle — nothing working";
+    if (!kernLiveLogo()) return t("kern.staticEmblem");
+    return isWorking() ? t("kern.workingEmblem") : t("kern.idleEmblem");
   };
 
   return (
-    <nav class="kern-rail" aria-label="Primary" onPointerOver={() => warmTooltips()}>
+    <nav class="kern-rail" aria-label={t("kern.primary")} onPointerOver={() => warmTooltips()}>
       <button
         type="button"
         class="rail-brand has-tooltip"
@@ -57,8 +58,8 @@ export default function Rail() {
         type="button"
         class="rail-item has-tooltip"
         classList={{ active: view() === "chat" && !studioOpen() && !terminalOpen() }}
-        aria-label="Chats (⌘1)"
-        data-tooltip="Chats · ⌘1"
+        aria-label={t("kern.chats")}
+        data-tooltip={t("kern.chatsTooltip")}
         onClick={() => {
           closeSettings();
           closeGit();
@@ -71,8 +72,8 @@ export default function Rail() {
         type="button"
         class="rail-item has-tooltip"
         classList={{ active: studioOpen() }}
-        aria-label="Studio (⌘⇧D)"
-        data-tooltip="Studio · ⌘⇧D"
+        aria-label={t("kern.studioTooltip")}
+        data-tooltip={t("kern.studioTooltip")}
         onClick={() => openStudio()}
       >
         <Icon name="columns" size={19} />
@@ -96,8 +97,8 @@ export default function Rail() {
         type="button"
         class="rail-item has-tooltip"
         classList={{ active: terminalOpen() }}
-        aria-label="Terminal (⌘⇧T)"
-        data-tooltip="Terminal · ⌘⇧T"
+        aria-label={t("kern.terminalTooltip")}
+        data-tooltip={t("kern.terminalTooltip")}
         onClick={() => setTerminalOpen((v) => !v)}
       >
         <Icon name="terminal" size={19} />
@@ -107,8 +108,8 @@ export default function Rail() {
         type="button"
         class="rail-item has-tooltip"
         classList={{ active: missionsOpen() }}
-        aria-label="Missions"
-        data-tooltip="Missions"
+        aria-label={t("kern.missions")}
+        data-tooltip={t("kern.missions")}
         onClick={() => setMissionsOpen((v) => !v)}
       >
         <Icon name="target" size={19} />
@@ -118,8 +119,8 @@ export default function Rail() {
         type="button"
         class="rail-item has-tooltip"
         classList={{ active: stickiesOpen() }}
-        aria-label="Space Scratchpad"
-        data-tooltip="Scratchpad · Stickies"
+        aria-label={t("kern.scratchpadTitle")}
+        data-tooltip={t("kern.scratchpadTooltip")}
         data-warm-tip=""
         onClick={() => setStickiesOpen((v) => !v)}
       >
@@ -130,8 +131,8 @@ export default function Rail() {
         type="button"
         class="rail-item has-tooltip"
         classList={{ active: problemsOpen() }}
-        aria-label="Problems"
-        data-tooltip="Problems"
+        aria-label={t("kern.problems")}
+        data-tooltip={t("kern.problems")}
         onClick={() => setProblemsOpen((v) => !v)}
       >
         <Icon name="alert-triangle" size={19} />
@@ -143,8 +144,8 @@ export default function Rail() {
         type="button"
         class="rail-item has-tooltip"
         classList={{ active: view() === "settings" }}
-        aria-label="Settings (⌘,)"
-        data-tooltip="Settings · ⌘,"
+        aria-label={t("kern.settingsTooltip")}
+        data-tooltip={t("kern.settingsTooltip")}
         onClick={() => {
           if (view() === "settings") closeSettings();
           else openSettings("appearance");
@@ -156,11 +157,11 @@ export default function Rail() {
       <button
         type="button"
         class="rail-conn-btn has-tooltip"
-        aria-label="Engine connected"
-        data-tooltip="Local engine · connected"
+        aria-label={t("kern.engineConnected")}
+        data-tooltip={t("kern.engineConnected")}
         onClick={() => openSettings("connection")}
       >
-        <span class="rail-conn-dot" />
+        <Icon name="circle-check" size={14} />
       </button>
     </nav>
   );

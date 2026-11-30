@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Match, Show, Suspense, Switch, createEffect, createMemo, createSignal, lazy, onCleanup } from "solid-js";
 import type { InboxEntry, Session } from "../api";
 import { api } from "../api";
 import { basename } from "../lib";
@@ -7,14 +7,16 @@ import ChatStage from "./ChatStage";
 import Missions from "./Missions";
 import Problems from "./Problems";
 import StickiesDrawer from "./StickiesDrawer";
-import TerminalWindow from "./TerminalWindow";
+const TerminalWindow = lazy(() => import("./TerminalWindow"));
 import { GitShell, ReShell, SettingsView } from "./ShellViews";
 import { HulyIcon, HulySquareSpinner } from "./hulyIcons";
+import { Icon } from "./icons";
 import { createPresence, useCursorGlow } from "./effects";
 import {
   activeInboxEntries,
   activeProject,
   blockingEntries,
+  branchSession,
   closeGit,
   closeRe,
   closeSettings,
@@ -24,6 +26,7 @@ import {
   dismissInboxEntry,
   favorites,
   inbox,
+  lang,
   missionsOpen,
   openGit,
   openRe,
@@ -35,6 +38,7 @@ import {
   projects,
   refreshInbox,
   sendPromptToComposer,
+  setInfoOpen,
   setMissionsOpen,
   setProblemsOpen,
   setProjectPickerOpen,
@@ -42,11 +46,13 @@ import {
   setSpotlightOpen,
   setStickiesOpen,
   setTerminalOpen,
+  settingsSection,
   spaceId,
   stickiesOpen,
   studioCompat,
   studioOpen,
   terminalOpen,
+  t,
   toggleFavorite,
   view,
 } from "./store";
@@ -54,6 +60,29 @@ import {
 type DockTab = "inbox" | "stickies" | "missions" | "problems" | "terminal" | null;
 const DOCK_WIDTH_KEY = "kern.huly.dockWidth.v1";
 const DEFAULT_DOCK_WIDTH = 420;
+
+function stateLabel(state: string) {
+  switch (state) {
+    case "working":
+      return t("state.working");
+    case "needs_approval":
+      return t("state.needsApproval");
+    case "needs_answer":
+      return t("state.needsAnswer");
+    case "failed":
+      return t("state.failed");
+    case "done":
+      return t("state.done");
+    case "reviewed":
+      return t("state.reviewed");
+    case "read_only":
+      return t("state.readOnly");
+    case "idle":
+      return t("state.idle");
+    default:
+      return state;
+  }
+}
 
 function loadDockWidth(): number {
   try {
@@ -68,11 +97,11 @@ function loadDockWidth(): number {
 function relAge(since: number) {
   const delta = Math.max(0, Date.now() - since);
   const m = Math.floor(delta / 60_000);
-  if (m < 1) return "now";
-  if (m < 60) return `${m}m`;
+  if (m < 1) return t("kern.justNow");
+  if (m < 60) return lang() === "fr" ? `${m}min` : `${m}m`;
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h`;
-  return `${Math.floor(h / 24)}d`;
+  return lang() === "fr" ? `${Math.floor(h / 24)}j` : `${Math.floor(h / 24)}d`;
 }
 
 /**
@@ -86,6 +115,7 @@ export default function HulyShell() {
   const [dockWidth, setDockWidth] = createSignal<number>(loadDockWidth());
   const [resizingDock, setResizingDock] = createSignal(false);
   const [inboxMode, setInboxMode] = createSignal<"needs" | "all">("all");
+  const [showAllSpaces, setShowAllSpaces] = createSignal(false);
   const [sectionsOpen, setSectionsOpen] = createSignal({ spaces: true, pinned: true, threads: true });
   let ctaBtn: HTMLButtonElement | undefined;
   let stopDragCleanup: (() => void) | null = null;
@@ -170,7 +200,7 @@ export default function HulyShell() {
 
   const space = () => activeProject() ?? projects()[0] ?? null;
   const spaceTitle = () =>
-    space()?.name ?? (space()?.worktree ? basename(space()!.worktree) : "Workspace");
+    space()?.name ?? (space()?.worktree ? basename(space()!.worktree) : t("kern.workspace"));
   const spaceInitial = () => spaceTitle().slice(0, 1).toUpperCase() || "K";
 
   const spaceSessions = createMemo(() =>
@@ -215,155 +245,233 @@ export default function HulyShell() {
     }
   }
 
+  function triggerThreadContextMenu(event: MouseEvent, session: Session) {
+    event.stopPropagation();
+    const wrap = (event.currentTarget as HTMLElement).closest<HTMLElement>("[data-ctx-thread]") ?? (event.currentTarget as HTMLElement);
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    wrap.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: Math.round(rect.right),
+        clientY: Math.round(rect.bottom + 4),
+      }),
+    );
+  }
+
   function renderThreadStatus(session: Session) {
     const entry = inboxMap().get(session.id);
     const st = entry?.state.state;
     if (st === "working") return <HulySquareSpinner size="small" />;
     if (st === "needs_approval" || st === "needs_answer") {
-      return <span class="huly-nav-badge">Action</span>;
+      return <span class="huly-nav-badge">{t("kern.action")}</span>;
     }
     if (st === "done") {
-      return <span style={{ color: "#34DB80" }}><HulyIcon name="todoCheck" size={14} /></span>;
+      return <span style={{ color: "var(--text-tertiary)" }}><HulyIcon name="todoCheck" size={14} /></span>;
     }
     return <HulyIcon name="thread" size={13} />;
+  }
+
+  function settingsSectionLabel() {
+    switch (settingsSection()) {
+      case "spaces":
+        return t("kern.spaces");
+      case "permissions":
+        return t("settings.permissions");
+      case "shortcuts":
+        return t("settings.helpNav");
+      case "mcp":
+        return "MCP";
+      case "plugins":
+        return t("settings.pluginsNav");
+      case "providers":
+        return t("settings.providers");
+      case "connection":
+        return t("settings.connection");
+      case "usage":
+        return t("settings.usageNav");
+      default:
+        return t("settings.appearance");
+    }
+  }
+
+  function surfaceLabel() {
+    const cur = view();
+    if (cur === "settings") return t("kern.settings");
+    if (cur === "git") return t("kern.git");
+    if (cur === "re") return t("kern.reShort");
+    return current()?.title || t("kern.chats");
   }
 
   return (
     <div class="huly-workbench" style={{ "--space-accent": "var(--accent)" }}>
       {/* Col 1: Huly Left App Rail */}
-      <nav class="huly-app-rail" aria-label="Huly Workbench Apps">
+      <nav class="huly-app-rail" aria-label={t("kern.hulyApps")}>
         <button
           type="button"
           class="huly-ws-badge"
-          title={`${spaceTitle()} · Switch Space`}
+          title={`${spaceTitle()} · ${t("kern.switchSpace")}`}
+          aria-label={`${spaceTitle()} · ${t("kern.switchSpace")}`}
           onClick={() => setProjectPickerOpen(true)}
         >
           {spaceInitial()}
         </button>
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: view() === "chat" && !studioOpen() }}
-          title="Threads"
-          onClick={() => {
-            closeSettings();
-            closeGit();
-            closeRe();
-          }}
-        >
-          <HulyIcon name="thread" size={17} />
-        </button>
+        <div class="huly-rail-group" data-tour="rail-surfaces">
+          <button
+            type="button"
+            class="huly-app-item"
+            classList={{ selected: view() === "chat" && !studioOpen() }}
+            title={t("kern.threads")}
+            aria-label={t("kern.threads")}
+            aria-pressed={view() === "chat" && !studioOpen()}
+            onClick={() => {
+              closeSettings();
+              closeGit();
+              closeRe();
+            }}
+          >
+            <HulyIcon name="thread" size={17} />
+          </button>
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: studioOpen() && view() === "chat" }}
-          title={
-            studioCompat()?.compatible
-              ? `Studio (${studioCompat()!.frameworks.join(", ") || "Ready"})`
-              : "Studio"
-          }
-          onClick={() => {
-            closeSettings();
-            closeGit();
-            closeRe();
-            if (studioOpen()) closeStudio();
-            else openStudio();
-          }}
-        >
-          <HulyIcon name="studio" size={17} />
-        </button>
+          <button
+            type="button"
+            data-tour="rail-studio"
+            class="huly-app-item"
+            classList={{ selected: studioOpen() && view() === "chat" }}
+            title={
+              studioCompat()?.compatible
+                ? t("kern.studioReady", { list: studioCompat()!.frameworks.join(", ") || t("kern.ready") })
+                : t("kern.studioLabel")
+            }
+            aria-label={t("kern.studioLabel")}
+            aria-pressed={studioOpen() && view() === "chat"}
+            onClick={() => {
+              closeSettings();
+              closeGit();
+              closeRe();
+              if (studioOpen()) closeStudio();
+              else openStudio();
+            }}
+          >
+            <HulyIcon name="studio" size={17} />
+          </button>
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: view() === "git" }}
-          title="Git"
-          onClick={() => {
-            const dir = current()?.directory ?? space()?.worktree;
-            if (dir) openGit(dir);
-          }}
-        >
-          <HulyIcon name="git" size={17} />
-        </button>
+          <button
+            type="button"
+            data-tour="rail-git"
+            class="huly-app-item"
+            classList={{ selected: view() === "git" }}
+            title={t("kern.git")}
+            aria-label={t("kern.git")}
+            aria-pressed={view() === "git"}
+            onClick={() => {
+              const dir = current()?.directory ?? space()?.worktree;
+              if (dir) openGit(dir);
+            }}
+          >
+            <HulyIcon name="git" size={17} />
+          </button>
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: view() === "re" }}
-          title="Reverse Engineering (Craft + REA)"
-          onClick={() => {
-            closeSettings();
-            closeGit();
-            openRe();
-          }}
-        >
-          <HulyIcon name="re" size={17} />
-        </button>
+          <button
+            type="button"
+            data-tour="rail-re"
+            class="huly-app-item"
+            classList={{ selected: view() === "re" }}
+            title={t("kern.reShort")}
+            aria-label={t("kern.reShort")}
+            aria-pressed={view() === "re"}
+            onClick={() => {
+              closeSettings();
+              closeGit();
+              openRe();
+            }}
+          >
+            <HulyIcon name="re" size={17} />
+          </button>
+        </div>
 
         <div class="huly-rail-sep" />
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: dockTab() === "inbox" }}
-          title="Inbox"
-          onClick={() => toggleDock("inbox")}
-        >
-          <HulyIcon name="inbox" size={18} />
-          <Show when={blockingEntries().length > 0}>
-            <span class="huly-marker-count">{blockingEntries().length}</span>
-          </Show>
-        </button>
+        <div class="huly-rail-group" data-tour="rail-dock">
+          <button
+            type="button"
+            class="huly-app-item"
+            classList={{ selected: dockTab() === "inbox" }}
+            title={t("kern.inbox")}
+            aria-label={
+              blockingEntries().length > 0
+                ? t("kern.notificationsBadge", { count: blockingEntries().length })
+                : t("kern.inbox")
+            }
+            aria-pressed={dockTab() === "inbox"}
+            onClick={() => toggleDock("inbox")}
+          >
+            <HulyIcon name="inbox" size={18} />
+            <Show when={blockingEntries().length > 0}>
+              <span class="huly-marker-count">{blockingEntries().length}</span>
+            </Show>
+          </button>
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: dockTab() === "stickies" }}
-          title="Stickies & Scratchpad"
-          onClick={() => toggleDock("stickies")}
-        >
-          <HulyIcon name="scribble" size={16} />
-        </button>
+          <button
+            type="button"
+            class="huly-app-item"
+            classList={{ selected: dockTab() === "stickies" }}
+            title={t("kern.stickiesScratchpad")}
+            aria-label={t("kern.stickiesScratchpad")}
+            aria-pressed={dockTab() === "stickies"}
+            onClick={() => toggleDock("stickies")}
+          >
+            <HulyIcon name="scribble" size={16} />
+          </button>
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: dockTab() === "missions" }}
-          title="Missions"
-          onClick={() => toggleDock("missions")}
-        >
-          <HulyIcon name="missions" size={17} />
-        </button>
+          <button
+            type="button"
+            class="huly-app-item"
+            classList={{ selected: dockTab() === "missions" }}
+            title={t("kern.missions")}
+            aria-label={t("kern.missions")}
+            aria-pressed={dockTab() === "missions"}
+            onClick={() => toggleDock("missions")}
+          >
+            <HulyIcon name="missions" size={17} />
+          </button>
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: dockTab() === "problems" }}
-          title="Problems (LSP)"
-          onClick={() => toggleDock("problems")}
-        >
-          <HulyIcon name="problems" size={16} />
-        </button>
+          <button
+            type="button"
+            class="huly-app-item"
+            classList={{ selected: dockTab() === "problems" }}
+            title={t("kern.problems")}
+            aria-label={t("kern.problems")}
+            aria-pressed={dockTab() === "problems"}
+            onClick={() => toggleDock("problems")}
+          >
+            <HulyIcon name="problems" size={16} />
+          </button>
 
-        <button
-          type="button"
-          class="huly-app-item"
-          classList={{ selected: dockTab() === "terminal" }}
-          title="Terminal"
-          onClick={() => toggleDock("terminal")}
-        >
-          <HulyIcon name="terminal" size={17} />
-        </button>
+          <button
+            type="button"
+            class="huly-app-item"
+            classList={{ selected: dockTab() === "terminal" }}
+            title={t("kern.terminal")}
+            aria-label={t("kern.terminal")}
+            aria-pressed={dockTab() === "terminal"}
+            onClick={() => toggleDock("terminal")}
+          >
+            <HulyIcon name="terminal" size={17} />
+          </button>
+        </div>
 
         <div class="rail-spacer" />
 
         <button
           type="button"
+          data-tour="rail-settings"
           class="huly-app-item"
           classList={{ selected: view() === "settings" }}
-          title="Settings (⌘,)"
+          title={t("kern.settingsTooltip")}
+          aria-label={t("kern.settings")}
+          aria-pressed={view() === "settings"}
           onClick={() => {
             if (view() === "settings") closeSettings();
             else openSettings("appearance");
@@ -374,16 +482,17 @@ export default function HulyShell() {
       </nav>
 
       {/* Col 2: Huly Navigator */}
-      <aside class="huly-navigator" classList={{ collapsed: navCollapsed() }} aria-label="Huly Navigator" aria-hidden={navCollapsed()}>
+      <aside class="huly-navigator" data-tour="navigator" classList={{ collapsed: navCollapsed() }} aria-label={t("kern.sidebar")} aria-hidden={navCollapsed()}>
           <div class="huly-nav-head">
             <div class="huly-nav-title">
               <b>{spaceTitle()}</b>
-              <span>{space()?.worktree ?? "Select a workspace"}</span>
+              <span>{space()?.worktree ?? t("kern.selectWorkspace")}</span>
             </div>
             <button
               type="button"
               class="icon-btn"
-              title="Switch or add Space"
+              title={t("kern.switchSpace")}
+              aria-label={t("kern.switchSpace")}
               onClick={() => setProjectPickerOpen(true)}
             >
               <HulyIcon name="folder" size={15} />
@@ -393,21 +502,25 @@ export default function HulyShell() {
           <div class="huly-nav-actions">
             <button
               type="button"
+              data-tour="search-trigger"
               class="huly-nav-search"
+              aria-label={t("kern.searchSessions")}
               onClick={() => setSpotlightOpen(true)}
             >
               <HulyIcon name="search" size={13} />
-              <span>Search… ⌘K</span>
+              <span class="huly-nav-search-label">{t("kern.search")}</span>
             </button>
             <button
               ref={ctaBtn}
               type="button"
+              data-tour="new-chat"
               class="huly-site-cta"
               onClick={() => setProjectPickerOpen(true)}
-              title="New Thread"
+              title={t("kern.newThreadTitle")}
+              aria-label={t("kern.newChat")}
             >
               <HulyIcon name="add" size={12} />
-              <span>New</span>
+              <span>{t("kern.new")}</span>
               <HulyIcon name="arrowRightCta" size={12} />
             </button>
           </div>
@@ -421,13 +534,13 @@ export default function HulyShell() {
             >
               <span class="huly-nav-section-label">
                 <HulyIcon name="chevronRight" size={11} />
-                <span>Spaces</span>
+                <span>{t("kern.spaces")}</span>
               </span>
               <span>{projects().length}</span>
             </button>
             <div class="rc-collapse" data-open={sectionsOpen().spaces ? "true" : "false"}>
               <div class="rc-collapse-inner">
-                <For each={projects().slice(0, 6)}>
+                <For each={showAllSpaces() ? projects() : projects().slice(0, 6)}>
                   {(project) => (
                     <button
                       type="button"
@@ -447,6 +560,17 @@ export default function HulyShell() {
                     </button>
                   )}
                 </For>
+                <Show when={projects().length > 6}>
+                  <button
+                    type="button"
+                    class="huly-nav-more-btn"
+                    onClick={() => setShowAllSpaces((prev) => !prev)}
+                  >
+                    {showAllSpaces()
+                      ? t("kern.showLessSpaces")
+                      : t("kern.showAllSpaces", { count: projects().length })}
+                  </button>
+                </Show>
               </div>
             </div>
 
@@ -459,7 +583,7 @@ export default function HulyShell() {
               >
                 <span class="huly-nav-section-label">
                   <HulyIcon name="chevronRight" size={11} />
-                  <span>Pinned</span>
+                  <span>{t("kern.pinned")}</span>
                 </span>
                 <span>{pinnedSessions().length}</span>
               </button>
@@ -467,16 +591,26 @@ export default function HulyShell() {
                 <div class="rc-collapse-inner">
                   <For each={pinnedSessions()}>
                     {(session) => (
-                      <button
-                        type="button"
-                        class="huly-nav-row"
-                        classList={{ active: current()?.id === session.id }}
-                        data-ctx-thread={session.id}
-                        onClick={() => void openSession(session)}
-                      >
-                        {renderThreadStatus(session)}
-                        <span class="huly-nav-row-title">{session.title || "Untitled thread"}</span>
-                      </button>
+                      <div class="huly-nav-row-wrap" data-ctx-thread={session.id}>
+                        <button
+                          type="button"
+                          class="huly-nav-row"
+                          classList={{ active: current()?.id === session.id }}
+                          onClick={() => void openSession(session)}
+                        >
+                          {renderThreadStatus(session)}
+                          <span class="huly-nav-row-title">{session.title || t("kern.untitledThread")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="huly-nav-row-menu"
+                          aria-label={t("kern.threadMenu")}
+                          title={t("kern.threadMenu")}
+                          onClick={(e) => triggerThreadContextMenu(e, session)}
+                        >
+                          <Icon name="more" size={13} />
+                        </button>
+                      </div>
                     )}
                   </For>
                 </div>
@@ -491,7 +625,7 @@ export default function HulyShell() {
             >
               <span class="huly-nav-section-label">
                 <HulyIcon name="chevronRight" size={11} />
-                <span>Threads</span>
+                <span>{t("kern.threads")}</span>
               </span>
               <span>{recentSessions().length}</span>
             </button>
@@ -499,16 +633,27 @@ export default function HulyShell() {
               <div class="rc-collapse-inner">
                 <For each={recentSessions()}>
                   {(session) => (
-                    <button
-                      type="button"
-                      class="huly-nav-row"
-                      classList={{ active: current()?.id === session.id }}
-                      data-ctx-thread={session.id}
-                      onClick={() => void openSession(session)}
-                    >
-                      {renderThreadStatus(session)}
-                      <span class="huly-nav-row-title">{session.title || "Untitled thread"}</span>
-                    </button>
+                    <div class="huly-nav-row-wrap" data-ctx-thread={session.id}>
+                      <button
+                        type="button"
+                        class="huly-nav-row"
+                        classList={{ active: current()?.id === session.id }}
+                        onClick={() => void openSession(session)}
+                      >
+                        {renderThreadStatus(session)}
+                        <span class="huly-nav-row-title">{session.title || t("kern.untitledThread")}</span>
+                        <span class="huly-nav-row-age">{relAge(session.timeUpdated)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="huly-nav-row-menu"
+                        aria-label={t("kern.threadMenu")}
+                        title={t("kern.threadMenu")}
+                        onClick={(e) => triggerThreadContextMenu(e, session)}
+                      >
+                        <Icon name="more" size={13} />
+                      </button>
+                    </div>
                   )}
                 </For>
               </div>
@@ -516,14 +661,14 @@ export default function HulyShell() {
           </div>
 
           <div class="huly-nav-foot">
-            <span>{spaceSessions().length} threads</span>
+            <span>{spaceSessions().length === 1 ? t("kern.threadOne") : t("kern.threadCount", { count: spaceSessions().length })}</span>
             <button
               type="button"
               class="btn ghost tiny"
               onClick={() => openSettings("spaces")}
-              title="Configure active Space defaults"
+              title={t("kern.configureSpace")}
             >
-              Space settings
+              {t("kern.spaceSettings")}
             </button>
           </div>
         </aside>
@@ -534,40 +679,110 @@ export default function HulyShell() {
           <button
             type="button"
             class="icon-btn"
-            title={navCollapsed() ? "Show navigator" : "Collapse navigator"}
+            title={navCollapsed() ? t("kern.showNavigator") : t("kern.collapseNavigator")}
+            aria-label={navCollapsed() ? t("kern.showNavigator") : t("kern.collapseNavigator")}
+            aria-expanded={!navCollapsed()}
             onClick={() => setNavCollapsed((v) => !v)}
           >
             <HulyIcon name={navCollapsed() ? "chevronRight" : "topmenu"} size={15} />
           </button>
 
           <div class="huly-breadcrumbs">
-            <span class="space-tag">{spaceTitle()}</span>
-            <span class="sep">/</span>
-            <span class="thread-tag">{current()?.title || "Chats"}</span>
-            <Show when={current()}>
-              <button
-                type="button"
-                class="icon-btn"
-                title={favorites().includes(current()!.id) ? "Unpin" : "Pin"}
-                onClick={() => toggleFavorite(current()!)}
-              >
-                <HulyIcon name="todoCheck" size={13} />
-              </button>
+            <Show
+              when={view() === "settings"}
+              fallback={
+                <>
+                  <button
+                    type="button"
+                    class="huly-breadcrumb-btn space-tag"
+                    onClick={() => {
+                      closeSettings();
+                      closeGit();
+                      closeRe();
+                    }}
+                  >
+                    {spaceTitle()}
+                  </button>
+                  <span class="sep" aria-hidden="true">/</span>
+                  <span class="thread-tag">{surfaceLabel()}</span>
+                  <Show when={view() === "chat" && current()}>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title={favorites().includes(current()!.id) ? t("kern.unpinThread") : t("kern.pin")}
+                      aria-label={favorites().includes(current()!.id) ? t("kern.unpinThread") : t("kern.pin")}
+                      aria-pressed={favorites().includes(current()!.id)}
+                      onClick={() => toggleFavorite(current()!)}
+                    >
+                      <HulyIcon name="todoCheck" size={13} />
+                    </button>
+                  </Show>
+                </>
+              }
+            >
+              <span class="space-tag">{t("kern.settings")}</span>
+              <span class="sep" aria-hidden="true">/</span>
+              <span class="thread-tag">{settingsSectionLabel()}</span>
             </Show>
           </div>
 
           <div class="huly-bar-spacer" />
 
-          <button
-            type="button"
-            class="huly-shell-switch-pill"
-            classList={{ active: studioOpen() }}
-            onClick={() => (studioOpen() ? closeStudio() : openStudio())}
-            title="Toggle Onlook Studio Split-View (⇧⌘D)"
-          >
-            <HulyIcon name="studio" size={13} />
-            <span>{studioOpen() ? "Studio Split On" : "Open Studio"}</span>
-          </button>
+          <div class="huly-bar-actions">
+            <Show when={view() === "chat" && current()}>
+              <button
+                type="button"
+                class="icon-btn"
+                title={t("kern.branchChat")}
+                aria-label={t("kern.branchChat")}
+                onClick={() => void branchSession()}
+              >
+                <Icon name="git-branch" size={14} />
+              </button>
+              <button
+                type="button"
+                class="icon-btn"
+                title={t("kern.info")}
+                aria-label={t("kern.info")}
+                onClick={() => setInfoOpen(true)}
+              >
+                <Icon name="info" size={14} />
+              </button>
+            </Show>
+
+            <Show when={view() === "chat"}>
+              <button
+                type="button"
+                class="huly-shell-switch-pill"
+                classList={{ active: studioOpen(), ready: Boolean(studioCompat()?.compatible) }}
+                onClick={() => (studioOpen() ? closeStudio() : openStudio())}
+                aria-pressed={studioOpen()}
+                title={t("kern.toggleSplit")}
+              >
+                <HulyIcon name="studio" size={13} />
+                <span>{studioOpen() ? t("kern.splitOn") : t("kern.openStudioShort")}</span>
+              </button>
+            </Show>
+
+            <button
+              type="button"
+              class="icon-btn huly-bar-inbox-btn"
+              classList={{ active: dockTab() === "inbox", attention: blockingEntries().length > 0 }}
+              title={t("kern.inbox")}
+              aria-label={
+                blockingEntries().length > 0
+                  ? t("kern.notificationsBadge", { count: blockingEntries().length })
+                  : t("kern.inbox")
+              }
+              aria-pressed={dockTab() === "inbox"}
+              onClick={() => toggleDock("inbox")}
+            >
+              <HulyIcon name="inbox" size={15} />
+              <Show when={blockingEntries().length > 0}>
+                <span class="huly-bar-badge">{blockingEntries().length}</span>
+              </Show>
+            </button>
+          </div>
         </header>
 
         <div class="huly-main-body">
@@ -604,14 +819,14 @@ export default function HulyShell() {
               class="huly-dock-resizer"
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize side panel"
-              title="Drag to resize · Double-click to reset"
+              aria-label={t("kern.resizePanel")}
+              title={t("kern.resizeHint")}
               onMouseDown={startDockResize}
               onDblClick={resetDockWidth}
             >
               <span class="huly-dock-resizer-pill" />
             </div>
-            <aside class="huly-dock-expanded" aria-label="Huly Side Panel">
+            <aside class="huly-dock-expanded" aria-label={t("kern.sidePanel")}>
               <div class="huly-dock-head">
                 <HulyIcon
                   name={
@@ -629,14 +844,14 @@ export default function HulyShell() {
                 />
                 <b>
                   {activeTab() === "inbox"
-                    ? "Inbox"
+                    ? t("kern.inbox")
                     : activeTab() === "stickies"
-                      ? "Scratchpad"
+                      ? t("kern.scratchpadLabel")
                       : activeTab() === "missions"
-                        ? "Missions"
+                        ? t("kern.missions")
                         : activeTab() === "problems"
-                          ? "Problems"
-                          : "Terminal"}
+                          ? t("kern.problems")
+                          : t("kern.terminal")}
                 </b>
                 <Show when={activeTab() === "inbox" && dismissableInboxCount() > 0}>
                   <button
@@ -645,7 +860,7 @@ export default function HulyShell() {
                     style={{ "margin-left": "auto" }}
                     onClick={() => void dismissAllNotifications()}
                   >
-                    Clear info ({dismissableInboxCount()})
+                    {t("kern.clearInfo", { count: dismissableInboxCount() })}
                   </button>
                 </Show>
                 <button
@@ -657,7 +872,7 @@ export default function HulyShell() {
                       : { "margin-left": "auto" }
                   }
                   onClick={() => setDockTab(null)}
-                  aria-label="Collapse panel"
+                  aria-label={t("kern.collapsePanel")}
                 >
                   <HulyIcon name="close" size={14} />
                 </button>
@@ -676,7 +891,7 @@ export default function HulyShell() {
                               classList={{ active: inboxMode() === "all" }}
                               onClick={() => setInboxMode("all")}
                             >
-                              All ({activeInboxEntries().length})
+                              {t("kern.allCount", { count: activeInboxEntries().length })}
                             </button>
                             <button
                               type="button"
@@ -684,12 +899,12 @@ export default function HulyShell() {
                               classList={{ active: inboxMode() === "needs" }}
                               onClick={() => setInboxMode("needs")}
                             >
-                              Needs you ({blockingEntries().length})
+                              {t("kern.needsYouCount", { count: blockingEntries().length })}
                             </button>
                           </div>
                           <Show
                             when={visibleInbox().length > 0}
-                            fallback={<p class="notification-empty">Inbox clear — nothing pending.</p>}
+                            fallback={<p class="notification-empty">{t("kern.inboxClear")}</p>}
                           >
                             <For each={visibleInbox()}>
                               {(entry) => (
@@ -722,7 +937,7 @@ export default function HulyShell() {
                                       <HulySquareSpinner size="small" />
                                     </Show>
                                     <span class="huly-dock-inbox-title">
-                                      {entry.session.title || "Untitled thread"}
+                                      {entry.session.title || t("kern.untitledThread")}
                                     </span>
                                     <span class="huly-dock-inbox-meta">
                                       {relAge(entry.state.since || entry.session.timeUpdated)}
@@ -730,7 +945,7 @@ export default function HulyShell() {
                                   </div>
                                   <div class="huly-dock-inbox-sub">
                                     {entry.project?.name || basename(entry.session.directory)} ·{" "}
-                                    {entry.state.currentAction || entry.state.lastOutcome || entry.state.state}
+                                    {entry.state.currentAction || entry.state.lastOutcome || stateLabel(entry.state.state)}
                                   </div>
                                   <div class="huly-dock-inbox-actions" onClick={(e) => e.stopPropagation()}>
                                     <Show when={entry.pending}>
@@ -738,13 +953,13 @@ export default function HulyShell() {
                                         class="btn primary tiny"
                                         onClick={() => void replyPending(entry, "allow")}
                                       >
-                                        Allow
+                                        {t("kern.allow")}
                                       </button>
                                       <button
                                         class="btn tiny"
                                         onClick={() => void replyPending(entry, "deny")}
                                       >
-                                        Deny
+                                        {t("kern.deny")}
                                       </button>
                                     </Show>
                                     <Show when={!entry.pending && entry.state.state !== "working"}>
@@ -752,7 +967,7 @@ export default function HulyShell() {
                                         class="btn ghost tiny"
                                         onClick={() => void dismissInboxEntry(entry.session.id)}
                                       >
-                                        Dismiss
+                                        {t("kern.dismiss")}
                                       </button>
                                     </Show>
                                   </div>
@@ -775,14 +990,18 @@ export default function HulyShell() {
                         </Match>
 
                         <Match when={tab === "problems"}>
-                          <Show when={current()} fallback={<p class="notification-empty">Open a chat first.</p>}>
+                          <Show when={current()} fallback={<p class="notification-empty">{t("kern.openChatFirst")}</p>}>
                             <Problems />
                           </Show>
                         </Match>
 
                         <Match when={tab === "terminal"}>
-                          <Show when={current()} fallback={<p class="notification-empty">Open a chat first.</p>}>
-                            {(session) => <TerminalWindow session={session()} />}
+                          <Show when={current()} fallback={<p class="notification-empty">{t("kern.openChatFirst")}</p>}>
+                            {(session) => (
+                              <Suspense fallback={<div class="terminal-shell" aria-busy="true" />}>
+                                <TerminalWindow session={session()} />
+                              </Suspense>
+                            )}
                           </Show>
                         </Match>
                       </Switch>

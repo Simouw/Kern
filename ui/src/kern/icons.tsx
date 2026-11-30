@@ -42,8 +42,8 @@ export function Icon(props: {
   stroke?: number;
   class?: string;
 }) {
-  const key = ALIASES[props.name] ?? props.name;
-  const paths = ui[key] ?? ui["message-square"] ?? "";
+  const key = () => ALIASES[props.name] ?? props.name;
+  const paths = () => ui[key()] ?? ui["message-square"] ?? "";
   return (
     <svg
       class={`icon ${props.class ?? ""}`}
@@ -56,7 +56,7 @@ export function Icon(props: {
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"
-      innerHTML={paths}
+      innerHTML={paths()}
     />
   );
 }
@@ -67,7 +67,7 @@ export function BrandIcon(props: {
   color?: string;
   class?: string;
 }) {
-  const paths = brands[props.name] ?? brands.openai ?? "";
+  const paths = () => brands[props.name] ?? brands.openai ?? "";
   return (
     <svg
       class={`brand-icon ${props.class ?? ""}`}
@@ -77,13 +77,13 @@ export function BrandIcon(props: {
       fill={props.color ?? "currentColor"}
       fill-rule="evenodd"
       aria-hidden="true"
-      innerHTML={paths}
+      innerHTML={paths()}
     />
   );
 }
 
 export const BRAND_COLORS: Record<string, string> = {
-  openai: "#f5f5f7",
+  openai: "currentColor",
   anthropic: "#d4a27f",
   claude: "#d97757",
   google: "#4285f4",
@@ -91,15 +91,15 @@ export const BRAND_COLORS: Record<string, string> = {
   deepseek: "#5786fe",
   groq: "#f55036",
   mistral: "#fa520f",
-  xai: "#f5f5f7",
-  openrouter: "#94a3b8",
+  xai: "currentColor",
+  openrouter: "var(--text-secondary)",
   nvidia: "#76b900",
   qwen: "#6950ef",
-  kimi: "#f5f5f7",
+  kimi: "currentColor",
   meta: "#0866ff",
-  opencode: "#f5f5f7",
+  opencode: "currentColor",
   alibaba: "#ff6a00",
-  ollama: "#f5f5f7",
+  ollama: "currentColor",
 };
 
 export function KernMark(props: {

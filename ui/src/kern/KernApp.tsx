@@ -1,4 +1,4 @@
-import { Match, Show, Switch, createSignal, onCleanup, onMount } from "solid-js";
+import { Match, Show, Suspense, Switch, createSignal, lazy, onCleanup, onMount } from "solid-js";
 import { DialogHost } from "../dialog";
 import { ToastStack } from "../toast";
 import ChatStage from "./ChatStage";
@@ -6,7 +6,7 @@ import ContextMenu from "./ContextMenu";
 import ModelPicker, { ModelCatalog } from "./ModelPicker";
 import Missions from "./Missions";
 import Problems from "./Problems";
-import TerminalWindow from "./TerminalWindow";
+const TerminalWindow = lazy(() => import("./TerminalWindow"));
 import Notifications from "./Notifications";
 import FilePeek from "./FilePeek";
 import StickiesDrawer from "./StickiesDrawer";
@@ -17,10 +17,10 @@ import {
   MobileInbox,
   MobileSpaces,
   MobileTabBar,
-  Onboarding,
   ProjectPicker,
   TokenGate,
 } from "./Overlays";
+import { TourOverlay, WelcomeModal } from "./tour/TourOverlay";
 import Sidebar from "./Sidebar";
 import HulyShell from "./HulyShell";
 import Spotlight from "./Spotlight";
@@ -37,6 +37,7 @@ import {
   filePeek,
   infoOpen,
   hasToken,
+  lang,
   missionsOpen,
   setMissionsOpen,
   mobileTab,
@@ -64,6 +65,7 @@ import {
   setTerminalOpen,
   spaceId,
   stickiesOpen,
+  t,
   terminalOpen,
   view,
   bootError,
@@ -94,6 +96,10 @@ export default function KernApp() {
       window.removeEventListener("kern:mobile-chats", onMobileChats);
       window.removeEventListener("keydown", globalKeys);
     });
+  });
+
+  createEffect(() => {
+    document.documentElement.lang = lang();
   });
 
   createEffect(() => {
@@ -186,7 +192,7 @@ export default function KernApp() {
                   <div class="rc-error-banner" role="alert">
                     <Icon name="alert-triangle" size={14} />
                     <span>{error()}</span>
-                    <button class="link-btn" onClick={() => setError("")}>Dismiss</button>
+                    <button class="link-btn" onClick={() => setError("")}>{t("kern.dismiss")}</button>
                   </div>
                 </Show>
               </main>
@@ -208,7 +214,9 @@ export default function KernApp() {
                 <Missions />
               </Show>
               <Show when={terminalOpen() && current()}>
-                <TerminalWindow session={current()!} />
+                <Suspense fallback={<div class="terminal-shell" aria-busy="true" />}>
+                  <TerminalWindow session={current()!} />
+                </Suspense>
               </Show>
               <Show when={problemsOpen() && current()}>
                 <Problems />
@@ -234,7 +242,8 @@ export default function KernApp() {
         <InfoWindow />
         <ProjectPicker />
         <FullAccessDialog />
-        <Onboarding />
+        <WelcomeModal />
+        <TourOverlay />
         <ToastStack />
         <DialogHost />
       </Show>
@@ -248,10 +257,10 @@ function BootScreen() {
       <div class="unlock-card">
         <KernMark size={64} />
         <h1>Kern</h1>
-        <p>{bootError() || "Connecting to the local server…"}</p>
+        <p>{bootError() || t("kern.connecting")}</p>
         <Show when={bootError()}>
           <button class="btn primary" onClick={() => { setReady(false); void boot(); }}>
-            Retry
+            {t("kern.retry")}
           </button>
         </Show>
       </div>

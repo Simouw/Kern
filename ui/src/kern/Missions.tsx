@@ -3,7 +3,24 @@ import { api, missionApi, type MissionDiff, type MissionInfo } from "../api";
 import { confirmDialog } from "../dialog";
 import { notify } from "../toast";
 import { Icon } from "./icons";
-import { current, openSession, setMissionsOpen, spaceId } from "./store";
+import { current, openSession, setMissionsOpen, spaceId, t } from "./store";
+
+function missionStatus(status: string) {
+  switch (status) {
+    case "draft":
+      return t("mission.draft");
+    case "running":
+      return t("mission.running");
+    case "review":
+      return t("mission.review");
+    case "merged":
+      return t("mission.merged");
+    case "archived":
+      return t("mission.archived");
+    default:
+      return status;
+  }
+}
 
 function missionTone(status: string) {
   if (status === "running") return "working";
@@ -68,7 +85,9 @@ export default function Missions() {
   });
 
   onMount(() => {
-    const timer = window.setInterval(() => void load(false), 2500);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load(false);
+    }, 2500);
     onCleanup(() => window.clearInterval(timer));
   });
 
@@ -88,7 +107,7 @@ export default function Missions() {
       setPrompt("");
       await load(false);
       setSelected(created.mission.id);
-      notify("Mission created.", { tone: "success", timeout: 1800 });
+      notify(t("kern.missionCreated"), { tone: "success", timeout: 1800 });
     } catch (cause) {
       setError(String(cause));
     } finally {
@@ -105,7 +124,7 @@ export default function Missions() {
       await missionApi.run(mission.id, runPrompt().trim(), current()?.id);
       setRunPrompt("");
       await load(false);
-      notify("Mission started.", { tone: "success", timeout: 1800 });
+      notify(t("kern.missionStarted"), { tone: "success", timeout: 1800 });
     } catch (cause) {
       setError(String(cause));
     } finally {
@@ -118,9 +137,9 @@ export default function Missions() {
     if (!mission) return;
     const value = diff();
     const confirmed = await confirmDialog({
-      title: "Merge this mission?",
-      message: `${value?.modified ?? 0} modified, ${value?.added ?? 0} added, ${value?.deleted ?? 0} deleted.\n\nA backup is written to .rcode-backup/mission-${mission.id}.`,
-      confirmLabel: "Merge into project",
+      title: t("kern.mergeConfirm"),
+      message: `${value?.modified ?? 0} modified, ${value?.added ?? 0} added, ${value?.deleted ?? 0} deleted.\n\nA backup is written to .kern-backup/mission-${mission.id}.`,
+      confirmLabel: t("kern.mergeInto"),
       tone: "danger",
     });
     if (!confirmed) return;
@@ -129,7 +148,11 @@ export default function Missions() {
       const result = await missionApi.merge(mission.id);
       await load(false);
       notify(
-        `Merged ${result.written} file(s), removed ${result.removed}. Backup: ${result.backups} file(s).`,
+        t("kern.mergedFiles", {
+          written: result.written,
+          removed: result.removed,
+          backups: result.backups,
+        }),
         { tone: "success", timeout: 3000 },
       );
     } catch (cause) {
@@ -150,9 +173,9 @@ export default function Missions() {
     const mission = active();
     if (!mission) return;
     const confirmed = await confirmDialog({
-      title: "Delete this mission?",
-      message: "The isolated workspace and its mission record are removed. The project is untouched.",
-      confirmLabel: "Delete mission",
+      title: t("kern.deleteConfirm"),
+      message: t("kern.deleteMissionMessage"),
+      confirmLabel: t("kern.deleteMission"),
       tone: "danger",
     });
     if (!confirmed) return;
@@ -174,39 +197,41 @@ export default function Missions() {
   }
 
   return (
-    <div class="missions-shell" role="dialog" aria-modal="true" aria-label="Studio missions">
-      <button class="icon-btn missions-close" onClick={() => setMissionsOpen(false)} aria-label="Close missions">
+    <div class="missions-shell" role="dialog" aria-modal="true" aria-label={t("kern.studioMissions")}>
+      <button class="icon-btn missions-close" onClick={() => setMissionsOpen(false)} aria-label={t("kern.close")}>
         <Icon name="x" size={16} />
       </button>
       <aside class="missions-side">
         <header class="missions-side-head">
           <div>
-            <h2>Missions</h2>
+            <h2>{t("kern.missions")}</h2>
           </div>
-          <button class="icon-btn" onClick={() => void load(true)} aria-label="Refresh missions">
+          <button class="icon-btn" onClick={() => void load(true)} aria-label={t("kern.refresh")}>
             <Icon name="refresh-cw" size={14} />
           </button>
         </header>
         <div class="missions-create">
           <input
             class="input"
-            placeholder="Mission title"
+            aria-label={t("kern.missionTitle")}
+            placeholder={t("kern.missionTitle")}
             value={title()}
             onInput={(event) => setTitle(event.currentTarget.value)}
           />
           <textarea
             class="studio-note"
             rows={2}
-            placeholder="Optional first prompt"
+            aria-label={t("kern.optionalPrompt")}
+            placeholder={t("kern.optionalPrompt")}
             value={prompt()}
             onInput={(event) => setPrompt(event.currentTarget.value)}
           />
           <button class="btn primary small" disabled={busy() || !title().trim()} onClick={() => void create()}>
-            <Icon name="plus" size={13} /> New mission
+            <Icon name="plus" size={13} /> {t("kern.newMissionBtn")}
           </button>
         </div>
         <div class="missions-list">
-          <For each={items()} fallback={<p class="notification-empty">No missions in this project.</p>}>
+          <For each={items()} fallback={<p class="notification-empty">{t("kern.noMissions")}</p>}>
             {(item) => (
               <button
                 class="mission-row"
@@ -218,7 +243,7 @@ export default function Missions() {
                 </span>
                 <span class="mission-row-copy">
                   <b>{item.mission.title}</b>
-                  <span>{item.running ? "Running" : item.mission.status}</span>
+                  <span>{item.running ? t("mission.running") : missionStatus(item.mission.status)}</span>
                 </span>
               </button>
             )}
@@ -226,11 +251,11 @@ export default function Missions() {
         </div>
       </aside>
 
-      <main class="missions-main">
+      <section class="missions-main" aria-label={t("kern.missions")}>
         <Show when={error()}>
           <p class="studio-error" role="alert">{error()}</p>
         </Show>
-        <Show when={active()} fallback={<p class="notification-empty">Create or select a mission.</p>}>
+        <Show when={active()} fallback={<p class="notification-empty">{t("kern.createOrSelect")}</p>}>
           {(mission) => (
             <>
               <header class="missions-head">
@@ -244,28 +269,29 @@ export default function Missions() {
               <div class="missions-actions">
                 <Show when={mission().sessionId}>
                   <button class="btn small" onClick={() => void openChat()}>
-                    <Icon name="message-square" size={13} /> Open chat
+                    <Icon name="message-square" size={13} /> {t("kern.openChatBtn")}
                   </button>
                 </Show>
                 <button class="btn small" disabled={busy()} onClick={() => void merge()}>
-                  <Icon name="git-merge" size={13} /> Merge
+                  <Icon name="git-merge" size={13} /> {t("kern.mergeBtn")}
                 </button>
                 <button class="btn ghost small" disabled={busy()} onClick={() => void archive()}>
-                  <Icon name="archive" size={13} /> Archive
+                  <Icon name="archive" size={13} /> {t("kern.archiveBtn")}
                 </button>
                 <button class="btn ghost small danger-text" disabled={busy()} onClick={() => void remove()}>
-                  <Icon name="trash-2" size={13} /> Delete
+                  <Icon name="trash-2" size={13} /> {t("kern.deleteBtn")}
                 </button>
               </div>
 
               <section class="missions-run">
                 <div class="section-head">
-                  <p class="micro">Run mission</p>
+                  <p class="micro">{t("kern.runMission")}</p>
                 </div>
                 <textarea
                   class="studio-note"
                   rows={3}
-                  placeholder="Describe the mission objective…"
+                  aria-label={t("kern.missionObjective")}
+                  placeholder={t("kern.missionObjective")}
                   value={runPrompt()}
                   onInput={(event) => setRunPrompt(event.currentTarget.value)}
                 />
@@ -274,23 +300,23 @@ export default function Missions() {
                   disabled={busy() || !runPrompt().trim() || selectedInfo()?.running}
                   onClick={() => void run()}
                 >
-                  <Icon name="play" size={13} /> Run
+                  <Icon name="play" size={13} /> {t("kern.runBtn")}
                 </button>
               </section>
 
               <section class="missions-diff">
                 <div class="section-head">
-                  <p class="micro">Changes</p>
+                  <p class="micro">{t("kern.changes")}</p>
                   <span class="mission-diff-summary">
                     {diff()?.modified ?? 0} modified · {diff()?.added ?? 0} added · {diff()?.deleted ?? 0} deleted
                   </span>
-                  <button class="icon-btn" onClick={() => void loadDiff(mission().id)} aria-label="Refresh diff">
+                  <button class="icon-btn" onClick={() => void loadDiff(mission().id)} aria-label={t("kern.refresh")}>
                     <Icon name="refresh-cw" size={12} />
                   </button>
                 </div>
                 <Show
                   when={diff()?.files.length}
-                  fallback={<p class="mission-diff-empty">No file changes yet.</p>}
+                  fallback={<p class="mission-diff-empty">{t("kern.noChanges")}</p>}
                 >
                   <div class="mission-diff-list">
                     <For each={diff()!.files}>
@@ -308,7 +334,7 @@ export default function Missions() {
             </>
           )}
         </Show>
-      </main>
+      </section>
     </div>
   );
 }

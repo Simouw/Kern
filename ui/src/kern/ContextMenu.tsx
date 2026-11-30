@@ -4,6 +4,7 @@ import { api } from "../api";
 import { notify } from "../toast";
 import { createPresence } from "./effects";
 import { Icon } from "./icons";
+import { SUPPORTS_POPOVER, useNativePopover } from "./topLayer";
 import {
   archiveSession,
   current,
@@ -19,6 +20,7 @@ import {
   setProjectPickerOpen,
   setSpaceId,
   toggleFavorite,
+  t,
 } from "./store";
 
 type MenuAction =
@@ -62,13 +64,13 @@ async function copyText(value: string) {
   if (!value) return;
   try {
     await navigator.clipboard.writeText(value);
-    notify("Copied to clipboard", { tone: "success", timeout: 1400 });
+    notify(t("kern.copyToClipboard"), { tone: "success", timeout: 1400 });
   } catch {
     try {
       document.execCommand("copy");
-      notify("Copied to clipboard", { tone: "success", timeout: 1400 });
+      notify(t("kern.copyToClipboard"), { tone: "success", timeout: 1400 });
     } catch {
-      notify("Clipboard copy unavailable", { tone: "error", timeout: 2000 });
+      notify(t("kern.clipboardUnavailable"), { tone: "error", timeout: 2000 });
     }
   }
 }
@@ -128,7 +130,7 @@ export default function ContextMenu() {
     if (!isCurrent) {
       items.push({
         kind: "item",
-        label: "Open thread",
+        label: t("kern.openThread"),
         icon: "message-square",
         onSelect: () => void openSession(session),
       });
@@ -136,31 +138,31 @@ export default function ContextMenu() {
     items.push(
       {
         kind: "item",
-        label: pinned ? "Unpin thread" : "Pin thread",
+        label: pinned ? t("kern.unpinThreadAction") : t("kern.pinThread"),
         icon: "pin",
         onSelect: () => toggleFavorite(session),
       },
       {
         kind: "item",
-        label: "Rename…",
+        label: t("kern.rename"),
         icon: "pencil",
         onSelect: () => void renameSession(session),
       },
       {
         kind: "item",
-        label: "Copy title",
+        label: t("kern.copyTitle"),
         icon: "copy",
-        onSelect: () => void copyText(session.title || "Untitled thread"),
+        onSelect: () => void copyText(session.title || t("kern.untitledThread")),
       },
       {
         kind: "item",
-        label: "Copy workspace path",
+        label: t("kern.copyWorkspacePath"),
         icon: "folder",
         onSelect: () => void copyText(session.directory),
       },
       {
         kind: "item",
-        label: "Mark as read",
+        label: t("kern.markRead"),
         icon: "eye",
         onSelect: () => {
           void api.markRead(session.id).catch(() => undefined);
@@ -169,13 +171,13 @@ export default function ContextMenu() {
       { kind: "sep" },
       {
         kind: "item",
-        label: "Archive",
+        label: t("kern.archive"),
         icon: "archive",
         onSelect: () => void archiveSession(session),
       },
       {
         kind: "item",
-        label: "Delete",
+        label: t("kern.deleteThread"),
         icon: "trash-2",
         danger: true,
         onSelect: () => void deleteSession(session),
@@ -185,11 +187,11 @@ export default function ContextMenu() {
   }
 
   function buildSpaceMenu(project: Project): MenuAction[] {
-    const name = project.name ?? project.worktree.split(/[\\/]/).filter(Boolean).pop() ?? "Space";
+    const name = project.name ?? project.worktree.split(/[\\/]/).filter(Boolean).pop() ?? t("kern.space");
     return [
       {
         kind: "item",
-        label: `Open ${name}`,
+        label: t("kern.openNamed", { name }),
         icon: "folder",
         onSelect: () => {
           setSpaceId(project.id);
@@ -197,7 +199,7 @@ export default function ContextMenu() {
       },
       {
         kind: "item",
-        label: "New thread here",
+        label: t("kern.newThreadHere"),
         icon: "plus",
         onSelect: () => {
           setSpaceId(project.id);
@@ -206,14 +208,14 @@ export default function ContextMenu() {
       },
       {
         kind: "item",
-        label: "Space settings",
+        label: t("kern.spaceSettings"),
         icon: "settings",
         onSelect: () => openSettings("spaces"),
       },
       { kind: "sep" },
       {
         kind: "item",
-        label: "Copy folder path",
+        label: t("kern.copyFolderPath"),
         icon: "copy",
         onSelect: () => void copyText(project.worktree),
       },
@@ -233,7 +235,7 @@ export default function ContextMenu() {
     if (!isReadOnly) {
       items.push({
         kind: "item",
-        label: "Cut",
+        label: t("kern.cut"),
         icon: "copy",
         shortcut: `${MOD_LABEL}X`,
         disabled: !canCopy,
@@ -252,7 +254,7 @@ export default function ContextMenu() {
     }
     items.push({
       kind: "item",
-      label: "Copy",
+      label: t("kern.copy"),
       icon: "copy",
       shortcut: `${MOD_LABEL}C`,
       disabled: !canCopy,
@@ -261,7 +263,7 @@ export default function ContextMenu() {
     if (!isReadOnly) {
       items.push({
         kind: "item",
-        label: "Paste",
+        label: t("kern.paste"),
         icon: "clipboard",
         shortcut: `${MOD_LABEL}V`,
         onSelect: async () => {
@@ -279,7 +281,7 @@ export default function ContextMenu() {
             el.focus();
             const ok = document.execCommand?.("paste");
             if (!ok) {
-              notify(`Use ${MOD_LABEL}V to paste`, { tone: "info", timeout: 1800 });
+              notify(t("kern.useShortcutPaste", { shortcut: MOD_LABEL }), { tone: "info", timeout: 1800 });
             }
           }
         },
@@ -288,7 +290,7 @@ export default function ContextMenu() {
     items.push({ kind: "sep" });
     items.push({
       kind: "item",
-      label: "Select all",
+      label: t("kern.selectAll"),
       icon: "scan-search",
       shortcut: `${MOD_LABEL}A`,
       disabled: el.value.length === 0,
@@ -310,14 +312,14 @@ export default function ContextMenu() {
     if (textToCopy) {
       items.push({
         kind: "item",
-        label: cleanSelected ? "Copy" : isCode ? "Copy code" : "Copy text",
+        label: cleanSelected ? t("kern.copy") : isCode ? t("kern.copyCode") : t("kern.copyText"),
         icon: "copy",
         shortcut: cleanSelected ? `${MOD_LABEL}C` : undefined,
         onSelect: () => void copyText(textToCopy),
       });
       items.push({
         kind: "item",
-        label: "Quote in composer",
+        label: t("kern.quoteComposer"),
         icon: "message-circle",
         onSelect: () => {
           const snippet = isCode && !textToCopy.startsWith("```")
@@ -335,7 +337,7 @@ export default function ContextMenu() {
       items.push({ kind: "sep" });
       items.push({
         kind: "item",
-        label: "Select text",
+        label: t("kern.selectText"),
         icon: "scan-search",
         onSelect: () => {
           const sel = window.getSelection();
@@ -384,7 +386,7 @@ export default function ContextMenu() {
           setState({
             x,
             y,
-            header: session.title || "Untitled thread",
+            header: session.title || t("kern.untitledThread"),
             items: buildThreadMenu(session),
           });
           return;
@@ -451,24 +453,57 @@ export default function ContextMenu() {
     return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
   };
 
+  const pop = useNativePopover(() => Boolean(state()), close);
+
+  function onMenuKeyDown(event: KeyboardEvent) {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !menuRef) return;
+    const buttons = [...menuRef.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')];
+    if (buttons.length === 0) return;
+    event.preventDefault();
+    const cur = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    let next = 0;
+    if (event.key === "ArrowDown") next = cur === -1 ? 0 : (cur + 1) % buttons.length;
+    else if (event.key === "ArrowUp") next = cur <= 0 ? buttons.length - 1 : cur - 1;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = buttons.length - 1;
+    buttons[next]?.focus();
+  }
+
+  createEffect(() => {
+    if (state() && menuRef) {
+      queueMicrotask(() => {
+        const first = menuRef?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
+        first?.focus();
+      });
+    }
+  });
+
   return (
     <Show when={presence.mounted() && presence.value()}>
       <>
+        <Show when={!SUPPORTS_POPOVER}>
+          <div
+            class="menu-scrim context-scrim"
+            data-state={presence.phase()}
+            onClick={close}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              close();
+            }}
+          />
+        </Show>
         <div
-          class="menu-scrim context-scrim"
-          data-state={presence.phase()}
-          onClick={close}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            close();
+          ref={(el) => {
+            menuRef = el;
+            pop.ref(el);
           }}
-        />
-        <div
-          ref={menuRef}
+          popover="manual"
           class="menu-popover kern-ctx-menu"
           data-state={presence.phase()}
           role="menu"
           style={coords()}
+          onToggle={pop.onToggle}
+          onKeyDown={onMenuKeyDown}
         >
           <Show when={presence.value()?.header}>
             {(title) => <div class="kern-ctx-head">{title()}</div>}
@@ -480,6 +515,7 @@ export default function ContextMenu() {
               ) : (
                 <button
                   type="button"
+                  role="menuitem"
                   class="menu-row"
                   classList={{ danger: Boolean(item.danger) }}
                   disabled={item.disabled}

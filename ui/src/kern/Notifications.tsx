@@ -22,6 +22,7 @@ import {
   setNotifFilter,
   setNotifPanelOpen,
   setNotificationsOpen,
+  t,
 } from "./store";
 
 function age(since: number) {
@@ -36,25 +37,25 @@ function age(since: number) {
 }
 
 function projectName(entry: InboxEntry) {
-  return entry.project?.name ?? entry.project?.worktree?.split(/[\\/]/).filter(Boolean).pop() ?? "Project";
+  return entry.project?.name ?? entry.project?.worktree?.split(/[\\/]/).filter(Boolean).pop() ?? t("kern.project");
 }
 
 function stateInfo(entry: InboxEntry) {
   const state = entry.state.state;
-  if (state === "needs_approval") return { label: "Needs approval", icon: "shield" as const, tone: "attention" };
-  if (state === "needs_answer") return { label: "Needs answer", icon: "info" as const, tone: "attention" };
-  if (state === "failed") return { label: "Failed", icon: "alert-triangle" as const, tone: "failed" };
-  if (state === "working") return { label: "Working", icon: "pencil" as const, tone: "working" };
-  if (state === "done") return { label: "Ready to review", icon: "circle-check" as const, tone: "done" };
-  return { label: "Idle", icon: "circle" as const, tone: "idle" };
+  if (state === "needs_approval") return { label: t("kern.needsApproval"), icon: "shield" as const, tone: "attention" };
+  if (state === "needs_answer") return { label: t("kern.needsAnswer"), icon: "info" as const, tone: "attention" };
+  if (state === "failed") return { label: t("kern.failed"), icon: "alert-triangle" as const, tone: "failed" };
+  if (state === "working") return { label: t("kern.working"), icon: "pencil" as const, tone: "working" };
+  if (state === "done") return { label: t("kern.readyToReview"), icon: "circle-check" as const, tone: "done" };
+  return { label: t("kern.idle"), icon: "circle" as const, tone: "idle" };
 }
 
 function detail(entry: InboxEntry) {
   if (entry.pending) return entry.pending.title || entry.pending.pattern;
   if (entry.state.currentAction) return entry.state.currentAction;
-  if (entry.state.state === "done") return "Turn complete — review the changes";
-  if (entry.state.state === "failed") return entry.state.lastOutcome || "The last run failed";
-  return entry.session.title || "Untitled chat";
+  if (entry.state.state === "done") return t("kern.turnComplete");
+  if (entry.state.state === "failed") return entry.state.lastOutcome || t("kern.runFailed");
+  return entry.session.title || t("kern.untitledChat");
 }
 
 function time(entry: InboxEntry) {
@@ -84,7 +85,7 @@ export default function Notifications() {
     try {
       await api.reply(entry.session.id, entry.pending.id, "allow");
       await refreshInbox();
-      notify("Approved. Running the command.", { tone: "success", timeout: 1800 });
+      notify(t("kern.approved"), { tone: "success", timeout: 1800 });
     } catch (cause) {
       notify(String(cause), { tone: "error" });
     }
@@ -95,7 +96,7 @@ export default function Notifications() {
     try {
       await api.reply(entry.session.id, entry.pending.id, "deny");
       await refreshInbox();
-      notify("Denied.", { tone: "info", timeout: 1600 });
+      notify(t("kern.denied"), { tone: "info", timeout: 1600 });
     } catch (cause) {
       notify(String(cause), { tone: "error" });
     }
@@ -108,7 +109,7 @@ export default function Notifications() {
 
   async function clearAllInfo() {
     const count = await dismissAllNotifications();
-    if (count > 0) notify(`Dismissed ${count} notification${count === 1 ? "" : "s"}`, { tone: "info", timeout: 1800 });
+    if (count > 0) notify(t("kern.dismissedCount", { count }), { tone: "info", timeout: 1800 });
   }
 
   function open(entry: InboxEntry) {
@@ -156,10 +157,10 @@ export default function Notifications() {
   return (
     <>
       <Show when={!notificationsOpen() && blocking().length > 0}>
-        <button class="notification-pill bell-wave-anchor attention" onClick={() => setNotificationsOpen(true)} aria-label="Open notifications">
+        <button class="notification-pill bell-wave-anchor attention" onClick={() => setNotificationsOpen(true)} aria-label={t("kern.openNotifications")}>
           <Icon name="bell" size={14} />
           <span class="notification-pill-count">{blocking().length}</span>
-          <span>Needs you</span>
+          <span>{t("kern.needsYou")}</span>
         </button>
       </Show>
 
@@ -167,27 +168,27 @@ export default function Notifications() {
         <div class="notification-stack huly-inbox-pop" data-state={stackPresence.phase()} role="status" aria-live="polite">
           <div class="notification-stack-head">
             <span class="inbox-pop-title">
-              Notifications
+              {t("kern.inbox")}
               <Show when={stackEntries().length > 0}>
                 <b>{stackEntries().length}</b>
               </Show>
             </span>
             <Show when={dismissableCount() > 0}>
               <button class="btn ghost tiny" style={{ "margin-left": "auto", "margin-right": "2px" }} onClick={() => void clearAllInfo()}>
-                Clear info
+                {t("kern.clearInfo", { count: dismissableCount() })}
               </button>
             </Show>
             <button
               class="icon-btn"
               style={dismissableCount() === 0 ? { "margin-left": "auto" } : undefined}
               onClick={() => setNotificationsOpen(false)}
-              aria-label="Hide notifications"
+              aria-label={t("kern.hideNotifications")}
             >
               <Icon name="x" size={14} />
             </button>
           </div>
           <div class="inbox-pop-list">
-            <Show when={stackEntries().length > 0} fallback={<div class="notification-empty">All clear. Nothing needs your attention.</div>}>
+            <Show when={stackEntries().length > 0} fallback={<div class="notification-empty">{t("kern.allClear")}</div>}>
               <For each={stackEntries()}>
                 {(entry) => {
                   const info = stateInfo(entry);
@@ -201,7 +202,7 @@ export default function Notifications() {
                       </span>
                       <div class="inbox-pop-main">
                         <div class="inbox-pop-line1">
-                          <span class="inbox-pop-heading">{entry.session.title || "Untitled chat"}</span>
+                          <span class="inbox-pop-heading">{entry.session.title || t("kern.untitledChat")}</span>
                           <span class="inbox-pop-meta">
                             {projectName(entry)} · {time(entry)}
                           </span>
@@ -211,9 +212,9 @@ export default function Notifications() {
                         </div>
                         <Show when={entry.pending}>
                           <div class="inbox-pop-pending" onClick={(e) => e.stopPropagation()}>
-                            <button class="btn primary tiny" onClick={() => void allow(entry)}>Allow</button>
-                            <button class="btn tiny" onClick={() => void deny(entry)}>Deny</button>
-                            <button class="btn ghost tiny" onClick={() => open(entry)}>Open</button>
+                            <button class="btn primary tiny" onClick={() => void allow(entry)}>{t("kern.allow")}</button>
+                            <button class="btn tiny" onClick={() => void deny(entry)}>{t("kern.deny")}</button>
+                            <button class="btn ghost tiny" onClick={() => open(entry)}>{t("kern.open")}</button>
                           </div>
                         </Show>
                       </div>
@@ -222,8 +223,8 @@ export default function Notifications() {
                           <Show when={entry.state.state !== "working"}>
                             <button
                               class="icon-btn"
-                              title="Dismiss"
-                              aria-label="Dismiss notification"
+                              title={t("kern.dismiss")}
+                              aria-label={t("kern.dismissNotification")}
                               onClick={() => void dismissOne(entry)}
                             >
                               <Icon name="x" size={12} />
@@ -245,18 +246,18 @@ export default function Notifications() {
 
       <Show when={panelPresence.mounted()}>
         <div class="menu-scrim" data-state={panelPresence.phase()} onClick={() => setNotifPanelOpen(false)} />
-        <aside class="notif-panel" data-state={panelPresence.phase()} aria-label="Notifications">
+        <aside class="notif-panel" data-state={panelPresence.phase()} aria-label={t("kern.notifications")}>
           <div class="notif-panel-head">
-            <h3>Notifications</h3>
+            <h3>{t("kern.notifications")}</h3>
             <span style={{ "margin-left": "auto", color: "var(--text-tertiary)", "font-size": "10.5px" }}>
-              {filtered().length} items
+              {t("kern.itemCount", { count: filtered().length })}
             </span>
-            <button class="icon-btn" onClick={() => setNotifPanelOpen(false)} aria-label="Close">
+            <button class="icon-btn" onClick={() => setNotifPanelOpen(false)} aria-label={t("kern.close")}>
               <Icon name="x" size={15} />
             </button>
           </div>
           <div class="notif-filters">
-            <For each={[["needs", "Needs you"], ["working", "Working"], ["review", "To review"], ["all", "All"]] as const}>
+            <For each={[["needs", t("kern.needsYou")], ["working", t("kern.working")], ["review", t("kern.filterReview")], ["all", t("kern.filterAll")]] as const}>
               {([id, label]) => (
                 <button class="notif-filter" classList={{ active: notifFilter() === id }} onClick={() => setNotifFilter(id)}>
                   {label}
@@ -271,7 +272,7 @@ export default function Notifications() {
               </button>
             </Show>
             <span class="notif-k-hint">
-              <kbd class="kbd">J</kbd>/<kbd class="kbd">K</kbd> · <kbd class="kbd">X</kbd> dismiss · <kbd class="kbd">↵</kbd> open
+              <kbd class="kbd">J</kbd>/<kbd class="kbd">K</kbd> · <kbd class="kbd">X</kbd> {t("kern.dismissAction")} · <kbd class="kbd">↵</kbd> {t("kern.openAction")}
             </span>
           </div>
           <button
@@ -284,14 +285,14 @@ export default function Notifications() {
             <Icon name="bell" size={13} />
             <span>
               {desktopNotifications()
-                ? "Desktop alerts on"
+                ? t("kern.desktopAlertsOn")
                 : notificationPermission() === "denied"
-                  ? "Desktop alerts blocked by the browser"
-                  : "Enable desktop alerts"}
+                  ? t("kern.desktopAlertsBlocked")
+                  : t("kern.enableDesktopAlerts")}
             </span>
           </button>
           <div class="notif-list">
-            <Show when={filtered().length > 0} fallback={<p class="notification-empty">Nothing here — inbox clear.</p>}>
+            <Show when={filtered().length > 0} fallback={<p class="notification-empty">{t("kern.nothingHere")}</p>}>
               <For each={filtered()}>
                 {(entry, idx) => {
                   const info = stateInfo(entry);
@@ -303,16 +304,16 @@ export default function Notifications() {
                     >
                       <span class={`notification-icon ${info.tone}`}><Icon name={info.icon} size={13} /></span>
                       <div class="notif-row-copy">
-                        <div class="notif-row-title">{entry.session.title || "Untitled chat"}</div>
+                        <div class="notif-row-title">{entry.session.title || t("kern.untitledChat")}</div>
                         <div class="notif-row-meta">
                           {projectName(entry)} · {detail(entry)}
                         </div>
                         <div class="notif-row-actions">
                           <Show when={entry.pending}>
-                            <button class="btn primary tiny" onClick={() => void allow(entry)}>Allow</button>
-                            <button class="btn tiny" onClick={() => void deny(entry)}>Deny</button>
+                            <button class="btn primary tiny" onClick={() => void allow(entry)}>{t("kern.allow")}</button>
+                            <button class="btn tiny" onClick={() => void deny(entry)}>{t("kern.deny")}</button>
                           </Show>
-                          <button class="btn ghost tiny" onClick={() => open(entry)}>Open</button>
+                          <button class="btn ghost tiny" onClick={() => open(entry)}>{t("kern.open")}</button>
                           <Show when={!entry.pending && entry.state.state !== "working"}>
                             <button class="btn ghost tiny" onClick={() => void dismissOne(entry)}>
                               Dismiss

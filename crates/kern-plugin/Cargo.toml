@@ -1,0 +1,21 @@
+[package]
+name = "kern-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kern-tools = { workspace = true }
+kern-core = { workspace = true }
+tokio = { workspace = true }
+async-trait = { workspace = true }
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
+rquickjs = "0.14"
+kern-schema = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

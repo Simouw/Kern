@@ -5,12 +5,14 @@
 *.db
 *.db-shm
 *.db-wal
+.kern-workspace
 .rcode-workspace
-.rcode-backup
+.kern-backup
 .env
 .DS_Store
 
 # local agent/runtime state
+.kern/
 .rcode/
 
 # unrelated local UI experiment (kept out of the product tree)
@@ -18,3 +20,11 @@
 
 # release artifacts (attach to the GitLab release, do not commit)
 /dist
+
+# local build/test noise
+*.log
+*.tsbuildinfo
+/ui/.vite
+
+# Tauri generates capability schemas and local build metadata
+/crates/kern-desktop/gen/

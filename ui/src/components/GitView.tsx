@@ -14,6 +14,7 @@ import {
   type PullRequest,
 } from "../api";
 import type { T } from "../i18n";
+import { confirmDialog } from "../dialog";
 import { Icon } from "../kern/icons";
 import { shortcut } from "../lib";
 
@@ -176,25 +177,25 @@ export default function GitView(props: Props) {
 
   async function commitOnly() {
     if (!message().trim()) {
-      setError("Commit message cannot be empty.");
+      setError(props.t("git.commitEmpty"));
       return;
     }
     await run(async () => {
       await gitApi.commit(props.path, message().trim());
       setMessage("");
-    }, "Commit created.");
+    }, props.t("git.commitCreated"));
   }
 
   async function commitAndPush() {
     if (!message().trim()) {
-      setError("Commit message cannot be empty.");
+      setError(props.t("git.commitEmpty"));
       return;
     }
     await run(async () => {
       await gitApi.commit(props.path, message().trim());
       await gitApi.push(props.path, status()?.branch ?? undefined);
       setMessage("");
-    }, "Commit and push complete.");
+    }, props.t("git.commitPushComplete"));
   }
 
   async function loadGithub(kind: Tab) {
@@ -223,21 +224,21 @@ export default function GitView(props: Props) {
       await gitApi.githubToken(token().trim());
       setToken("");
       setGithub(await gitApi.githubStatus());
-    }, "GitHub token saved.");
+    }, props.t("git.tokenSaved"));
   }
 
   return (
     <div class="gitview">
       <header class="git-head">
         <button class="btn ghost small" onClick={props.onClose}>
-          <Icon name="arrow-left" size={14} /> Back
+          <Icon name="arrow-left" size={14} /> {props.t("git.back")}
         </button>
         <div class="git-title">
-          <h2>{status()?.name ?? props.path}</h2>
+          <h1 class="git-heading">{status()?.name ?? props.path}</h1>
           <p class="git-subline">
             <span class="git-branch-chip">
               <Icon name="git-branch" size={11} />
-              {status()?.branch ?? "detached"}
+              {status()?.branch ?? props.t("git.detached")}
             </span>
             <Show when={status()?.upstream}>
               <span class="git-meta-text">{status()!.upstream}</span>
@@ -248,11 +249,12 @@ export default function GitView(props: Props) {
           </p>
         </div>
         <span class={`rc-status-pill ${status()?.state === "synced" ? "ok" : status()?.dirty ? "warn" : ""}`}>
-          {status()?.state ?? "ready"}
+          {status()?.state ?? props.t("git.ready")}
         </span>
         <div class="git-head-actions">
           <select
             class="select"
+            aria-label={props.t("git.branchSelectLabel")}
             value={status()?.branch ?? ""}
             onChange={(event) => {
               const branch = event.currentTarget.value;
@@ -261,20 +263,23 @@ export default function GitView(props: Props) {
               }
             }}
           >
+            <Show when={!status()?.branch}>
+              <option value="" disabled>{props.t("git.detached")}</option>
+            </Show>
             <For each={branches().filter((branch) => !branch.remote)}>
               {(branch) => <option value={branch.name}>{branch.name}</option>}
             </For>
           </select>
-          <button class="btn ghost small" disabled={busy()} onClick={() => void run(() => gitApi.fetch(props.path), "Fetch complete.")}>
-            Fetch
+          <button class="btn ghost small" disabled={busy()} onClick={() => void run(() => gitApi.fetch(props.path), props.t("git.fetchComplete"))}>
+            {props.t("git.fetch")}
           </button>
-          <button class="btn ghost small" disabled={busy()} onClick={() => void run(() => gitApi.pull(props.path), "Pull complete.")}>
-            Pull
+          <button class="btn ghost small" disabled={busy()} onClick={() => void run(() => gitApi.pull(props.path), props.t("git.pullComplete"))}>
+            {props.t("git.pull")}
           </button>
-          <button class="btn small" disabled={busy()} onClick={() => void run(() => gitApi.push(props.path, status()?.branch ?? undefined), "Push complete.")}>
-            Push
+          <button class="btn small" disabled={busy()} onClick={() => void run(() => gitApi.push(props.path, status()?.branch ?? undefined), props.t("git.pushComplete"))}>
+            {props.t("git.push")}
           </button>
-          <button class="icon-btn" title="Refresh" aria-label="Refresh" onClick={() => void load()}>
+          <button class="icon-btn" title={props.t("git.refresh")} aria-label={props.t("git.refresh")} onClick={() => void load()}>
             <Icon name="refresh-cw" size={14} />
           </button>
         </div>
@@ -287,21 +292,24 @@ export default function GitView(props: Props) {
         <p class="git-notice">{notice()}</p>
       </Show>
 
-      <nav class="git-tabs" role="tablist">
+      <nav class="git-tabs" role="tablist" aria-label={props.t("git.changesHeading")}>
         <For
           each={
             [
-              ["changes", "Changes", "file-diff"],
-              ["history", "History", "history"],
-              ["branches", "Branches", "git-branch"],
-              ["pulls", "Pull requests", "git-pull-request"],
-              ["issues", "Issues", "circle-dot"],
-              ["releases", "Releases", "tag"],
+              ["changes", props.t("git.changes"), "file-diff"],
+              ["history", props.t("git.history"), "history"],
+              ["branches", props.t("git.branches"), "git-branch"],
+              ["pulls", props.t("git.pulls"), "git-pull-request"],
+              ["issues", props.t("git.issues"), "circle-dot"],
+              ["releases", props.t("git.releases"), "tag"],
             ] as [Tab, string, string][]
           }
         >
           {([value, label, icon]) => (
             <button
+              type="button"
+              role="tab"
+              aria-selected={tab() === value}
               class="git-tab"
               classList={{ active: tab() === value }}
               onClick={() => selectTab(value)}
@@ -312,7 +320,15 @@ export default function GitView(props: Props) {
         </For>
       </nav>
 
-      <Show when={status()}>
+      <Show
+        when={status()}
+        fallback={
+          <div class="git-loading-state" role="status">
+            <Icon name="refresh-cw" size={16} />
+            <span>{props.t("git.loadingStatus")}</span>
+          </div>
+        }
+      >
         {(state) => (
           <div class="git-body" classList={{ "git-body-changes": tab() === "changes" }}>
             <Show when={tab() === "changes"}>
@@ -321,24 +337,24 @@ export default function GitView(props: Props) {
                   <section class="git-files">
                     <Show when={state().operation}>
                       <div class="git-operation">
-                        <span>{state().operation!.kind} in progress</span>
+                        <span>{props.t("git.operationInProgress", { kind: state().operation!.kind })}</span>
                         <button
                           class="btn ghost tiny"
                           onClick={() =>
                             void run(
                               () => gitApi.abort(props.path, state().operation?.kind ?? "merge"),
-                              "Operation aborted.",
+                              props.t("git.operationAborted"),
                             )
                           }
                         >
-                          Abort
+                          {props.t("git.abort")}
                         </button>
                       </div>
                     </Show>
 
                     <div class="git-group-head">
                       <h3>
-                        Staged <span class="git-group-count">{state().counts.staged}</span>
+                        {props.t("git.staged")} <span class="git-group-count">{state().counts.staged}</span>
                       </h3>
                       <Show when={state().counts.staged > 0}>
                         <button
@@ -346,13 +362,13 @@ export default function GitView(props: Props) {
                           disabled={busy()}
                           onClick={() => void run(() => gitApi.unstageAll(props.path))}
                         >
-                          Unstage all
+                          {props.t("git.unstageAll")}
                         </button>
                       </Show>
                     </div>
                     <For
                       each={stagedFiles()}
-                      fallback={<p class="git-empty-inline">Nothing staged yet.</p>}
+                      fallback={<p class="git-empty-inline">{props.t("git.nothingStaged")}</p>}
                     >
                       {(file) => {
                         const badge = fileBadge(file, "staged");
@@ -373,7 +389,7 @@ export default function GitView(props: Props) {
                             <div class="git-row-actions">
                               <button
                                 class="icon-btn git-file-act"
-                                title="Unstage file"
+                                title={props.t("git.unstageFile")}
                                 aria-label={`Unstage ${file.path}`}
                                 disabled={busy()}
                                 onClick={() => void run(() => gitApi.unstage(props.path, [file.path]))}
@@ -388,7 +404,7 @@ export default function GitView(props: Props) {
 
                     <div class="git-group-head" style={{ "margin-top": "14px" }}>
                       <h3>
-                        Changes{" "}
+                        {props.t("git.changesHeading")}{" "}
                         <span class="git-group-count">
                           {state().counts.unstaged + state().counts.untracked + state().counts.conflicts}
                         </span>
@@ -399,13 +415,13 @@ export default function GitView(props: Props) {
                           disabled={busy()}
                           onClick={() => void run(() => gitApi.stageAll(props.path))}
                         >
-                          Stage all
+                          {props.t("git.stageAll")}
                         </button>
                       </Show>
                     </div>
                     <For
                       each={workingFiles()}
-                      fallback={<p class="git-empty-inline">Working tree clean.</p>}
+                      fallback={<p class="git-empty-inline">{props.t("git.workingClean")}</p>}
                     >
                       {(file) => {
                         const badge = fileBadge(file, "working");
@@ -426,7 +442,7 @@ export default function GitView(props: Props) {
                             <div class="git-row-actions">
                               <button
                                 class="icon-btn git-file-act"
-                                title="Stage file"
+                                title={props.t("git.stageFile")}
                                 aria-label={`Stage ${file.path}`}
                                 disabled={busy()}
                                 onClick={() => void run(() => gitApi.stage(props.path, [file.path]))}
@@ -435,11 +451,17 @@ export default function GitView(props: Props) {
                               </button>
                               <button
                                 class="icon-btn git-file-act danger"
-                                title="Discard changes"
-                                aria-label={`Discard ${file.path}`}
+                                title={props.t("git.discardChanges")}
+                                aria-label={`${props.t("git.discard")} ${file.path}`}
                                 disabled={busy()}
-                                onClick={() => {
-                                  if (!window.confirm(`Discard changes in ${file.path}?`)) return;
+                                onClick={async () => {
+                                  const ok = await confirmDialog({
+                                    title: props.t("git.discard"),
+                                    message: props.t("git.discardConfirm", { path: file.path }),
+                                    confirmLabel: props.t("git.discard"),
+                                    tone: "danger",
+                                  });
+                                  if (!ok) return;
                                   void run(() => gitApi.discard(props.path, [file.path], file.untracked));
                                 }}
                               >
@@ -455,26 +477,26 @@ export default function GitView(props: Props) {
                   <section class="git-commit">
                     <div class="git-commit-head">
                       <div class="git-commit-title-group">
-                        <h3>Commit</h3>
+                        <h3>{props.t("git.commit")}</h3>
                         <Show
                           when={state().counts.staged > 0}
                           fallback={
                             <Show
                               when={workingFiles().length > 0}
-                              fallback={<span class="git-stage-pill">Clean</span>}
+                              fallback={<span class="git-stage-pill">{props.t("git.clean")}</span>}
                             >
                               <button
                                 type="button"
                                 class="git-stage-pill warn"
                                 disabled={busy()}
-                                onClick={() => void run(() => gitApi.stageAll(props.path), "All changes staged.")}
+                                onClick={() => void run(() => gitApi.stageAll(props.path), props.t("git.stageAll"))}
                               >
-                                0 staged · Stage all
+                                {props.t("git.zeroStaged")}
                               </button>
                             </Show>
                           }
                         >
-                          <span class="git-stage-pill ok">{state().counts.staged} staged</span>
+                          <span class="git-stage-pill ok">{props.t("git.stagedCount", { count: state().counts.staged })}</span>
                         </Show>
                       </div>
                       <button
@@ -482,13 +504,14 @@ export default function GitView(props: Props) {
                         disabled={busy() || state().files.length === 0}
                         onClick={() => void generateMessage()}
                       >
-                        <Icon name="sparkles" size={12} /> Generate with AI
+                        <Icon name="sparkles" size={12} /> {props.t("git.generateAI")}
                       </button>
                     </div>
                     <textarea
                       class="git-commit-input"
                       rows={3}
-                      placeholder="type(scope): summary"
+                      aria-label={props.t("git.commit")}
+                      placeholder={props.t("git.commitPlaceholder")}
                       value={message()}
                       onInput={(event) => setMessage(event.currentTarget.value)}
                       onKeyDown={(event) => {
@@ -499,21 +522,21 @@ export default function GitView(props: Props) {
                       }}
                     />
                     <div class="git-commit-foot">
-                      <span class="git-commit-hint">{shortcut("↵")} to commit</span>
+                      <span class="git-commit-hint">{shortcut("↵")} {props.t("git.toCommit")}</span>
                       <div class="git-commit-actions">
                         <button
                           class="btn small"
                           disabled={busy() || !message().trim()}
                           onClick={() => void commitOnly()}
                         >
-                          Commit
+                          {props.t("git.commitButton")}
                         </button>
                         <button
                           class="btn primary small"
                           disabled={busy() || !message().trim()}
                           onClick={() => void commitAndPush()}
                         >
-                          Commit &amp; push
+                          {props.t("git.commitPush")}
                         </button>
                       </div>
                     </div>
@@ -528,8 +551,8 @@ export default function GitView(props: Props) {
                         <Icon name="file-diff" size={24} />
                         <p>
                           {state().files.length === 0
-                            ? "Working tree clean — nothing to inspect."
-                            : "Select a file on the left to inspect its diff."}
+                            ? props.t("git.workingCleanInspect")
+                            : props.t("git.selectFileDiff")}
                         </p>
                       </div>
                     }
@@ -543,7 +566,7 @@ export default function GitView(props: Props) {
                               <span class={`git-code ${badge().tone}`}>{badge().code}</span>
                               <code class="git-diff-path">{sel().file.path}</code>
                               <span class="git-diff-scope">
-                                {sel().staged ? "Staged" : "Working tree"}
+                                {sel().staged ? props.t("git.stagedScope") : props.t("git.workingTreeScope")}
                               </span>
                             </div>
                             <div class="git-diff-meta">
@@ -564,17 +587,23 @@ export default function GitView(props: Props) {
                                       disabled={busy()}
                                       onClick={() => void run(() => gitApi.stage(props.path, [sel().file.path]))}
                                     >
-                                      <Icon name="plus" size={12} /> Stage
+                                      <Icon name="plus" size={12} /> {props.t("git.stage")}
                                     </button>
                                     <button
                                       class="btn ghost small danger-text"
                                       disabled={busy()}
-                                      onClick={() => {
-                                        if (!window.confirm(`Discard changes in ${sel().file.path}?`)) return;
+                                      onClick={async () => {
+                                        const ok = await confirmDialog({
+                                          title: props.t("git.discard"),
+                                          message: props.t("git.discardConfirm", { path: sel().file.path }),
+                                          confirmLabel: props.t("git.discard"),
+                                          tone: "danger",
+                                        });
+                                        if (!ok) return;
                                         void run(() => gitApi.discard(props.path, [sel().file.path], sel().file.untracked));
                                       }}
                                     >
-                                      Discard
+                                      {props.t("git.discard")}
                                     </button>
                                   </>
                                 }
@@ -584,7 +613,7 @@ export default function GitView(props: Props) {
                                   disabled={busy()}
                                   onClick={() => void run(() => gitApi.unstage(props.path, [sel().file.path]))}
                                 >
-                                  <Icon name="minus" size={12} /> Unstage
+                                  <Icon name="minus" size={12} /> {props.t("git.unstage")}
                                 </button>
                               </Show>
                             </div>
@@ -592,12 +621,12 @@ export default function GitView(props: Props) {
                           <div class="git-diff-scroll">
                             <Show
                               when={diff()}
-                              fallback={<p class="git-empty">Loading diff…</p>}
+                              fallback={<p class="git-empty">{props.t("git.loadingDiff")}</p>}
                             >
                               {(value) => (
                                 <Show
                                   when={!value().binary}
-                                  fallback={<p class="git-empty">Binary file — diff preview unavailable.</p>}
+                                  fallback={<p class="git-empty">{props.t("git.binaryDiff")}</p>}
                                 >
                                   <pre class="git-patch">
                                     <For each={value().patch.split("\n")}>
@@ -635,10 +664,10 @@ export default function GitView(props: Props) {
             <Show when={tab() === "history"}>
               <section class="git-section-card">
                 <div class="git-card-head">
-                  <h3>Commit history ({commits().length})</h3>
+                  <h3>{props.t("git.historyTitle", { count: commits().length })}</h3>
                 </div>
                 <div class="git-rows">
-                  <For each={commits()} fallback={<p class="git-empty">No commits yet.</p>}>
+                  <For each={commits()} fallback={<p class="git-empty">{props.t("git.noCommits")}</p>}>
                     {(commit) => (
                       <div class="git-row-item">
                         <span class="git-hash">{commit.short}</span>
@@ -658,14 +687,14 @@ export default function GitView(props: Props) {
               <div class="git-stack">
                 <section class="git-section-card">
                   <div class="git-card-head">
-                    <h3>Worktrees ({worktrees().length})</h3>
+                    <h3>{props.t("git.worktreesTitle", { count: worktrees().length })}</h3>
                   </div>
                   <div class="git-rows">
-                    <For each={worktrees()} fallback={<p class="git-empty">No worktrees.</p>}>
+                    <For each={worktrees()} fallback={<p class="git-empty">{props.t("git.noWorktrees")}</p>}>
                       {(tree) => (
                         <div class="git-row-item">
                           <span class="git-row-icon"><Icon name="folder" size={14} /></span>
-                          <span class="git-row-title">{tree.branch ?? "Detached"}</span>
+                          <span class="git-row-title">{tree.branch ?? props.t("git.detached")}</span>
                           <code class="git-path-code">{tree.path}</code>
                           <Show when={tree.path !== props.path}>
                             <button
@@ -673,11 +702,11 @@ export default function GitView(props: Props) {
                               onClick={() =>
                                 void run(
                                   () => gitApi.worktreeRemove(props.path, tree.path, false),
-                                  "Worktree removed.",
+                                  props.t("git.worktreeRemoved"),
                                 )
                               }
                             >
-                              Remove
+                              {props.t("git.remove")}
                             </button>
                           </Show>
                         </div>
@@ -687,7 +716,7 @@ export default function GitView(props: Props) {
                   <div class="git-inline-create">
                     <input
                       class="input"
-                      placeholder="New worktree branch name…"
+                      placeholder={props.t("git.newWorktreeBranch")}
                       value={worktreeBranch()}
                       onInput={(event) => setWorktreeBranch(event.currentTarget.value)}
                     />
@@ -698,22 +727,22 @@ export default function GitView(props: Props) {
                         void run(async () => {
                           await gitApi.worktreeAdd(props.path, worktreeBranch().trim());
                           setWorktreeBranch("");
-                        }, "Worktree created.")
+                        }, props.t("git.worktreeCreated"))
                       }
                     >
-                      <Icon name="plus" size={13} /> Add worktree
+                      <Icon name="plus" size={13} /> {props.t("git.addWorktree")}
                     </button>
                   </div>
                 </section>
 
                 <section class="git-section-card">
                   <div class="git-card-head">
-                    <h3>Branches ({branches().length})</h3>
+                    <h3>{props.t("git.branchesTitle", { count: branches().length })}</h3>
                   </div>
                   <div class="git-inline-create" style={{ "margin-bottom": "10px" }}>
                     <input
                       class="input"
-                      placeholder="New branch name…"
+                      placeholder={props.t("git.newBranchName")}
                       value={branchName()}
                       onInput={(event) => setBranchName(event.currentTarget.value)}
                     />
@@ -724,10 +753,10 @@ export default function GitView(props: Props) {
                         void run(async () => {
                           await gitApi.branchCreate(props.path, branchName().trim());
                           setBranchName("");
-                        }, "Branch created.")
+                        }, props.t("git.branchCreated"))
                       }
                     >
-                      <Icon name="plus" size={13} /> Create branch
+                      <Icon name="plus" size={13} /> {props.t("git.createBranch")}
                     </button>
                   </div>
                   <div class="git-rows">
@@ -739,7 +768,7 @@ export default function GitView(props: Props) {
                           </span>
                           <span class="git-row-title">{branch.name}</span>
                           <Show when={branch.current}>
-                            <span class="rc-status-pill ok">Current</span>
+                            <span class="rc-status-pill ok">{props.t("git.current")}</span>
                           </Show>
                           <Show when={branch.ahead > 0 || branch.behind > 0}>
                             <span class="git-meta-text">↑{branch.ahead} ↓{branch.behind}</span>
@@ -750,19 +779,19 @@ export default function GitView(props: Props) {
                                 class="btn ghost tiny"
                                 onClick={() => void run(() => gitApi.checkout(props.path, branch.name))}
                               >
-                                Checkout
+                                {props.t("git.checkout")}
                               </button>
                               <button
                                 class="btn ghost tiny"
-                                onClick={() => void run(() => gitApi.merge(props.path, branch.name), "Merge complete.")}
+                                onClick={() => void run(() => gitApi.merge(props.path, branch.name), props.t("git.mergeComplete"))}
                               >
-                                Merge
+                                {props.t("git.merge")}
                               </button>
                               <button
                                 class="btn ghost tiny danger-text"
-                                onClick={() => void run(() => gitApi.branchDelete(props.path, branch.name), "Branch deleted.")}
+                                onClick={() => void run(() => gitApi.branchDelete(props.path, branch.name), props.t("git.branchDeleted"))}
                               >
-                                Delete
+                                {props.t("git.delete")}
                               </button>
                             </div>
                           </Show>
@@ -778,7 +807,7 @@ export default function GitView(props: Props) {
               <section class="git-section-card">
                 <Show
                   when={state().github}
-                  fallback={<p class="git-empty">No GitHub remote detected on this repository.</p>}
+                  fallback={<p class="git-empty">{props.t("git.noGithub")}</p>}
                 >
                   {(repo) => (
                     <>
@@ -787,13 +816,13 @@ export default function GitView(props: Props) {
                         <span class="git-meta-text">
                           {github()?.authenticated
                             ? `${github()!.source} · ${github()!.login ?? "connected"}`
-                            : "Not connected"}
+                            : props.t("git.notConnected")}
                         </span>
                       </div>
                       <Show when={!github()?.authenticated}>
                         <div class="git-token">
                           <p class="git-meta-text">
-                            {github()?.error ?? "Connect gh CLI or paste a GitHub personal access token."}
+                            {github()?.error ?? props.t("git.connectGithub")}
                           </p>
                           <div class="git-inline-create">
                             <input
@@ -804,31 +833,31 @@ export default function GitView(props: Props) {
                               onInput={(event) => setToken(event.currentTarget.value)}
                             />
                             <button class="btn primary small" onClick={() => void saveToken()}>
-                              Save token
+                              {props.t("git.saveToken")}
                             </button>
                           </div>
                         </div>
                       </Show>
                       <Show when={tab() === "pulls"}>
                         <details class="git-pr-create">
-                          <summary>New pull request</summary>
+                          <summary>{props.t("git.newPr")}</summary>
                           <input
                             class="input"
-                            placeholder="Title"
+                            placeholder={props.t("git.title")}
                             value={prTitle()}
                             onInput={(event) => setPrTitle(event.currentTarget.value)}
                           />
                           <textarea
                             class="git-commit-input"
                             rows={2}
-                            placeholder="Description"
+                            placeholder={props.t("git.description")}
                             value={prBody()}
                             onInput={(event) => setPrBody(event.currentTarget.value)}
                           />
                           <div class="studio-actions">
                             <input
                               class="input"
-                              placeholder="Base branch (e.g. main)"
+                              placeholder={props.t("git.baseBranch")}
                               value={prBase()}
                               onInput={(event) => setPrBase(event.currentTarget.value)}
                             />
@@ -847,15 +876,15 @@ export default function GitView(props: Props) {
                                   setPulls((list) => [pull, ...list]);
                                   setPrTitle("");
                                   setPrBody("");
-                                }, "Pull request created.")
+                                }, props.t("git.prCreated"))
                               }
                             >
-                              Create PR
+                              {props.t("git.createPr")}
                             </button>
                           </div>
                         </details>
                         <div class="git-rows">
-                          <For each={pulls()} fallback={<p class="git-empty">No pull requests.</p>}>
+                          <For each={pulls()} fallback={<p class="git-empty">{props.t("git.noPulls")}</p>}>
                             {(pull) => (
                               <div class="git-row-item">
                                 <span class="git-hash">#{pull.number}</span>
@@ -863,19 +892,24 @@ export default function GitView(props: Props) {
                                 <span class="git-meta-text">{pull.head} → {pull.base}</span>
                                 <div class="git-row-actions">
                                   <a class="btn ghost tiny" href={pull.url} target="_blank" rel="noreferrer">
-                                    Open
+                                    {props.t("git.open")}
                                   </a>
                                   <button
                                     class="btn ghost tiny"
-                                    onClick={() => {
-                                      if (!window.confirm(`Merge pull request #${pull.number}?`)) return;
+                                    onClick={async () => {
+                                      const ok = await confirmDialog({
+                                        title: props.t("git.merge"),
+                                        message: props.t("git.mergePrConfirm", { number: pull.number }),
+                                        confirmLabel: props.t("git.merge"),
+                                      });
+                                      if (!ok) return;
                                       void run(
                                         () => gitApi.pullAction(repo(), pull.number, "merge", "", undefined, "merge"),
-                                        "Pull request merged.",
+                                        props.t("git.prMerged"),
                                       );
                                     }}
                                   >
-                                    Merge
+                                    {props.t("git.merge")}
                                   </button>
                                 </div>
                               </div>
@@ -885,14 +919,14 @@ export default function GitView(props: Props) {
                       </Show>
                       <Show when={tab() === "issues"}>
                         <div class="git-rows">
-                          <For each={issues()} fallback={<p class="git-empty">No issues.</p>}>
+                          <For each={issues()} fallback={<p class="git-empty">{props.t("git.noIssues")}</p>}>
                             {(issue) => (
                               <div class="git-row-item">
                                 <span class="git-hash">#{issue.number}</span>
                                 <span class="git-row-title">{issue.title}</span>
                                 <span class="git-meta-text">{issue.author}</span>
                                 <a class="btn ghost tiny" href={issue.url} target="_blank" rel="noreferrer">
-                                  Open
+                                  {props.t("git.open")}
                                 </a>
                               </div>
                             )}
@@ -901,16 +935,16 @@ export default function GitView(props: Props) {
                       </Show>
                       <Show when={tab() === "releases"}>
                         <div class="git-rows">
-                          <For each={releases()} fallback={<p class="git-empty">No releases.</p>}>
+                          <For each={releases()} fallback={<p class="git-empty">{props.t("git.noReleases")}</p>}>
                             {(release) => (
                               <div class="git-row-item">
                                 <span class="git-hash">{release.tag}</span>
                                 <span class="git-row-title">{release.name}</span>
                                 <span class="git-meta-text">
-                                  {release.prerelease ? "Pre-release" : release.draft ? "Draft" : "Published"}
+                                  {release.prerelease ? props.t("git.preRelease") : release.draft ? props.t("git.draft") : props.t("git.published")}
                                 </span>
                                 <a class="btn ghost tiny" href={release.url} target="_blank" rel="noreferrer">
-                                  Open
+                                  {props.t("git.open")}
                                 </a>
                               </div>
                             )}

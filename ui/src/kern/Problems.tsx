@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { lspApi, type LspDiagnostic } from "../api";
 import { Icon } from "./icons";
-import { current, setProblemsOpen } from "./store";
+import { current, setProblemsOpen, t } from "./store";
 
 function severityName(value: number | null | undefined) {
   if (value === 1) return "error";
@@ -67,12 +67,14 @@ export default function Problems() {
 
   onMount(() => {
     void start();
-    const timer = window.setInterval(() => void refresh(), 2000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 2000);
     onCleanup(() => window.clearInterval(timer));
   });
 
   return (
-    <div class="problems-shell" role="dialog" aria-modal="true" aria-label="Problems">
+    <div class="problems-shell" role="dialog" aria-modal="true" aria-label={t("kern.problems")}>
       <header class="problems-head">
         <span
           class="problems-status-icon"
@@ -82,19 +84,21 @@ export default function Problems() {
           <Icon name={running() ? "circle-check" : "info"} size={15} />
         </span>
         <div class="terminal-copy">
-          <b>Problems</b>
+          <b>{t("kern.problems")}</b>
           <span>
-            {running() ? `LSP ${language() || "running"}` : "Language server stopped"} ·{" "}
-            {items().length} diagnostic{items().length === 1 ? "" : "s"}
+            {running()
+              ? t("kern.lspRunning", { lang: language() || t("kern.ready") })
+              : t("kern.languageServerStopped")}{" "}
+            · {t("kern.diagnosticCount", { count: items().length })}
           </span>
         </div>
         <button class="btn ghost small" disabled={busy()} onClick={() => void start()}>
-          <Icon name="refresh" size={13} /> Restart
+          <Icon name="refresh" size={13} /> {t("kern.restart")}
         </button>
         <button class="btn ghost small" disabled={busy() || !running()} onClick={() => void stop()}>
-          Stop
+          {t("kern.stopLabel")}
         </button>
-        <button class="icon-btn" onClick={() => setProblemsOpen(false)} aria-label="Close problems">
+        <button class="icon-btn" onClick={() => setProblemsOpen(false)} aria-label={t("kern.close")}>
           <Icon name="x" size={16} />
         </button>
       </header>
@@ -107,9 +111,9 @@ export default function Problems() {
           fallback={
             <div class="problems-empty">
               <Icon name="circle-check" size={20} />
-              <p>{running() ? "No diagnostics reported." : "No language server is running."}</p>
+              <p>{running() ? t("kern.noDiagnostics") : t("kern.noLanguageServer")}</p>
               <p class="problems-hint">
-                Supported: rust-analyzer, typescript-language-server, pyright-langserver
+                {t("kern.supportedLsp")}
               </p>
             </div>
           }
@@ -119,7 +123,7 @@ export default function Problems() {
               <div class={`problem-row ${severityName(item.severity)}`}>
                 <span class="problem-severity">{severityName(item.severity)}</span>
                 <div class="problem-copy">
-                  <p>{item.message || "Diagnostic"}</p>
+                  <p>{item.message || t("kern.diagnostic")}</p>
                   <span>
                     {item.path}
                     {item.range?.start ? `:${item.range.start.line + 1}:${item.range.start.character + 1}` : ""}

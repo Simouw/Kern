@@ -6,7 +6,7 @@ export type StudioCommand =
   | "toggle-chat"
   | "toggle-focus";
 
-const EVENT = "rcode:studio-command";
+const EVENT = "kern:studio-command";
 
 /**
  * The Studio panel lives inside the preview surface while its controls live in

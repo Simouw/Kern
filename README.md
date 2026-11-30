@@ -1,268 +1,332 @@
 # Kern
 
-**Version 1.0.1 — native desktop release.** Voir le
-[`CHANGELOG.md`](CHANGELOG.md) pour le périmètre exact et les limites connues.
+**Version 1.1.0 — local-first coding agent.** See [`CHANGELOG.md`](CHANGELOG.md)
+for the release scope and known limitations.
 
-Agent de codage **écrit en Rust**, compatible avec les contrats d'OpenCode v2, avec
-l'interface locale Kern : carbone, blanc chaud, verre liquide et mode sombre uniquement.
+Kern is a Rust coding agent compatible with the OpenCode v2 contracts. It reads,
+edits and verifies code in a real workspace. The engine, providers, storage, tools,
+built-in MCP & skills server, MCP client and HTTP server are Rust. The desktop
+application is a Tauri v2 shell around the same embedded server and the SolidJS
+interface in `ui/`; there is no Electron, Bun or Node runtime in the shipped
+application.
 
-Kern lit, modifie et vérifie du code dans un workspace réel. Le moteur, les providers,
-le stockage, les outils, le client MCP et le serveur HTTP sont en Rust. L'interface
-desktop est **native Rust + GPUI** : aucun WebView, HTML, CSS ni JavaScript n'est
-embarqué dans le processus desktop.
+The developer environment and all repository documentation are English. The
+application itself is bilingual: **English and French** are both supported, and the
+language can be changed in **Settings → Appearance**.
 
-> **État :** moteur, stockage, serveur, providers (OpenAI Chat Completions +
-> Anthropic Messages), outils, auth Console/Go, client MCP stdio + streamable HTTP, Studio complet
-> (Design Live, attachments de chat, Recrafter), une vue Git complète
-> (gix + git, commit IA, GitHub PR/issues/releases),
-> file d'attente des messages, l'interface native GPUI et le **shell desktop Kern** sont
-> implémentés et testés. Le binaire `rcode` reste utilisable en headless.
-> Les installeurs desktop (AppImage/deb/dmg/msi) ne sont pas encore générés. Voir
+> **Status:** engine, storage, HTTP server, OpenAI Chat Completions, Anthropic
+> Messages, Antigravity CLI (`agy acp`), tools, Console/Go auth, built-in MCP
+> (`kern-skills` bundling REA + UI engineering skills), stdio/HTTP MCP client,
+> Live Preview, Git Diffs & Commits, App & Binary Inspector, message queue,
+> interactive onboarding tour, desktop shell, and multi-OS release builds are
+> implemented and tested. `kern` remains fully usable headless. See
 > [`docs/PARITY.md`](docs/PARITY.md).
 
-## Sommaire
+## Contents
 
-- [Démarrage](#démarrage)
-- [Providers et OpenCode Console / Go](#providers-et-opencode-console--go)
-- [Utilisation](#utilisation)
+- [Quick start](#quick-start)
+- [Desktop build](#desktop-build)
+- [Providers and OpenCode Console / Go](#providers-and-opencode-console--go)
+- [Usage](#usage)
 - [Studio](#studio)
 - [Git](#git)
-- [Migration depuis OpenCode](#migration-depuis-opencode)
-- [Sécurité et limites](#sécurité-et-limites)
-- [Structure du dépôt](#structure-du-dépôt)
-- [Licence](#licence)
-- [Changelog](CHANGELOG.md)
+- [Reverse engineering](#reverse-engineering)
+- [Security and limits](#security-and-limits)
+- [Repository layout](#repository-layout)
+- [Development](#development)
+- [Internationalization](#internationalization)
+- [Documentation](#documentation)
+- [License](#license)
 
-## Démarrage
+## Quick start
 
-Prérequis : Rust 1.97+, SQLite fourni par `rusqlite` (bundled). Le desktop natif
-utilise GPUI et ne nécessite ni webkit, ni Node. Node LTS n'est utile que pour
-reconstruire l'ancienne UI web optionnelle servie par le mode headless.
+Requirements:
 
-```bash
-git clone https://gitlab.com/simolorotor/R-Code && cd R-Code
-
-# binaire headless (optionnel : UI web historique)
-# cd ui && npm install && npm run build && cd ..
-
-# binaire headless
-cargo build --release -p rcode-cli
-./target/release/rcode doctor
-./target/release/rcode serve --port 4096 --open
-```
-
-`rcode serve` affiche une URL contenant `?token=…`. Le jeton est généré par processus ;
-il peut être fixé avec `--token` ou `RCODE_TOKEN`. Le serveur n'écoute que sur
-`127.0.0.1` sauf `--allow-remote` explicite.
-
-Sans build UI, le serveur expose l'API et une page d'accueil minimale.
-
-### Build desktop
+- Rust **1.97+** (`rustup` recommended).
+- A C compiler and `pkg-config`.
+- Node.js 22 and npm **only to build the UI**.
+- On Linux, Tauri also needs `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`,
+  `librsvg2-dev` and `patchelf`.
 
 ```bash
-cargo build -p rcode-desktop
-./target/debug/rcode-desktop
+git clone https://gitlab.com/simolorotor/Kern && cd Kern
+
+# Build the UI once so the server can embed it.
+cd ui && npm ci && npm run build && cd ..
+
+# Headless binary
+cargo build --release -p kern-cli
+./target/release/kern doctor
+./target/release/kern serve --port 4096 --open
 ```
 
-Le shell desktop natif démarre le serveur embarqué sur un port loopback aléatoire puis
-ouvre une fenêtre GPUI. Un seul processus, aucun Node/Electron/WebView. Les installeurs
-(AppImage/deb/dmg/msi) ne sont pas encore générés.
+`kern serve` prints a URL containing `?token=…`. The token is generated per process
+and can be fixed with `--token` or `KERN_TOKEN` (`RCODE_TOKEN` also works). The server
+only listens on `127.0.0.1` unless `--allow-remote` is passed explicitly.
 
-L'interface native vit dans `crates/rcode-desktop/src` (thème, logo, rail, sessions,
-transcript, composer, inspecteur, Studio, Git, Workspace, Settings, palette, overlays).
-L'ancienne UI web `ui/` reste disponible pour `rcode serve` en mode navigateur, mais
-n'est plus chargée par le desktop.
+Without a built UI, the server still exposes the API and a minimal landing page.
 
-## Providers et OpenCode Console / Go
-
-### Connexion Console (device flow)
+## Desktop build
 
 ```bash
-rcode auth login opencode
-rcode auth list
-rcode models | grep opencode-go
-rcode usage
+cargo build -p kern-desktop
+./target/debug/kern-desktop
 ```
 
-La connexion est aussi disponible dans **Réglages → Connexion** (device flow ou clé
-API) ; le code d'appareil ne quitte pas le serveur.
+The desktop shell starts the embedded server on a random loopback port and opens a
+Tauri webview on it. One process owns the engine, storage and UI; no Node, Bun,
+Electron or `opencode` subprocess is involved. The release workflow in
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds AppImage,
+deb, dmg, msi and NSIS bundles; published bundles must be signed with the platform
+secrets before distribution.
 
-Le flux utilise `POST {server}/auth/device/code`, le polling `…/token`, le refresh avec
-rotation, `GET /api/user`, `/api/orgs`, la config workspace, les instructions/skills,
-la recherche web, les budgets et les mètres Go (`/zen/go/v1/usage`).
+The desktop and the browser client use the same UI and API. Studio previews open in
+a sandboxed iframe; external links are opened by the OS browser.
 
-Le jeton est stocké dans le keyring OS. Si aucun keyring n'est disponible :
+## Providers and OpenCode Console / Go
+
+### Console connection (device flow)
 
 ```bash
-export RCODE_VAULT_PASSPHRASE='une phrase longue et unique'
+kern auth login opencode
+kern auth list
+kern models | grep opencode-go
+kern usage
+kern mcp
 ```
 
-Le fallback est un coffre Argon2id + XChaCha20-Poly1305 en `0600` dans
-`~/.config/rcode/vault.bin`. Aucun token n'est écrit dans SQLite, les logs ou les
-messages d'erreur.
+The same flow is available in **Settings → Connection** (device flow or API key).
+The device code stays on the server.
 
-### Clé API
+The flow uses `POST {server}/auth/device/code`, token polling with refresh rotation,
+`GET /api/user`, `/api/orgs`, workspace configuration, instructions and skills, web
+search, budgets and Go usage meters (`/zen/go/v1/usage`).
+
+Tokens are stored in the OS keyring. If no keyring is available:
 
 ```bash
-OPENCODE_API_KEY=sk-... rcode auth login opencode --api-key
-# ou pour un provider classique :
-OPENAI_API_KEY=... ANTHROPIC_API_KEY=... rcode models
+export KERN_VAULT_PASSPHRASE='a long and unique passphrase'
 ```
 
-Les providers sont résolus depuis le catalogue embarqué (`crates/rcode-provider/data/models.json`),
-puis rafraîchis depuis `https://models.opencode.ai`. Si ce catalogue est réduit ou
-indisponible, R-Code fusionne automatiquement **models.dev** (236 providers, ~9 000 modèles :
-OpenAI, Anthropic, Google, NVIDIA, Groq, xAI, Mistral, DeepSeek, OpenRouter, etc.).
-`--offline` ou `RCODE_CATALOG_OFFLINE=1` coupe le réseau.
+The fallback is an Argon2id + XChaCha20-Poly1305 vault written with `0600`
+permissions at `~/.config/kern/vault.bin`. Tokens are never written to SQLite,
+logs or error messages.
 
-**Réglages → Providers** permet d'enregistrer une clé par provider, de rafraîchir le
-catalogue et d'ajouter un provider custom (base URL, protocole, modèles). Le sélecteur
-de modèle du composer est une recherche sur **tous** les modèles, pas une liste figée.
+### API keys
 
-## Utilisation
+```bash
+OPENCODE_API_KEY=sk-... kern auth login opencode --api-key
+# Or for a standard provider:
+OPENAI_API_KEY=... ANTHROPIC_API_KEY=... kern models
+```
+
+Providers resolve from the embedded catalog
+(`crates/kern-provider/data/models.json`) and refresh from
+`https://models.opencode.ai`. If that catalog is reduced or unavailable, Kern merges
+the public **models.dev** catalog. `--offline` or `KERN_CATALOG_OFFLINE=1` disables
+network access.
+
+**Settings → Providers** stores a key per provider, refreshes the catalog and adds a
+custom provider (base URL, protocol, models). The composer model picker searches the
+whole catalog rather than a fixed list.
+
+## Usage
 
 ### Headless
 
 ```bash
-rcode run "explique la structure de ce projet" --dir ~/code/app
-rcode run "corrige le test qui échoue" --model opencode-go/deepseek-v4.1-flash
-rcode run "mets à jour le README" --yes   # approuve les permissions (CI uniquement)
+kern run "explain this project structure" --dir ~/code/app
+kern run "fix the failing test" --model opencode-go/deepseek-v4.1-flash
+kern run "update the README" --yes   # approve permissions (CI only)
 ```
 
-Sans `--yes`, chaque action sensible demande une confirmation dans le terminal.
+Without `--yes`, every sensitive action asks for confirmation in the terminal.
 
-### Serveur + UI
+### Server and UI
 
-Ouvrez l'URL imprimée. L'interface est organisée comme une salle de contrôle :
-rail global, boîte de réception (« à traiter », en cours, à relire), sessions en
-onglets, stage de travail et rail de signal (statut, tour, contexte, file d'attente).
-La timeline regroupe l'activité de l'agent en tours (exploration, changements,
-commandes, raisonnement), les permissions sont inline avec leur portée, et les
-changements du dernier tour s'ouvrent dans une surface Review. Studio devient une
-surface Preview plein écran. Composer avec file d'attente, palette de commandes
-(`Ctrl/⌘ K`), réglages, providers et usage Console restent disponibles. Dans
-**Réglages → Autorisations**, le mode « Ne jamais demander » exécute les actions
-sans confirmation ; les règles `deny`, la confinement au workspace et la protection
-des fichiers sensibles restent actives.
+Open the URL printed by `kern serve`. The interface is a local control room: global
+rail, inbox (needs attention, working, to review), session tabs, chat stage and a
+signal rail. The timeline groups agent activity into turns (exploration, changes,
+commands, reasoning), permissions are inline with their scope, and changes open in a
+review surface. Studio is a split preview or full-screen tool. The composer supports
+a queue, a command palette (`Ctrl/⌘ K`), settings, providers and Console usage.
 
-### Session
+In **Settings → Permissions**, “never ask” executes sensitive actions without
+confirmation; `deny` rules, workspace confinement and sensitive-file protection
+remain active.
 
-- `POST /api/session` crée une session ;
-- `PATCH /api/session/{id}` renomme (`title`) ou archive/restaure (`archived`) ;
-- `GET /api/session?archived=true` liste les archives ;
-- `POST /api/session/{id}/message` envoie un prompt et démarre une exécution ;
-- `GET /api/session/{id}/event-cursor` donne le curseur d'événements courant ;
-- `GET /api/event?sessionID=…&after=…` diffuse les événements avec replay ;
-- `POST /api/session/{id}/interrupt` annule ;
-- `POST /api/session/{id}/permission/{permissionID}` répond `allow` ou `deny`.
+### Session API
 
-Une seule exécution active par session. Les prompts envoyés pendant une exécution sont
-mis en file (inbox), persistés au démarrage de leur run, puis exécutés dans l'ordre.
-Le titre d'une nouvelle session est généré par le modèle gratuit `beam-free` à partir
-de la première demande.
+- `POST /api/session` creates a session;
+- `PATCH /api/session/{id}` renames, archives or restores it;
+- `GET /api/session?archived=true` lists archived sessions;
+- `POST /api/session/{id}/message` sends a prompt and starts a run;
+- `GET /api/session/{id}/event-cursor` returns the current event cursor;
+- `GET /api/event?sessionID=…&after=…` streams events with replay;
+- `POST /api/session/{id}/interrupt` cancels a run;
+- `POST /api/session/{id}/permission/{permissionID}` answers `allow` or `deny`.
+
+Only one run is active per session. Prompts sent during a run are persisted in the
+inbox when their run starts and executed in order. New session titles are generated
+from the first prompt with the free `beam-free` model when it is available.
 
 ## Studio
 
-Studio est le panneau d'outils de la session, accessible par le bouton **Studio**
-(`Ctrl/⌘ ⇧ D`). C'est un dock : il ne remplace pas le chat et le mode **Plein écran**
-garde le chat visible ou le masque explicitement via le bouton **Chat**. Il travaille
-sur le **projet réel** (pas de copie, pas de merge) :
+Studio is the session tool dock, opened with **Studio** (`Ctrl/⌘ ⇧ D`). It works on
+the **real project** (no copy, no merge):
 
-- **Design (Live)** : preview loopback avec jeton ; **mode sélection toggleable**
-  (bouton **Sélectionner** dans la barre / `Ctrl+I`), rechargement, ouverture dans un
-  onglet secondaire ; un clic sélectionne un élément, un commentaire devient une
-  **pièce jointe du chat** (chip dans le composer, modifiable/supprimable) ;
-- **Recrafter** : inventaire en lecture seule (framework, scripts, routes,
-  composants, assets), sans exécuter le projet ;
-- outils agent : `studio_context`, `studio_attachments`, `studio_preview`,
+- **Design (Live)**: loopback preview with a per-session token; selectable element
+  inspection, reload, open in a secondary tab. A selection and comment become a chat
+  attachment shown as a composer chip, editable and removable.
+- **Recrafter**: read-only inventory (framework, scripts, routes, components,
+  assets) without executing the project.
+- Agent tools: `studio_context`, `studio_attachments`, `studio_preview`,
   `studio_annotate`, `recrafter_scan`.
 
-Serveur de dev optionnel : indiquez une commande et un port au démarrage (proxy HTTP).
-Détails et limites : [`docs/STUDIO.md`](docs/STUDIO.md).
+An optional dev-server command and port run behind the HTTP proxy. The preview
+inspector is bilingual and follows the application language.
+
+Details and limits: [`docs/STUDIO.md`](docs/STUDIO.md).
 
 ## Git
 
-Une vue Git plein écran, **hors Studio**, ouverte par le bouton **Git** d'une session
-ou par le raccourci `git` à côté d'un projet. Le bouton **Retour** revient à la vue
-précédente.
+A full-screen Git surface outside Studio, opened from a session header or from the
+Git shortcut next to a project.
 
-- statut `gix` : branche, upstream, ahead/behind, staged/unstaged/untracked,
-  conflits, opération en cours ;
-- diff, indexation/désindexation, discard confirmé ;
-- commit, amend, **Message IA** (modèle gratuit `beam-free`) puis commit + push ;
-- fetch, pull (`ff-only`/merge/rebase), push (pas de force sans confirmation) ;
-- branches (checkout/create/merge/rebase/delete), stash, tags, abort, conflits ;
-- GitHub : PR, issues, releases, via `gh` s'il est installé et authentifié, sinon
-  token R-Code (`GITHUB_TOKEN`/`GH_TOKEN` en secours) ;
-- outils agent : `git_status`, `git_diff`, `git_commit`, `git_push`, `git_branch`.
+- `gix` status: branch, upstream, ahead/behind, staged/unstaged/untracked,
+  conflicts, operation in progress;
+- diff, stage/unstage, confirmed discard;
+- commit, amend, **AI message** (free model) then commit and push;
+- fetch, pull (`ff-only`/merge/rebase), push (no force without confirmation);
+- branches (checkout/create/merge/rebase/delete), stash, tags, abort, conflicts;
+- GitHub PRs, issues and releases through `gh` when installed and authenticated,
+  otherwise a Kern token (`GITHUB_TOKEN`/`GH_TOKEN` fallback);
+- agent tools: `git_status`, `git_diff`, `git_commit`, `git_push`, `git_branch`.
 
-`gix` fournit le modèle, le statut et les révisions ; les opérations que `gix`
-n'expose pas encore passent par le binaire `git`. Détails :
-[`docs/GIT.md`](docs/GIT.md).
+`gix` provides the model, status and revisions; operations it does not expose yet go
+through the `git` executable. Details: [`docs/GIT.md`](docs/GIT.md).
 
-## Migration depuis OpenCode
+## Internal MCP & Built-in Skills
 
-```bash
-rcode migrate --dry-run
-rcode migrate --apply
-```
+Kern ships an internal MCP server (`kern mcp-server`) enabled automatically in every
+agent session via `kern_skills_list`, `kern_skill_load`, and `kern_skills_search`:
 
-La base source est ouverte en lecture seule. Les sessions importées sont
-**read-only** jusqu'à adoption explicite (`Adopter` dans l'UI ou
-`POST /api/session/{id}/adopt`). Les credentials ne sont jamais copiés : reconnectez
-les providers. Voir [`docs/MIGRATION.md`](docs/MIGRATION.md).
+- **REA (`reverse-engineer-anything`)**: embedded proof-gated reverse engineering methodology and reference guides (`kern_skill_load(skill="rea")`), paired with automatic host detection when `rea-agents` is installed.
+- **Curated third-party UI engineering skills**: Impeccable, Apple Design Skill (HIG), Modern Web Guidance, Emil Kowalski UI & animation skills, Jakub Krehel UI skills, and Taste Frontend Craft — MIT / Apache-2.0 licensed, compressed at compile time in `crates/kern-skills/`.
 
-## Sécurité et limites
+## Reverse engineering
 
-- Aucun endpoint MCP public ; aucun accès externe aux outils.
-- Le prompt système est compilé et n'est exposé par aucune route, event, export ou log.
-- Confinement des chemins, refus des symlinks hors workspace, `.env`/clés protégés.
-- `webfetch` bloque loopback, réseaux privés et link-local (anti-SSRF).
-- Aucune télémétrie. Aucun partage de session.
-- Aucun merge automatique. Aucun contournement de quota, SSO ou paiement.
-- Pas de Node, Bun, Electron ou sous-processus `opencode` dans le moteur.
-- Les plugins sans fiche de triage sont refusés ; le bridge Node (T3) est désactivé.
+The App & Binary Inspector and the `re` agent use the pure-Rust `kern-re` engine
+built on the **Craft Anything** crates (`craft-anything-*` + `craft-libs` by ArtCraft Team)
+and **REA** (`reverse-engineer-anything`) workflows:
 
-Détails : [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) et
+- native binaries (ELF, PE, Mach-O, DOS), disassembly, pseudo-C, xrefs and call paths;
+- Electron/ASAR, JavaScript/TypeScript, sourcemaps, HAR, PCAP, Android APK, SQLite,
+  archives, firmware and WebAssembly formats;
+- clean-room web study, evidence IDs, an unknowns ledger and rebuild plans;
+- optional host-engine orchestration (`ghidra`, `jadx`, `frida`, `gdb`, `rizin`,
+  `objdump`, `tshark`, `chromium`) when installed.
+
+The inspector separates **Public Web Only** (Clean Room external behavior) from
+**Full Inspection** (Deep binary & bundle analysis). See [`docs/REVERSE_ENGINEERING.md`](docs/REVERSE_ENGINEERING.md).
+
+## Security and limits
+
+- No public MCP endpoint; no external access to tools.
+- The system prompt is compiled and is not exposed by any route, event, export or log.
+- Path confinement; symlinks outside the workspace and `.env`/key files are refused.
+- `webfetch` blocks loopback, private and link-local networks (SSRF protection).
+- No telemetry. No session sharing.
+- No automatic merge. No quota, SSO or payment bypass.
+- No Node, Bun, Electron or `opencode` subprocess in the engine.
+- Plugins without a portability triage sheet are refused; the Node bridge (T3) is
+  disabled unless both the global switch and the plugin opt-in are set.
+
+Details: [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and
 [`docs/SECURITY.md`](docs/SECURITY.md).
 
-## Structure du dépôt
+## Repository layout
 
 ```
 crates/
-  rcode-schema/     types sérialisables, events, config, permissions
-  rcode-core/       config, paths, bus, agents, permissions
-  rcode-storage/    SQLite, migrations, blobs, import OpenCode
-  rcode-auth/       keyring/vault, device flow, orgs, config, usage
-  rcode-provider/   catalogue, adaptateurs OpenAI/Anthropic, streaming
-  rcode-agent/      boucle, prompt système, historique, compaction
-  rcode-tools/      read/write/edit/patch/glob/grep/list/shell/todo/webfetch
-  rcode-mcp/        client MCP stdio (JSON-RPC)
-  rcode-plugin/     registre + triage de portabilité
-  rcode-studio/     preview, inspecteur, recrafter
-  rcode-git/        statut gix, opérations git, GitHub
-  rcode-server/     axum REST/SSE, auth, SSE replay
-  rcode-cli/        binaire `rcode`
-  rcode-desktop/    shell desktop natif Rust + GPUI
-ui/                 ancienne UI web SolidJS + Vite (headless, optionnelle)
-docs/               parité, décisions, portage, menace, tests, migration
-tests/security/     tests de non-régression sécurité
+  kern-schema/      serializable types, events, config, permissions
+  kern-core/        config, paths, event bus, agents, permissions
+  kern-storage/     SQLite, migrations, blobs, OpenCode import
+  kern-auth/        keyring/vault, device flow, orgs, config, usage
+  kern-provider/    catalog, OpenAI/Anthropic adapters, streaming
+  kern-agent/       loop, system prompt, history, compaction
+  kern-skills/      bundled internal MCP skills (REA + UI/UX craft markdown)
+  kern-tools/       read/write/edit/patch/glob/grep/list/shell/todo/webfetch/skills
+  kern-mcp/         internal MCP stdio server + stdio/HTTP MCP client
+  kern-plugin/      registry, portability triage, T0/T1/T2/T3 runtimes
+  kern-studio/      live preview, inspector, project structure scan
+  kern-re/          Kern RE engine: inspection, evidence, studies, tools
+  kern-git/         gix status, git operations, GitHub
+  kern-lsp/         minimal language-server client
+  kern-server/      axum REST/SSE, auth, replay, embedded assets
+  kern-cli/         `kern` binary
+  kern-desktop/     Tauri v2 desktop shell
+  re/               Craft Anything format/disassembly/JS analysis crates
+ui/                 SolidJS + Vite interface (embedded in the binary)
+docs/               architecture, decisions, security, parity and operations
+tests/security/     security regression tests
+runtime/plugin-host/ reserved T3 Node host documentation (not shipped)
 ```
 
-## Développement
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for data flow, concurrency and
+storage details.
+
+## Development
 
 ```bash
-scripts/check.sh          # fmt + clippy -D warnings + tests + build UI
+scripts/check.sh          # UI typecheck + i18n parity + build, then fmt/clippy/tests
 scripts/dev.sh --port 4096
 cargo test --workspace
 ```
 
-La référence OpenCode est clonée en lecture seule dans `vendor/opencode-reference/`
-(gitignoré). Voir [`docs/UPSTREAM.md`](docs/UPSTREAM.md).
+Run the UI build before Rust tests: `rcode-server` embeds `ui/dist` at compile time.
+`scripts/check.sh` enforces this order.
 
-## Licence
+The OpenCode reference is cloned read-only into `vendor/opencode-reference/`
+(gitignored). See [`docs/UPSTREAM.md`](docs/UPSTREAM.md).
 
-MIT pour R-Code. Le texte MIT d'OpenCode (référence comportementale) est reproduit dans
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Aucune marque, aucun logo et aucun
-asset OpenCode n'est utilisé. « Compatible OpenCode » décrit une interopérabilité, pas
-une affiliation.
+### Performance notes
+
+- The initial bundle excludes the terminal, Git view, Settings, Studio, RE Workbench
+  and xterm; they load on first use.
+- The inbox uses batched SQLite reads rather than per-session queries.
+- Message timelines group parts in one pass.
+- Background polling pauses while the window is hidden; the event stream reconnects
+  with bounded exponential backoff.
+- Decorative status animation stops when reduced motion is selected or the element is
+  off screen.
+
+## Internationalization
+
+- English and French dictionaries live in `ui/src/i18n.ts`.
+- The current language is stored in `localStorage` under `kern.lang` and exposed as
+  a Solid signal (`lang` / `setLang` in `ui/src/kern/store.ts`).
+- Settings → Appearance switches the language and updates the document language.
+- Dates, relative times and the Studio inspector follow the selected language.
+- New user-facing strings must be added to **both** dictionaries and referenced via
+  `t("key")`; hardcoded user-facing English or French is not accepted.
+- `cd ui && npm run check:i18n` verifies that both dictionaries have the same keys
+  and no duplicate entries.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Design system](docs/DESIGN.md)
+- [Reverse engineering](docs/REVERSE_ENGINEERING.md)
+- [Architecture decisions](docs/DECISIONS.md)
+- [Parity matrix](docs/PARITY.md)
+- [Testing](docs/TESTING.md)
+- [Security invariants](docs/SECURITY.md) and [threat model](docs/THREAT_MODEL.md)
+- [Studio](docs/STUDIO.md), [Git](docs/GIT.md), [migration](docs/MIGRATION.md)
+- [Plugin portability](docs/PLUGIN_PORTABILITY.md), [upstream reference](docs/UPSTREAM.md)
+
+## License
+
+MIT for R-Code. The MIT notice of OpenCode (behavioural reference) is reproduced in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). No OpenCode brand, logo or asset
+is used. “Compatible with OpenCode” describes interoperability, not affiliation.

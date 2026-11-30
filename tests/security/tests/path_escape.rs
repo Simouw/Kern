@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use rcode_core::{Decision, PermissionEngine};
-use rcode_schema::PermissionRules;
+use kern_core::{Decision, PermissionEngine};
+use kern_schema::PermissionRules;
 
 fn engine(root: &Path) -> PermissionEngine {
     PermissionEngine::new(PermissionRules::default(), root)

@@ -10,6 +10,7 @@ import {
   revertSnapshot,
   send,
   sessionState,
+  t,
 } from "./store";
 
 type Turn = {
@@ -138,7 +139,7 @@ function buildRows(turn: Turn): Row[] {
         rows.push({
           kind: "error",
           id: part.id ?? `${assistant.message.id}-error-${rows.length}`,
-          text: part.text ?? part.error ?? part.reason ?? "Agent error",
+          text: part.text ?? part.error ?? part.reason ?? t("kern.agentError"),
         });
         continue;
       }
@@ -272,13 +273,32 @@ function Inline(props: { text: string }) {
 }
 
 function CodeBlock(props: { language: string; code: string }) {
+  const [copied, setCopied] = createSignal(false);
+  let timer: number | undefined;
+  onCleanup(() => window.clearTimeout(timer));
+
+  function handleCopy() {
+    copy(props.code);
+    setCopied(true);
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => setCopied(false), 1600);
+  }
+
   return (
     <div class="code-block">
       <div class="code-head">
         <span>{props.language || "code"}</span>
-        <button class="icon-btn" onClick={() => copy(props.code)} aria-label="Copy code">
-          <Icon name="copy" size={13} />
+        <button
+          type="button"
+          class="icon-btn code-copy-btn"
+          classList={{ copied: copied() }}
+          onClick={handleCopy}
+          aria-label={t("kern.copyCode")}
+          title={t("kern.copyCode")}
+        >
+          <Icon name={copied() ? "check" : "copy"} size={13} />
         </button>
+        <span class="visually-hidden" role="status">{copied() ? t("common.copied") : ""}</span>
       </div>
       <pre>{props.code}</pre>
     </div>
@@ -337,7 +357,7 @@ function Group(props: { row: Extract<Row, { kind: "group" }>; onOpenGit: () => v
                 {(file) => (
                   <button
                     class="tool-row"
-                    title="Quick file peek"
+                    title={t("kern.peek")}
                     onClick={() => openFilePeek(file().path)}
                   >
                     <span class="rc-file-badge" aria-hidden="true"><Icon name="pencil" size={10} /></span>
@@ -362,7 +382,7 @@ function Group(props: { row: Extract<Row, { kind: "group" }>; onOpenGit: () => v
                     </div>
                     <Show when={command().output}>
                       <details>
-                        <summary class="micro">Output</summary>
+                        <summary class="micro">{t("kern.output")}</summary>
                         <pre class="tool-output">{command().output}</pre>
                       </details>
                     </Show>
@@ -398,7 +418,7 @@ function ActiveTurnStatus(props: { turn: Turn }) {
     onCleanup(() => window.clearInterval(timer));
   });
 
-  const actionText = () => sessionState()?.currentAction || "Working…";
+  const actionText = () => sessionState()?.currentAction || t("kern.working");
   const tokens = () =>
     props.turn.assistants.reduce(
       (sum, a) =>
@@ -454,16 +474,16 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
               <div class="rc-user-actions">
                 <button
                   class="icon-btn"
-                  aria-label="Edit message"
-                  title="Edit message"
+                  aria-label={t("kern.editMessage")}
+                  title={t("kern.editMessage")}
                   onClick={() => beginEditMessage(props.turn.user!.id, userText())}
                 >
                   <Icon name="pencil" size={12} />
                 </button>
                 <button
                   class="icon-btn"
-                  aria-label="Branch from here"
-                  title="Branch from here"
+                  aria-label={t("kern.branchHere")}
+                  title={t("kern.branchHere")}
                   onClick={() => void branchMessage(props.turn.user!.id)}
                 >
                   <Icon name="git-branch" size={12} />
@@ -471,8 +491,8 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
                 <Show when={snapshot()}>
                   <button
                     class="icon-btn"
-                    aria-label="Revert files to this checkpoint"
-                    title="Revert files to this checkpoint"
+                    aria-label={t("kern.revertCheckpoint")}
+                    title={t("kern.revertCheckpoint")}
                     onClick={() => void revertSnapshot(props.turn.user!.id)}
                   >
                     <Icon name="rotate-ccw" size={12} />
@@ -506,7 +526,7 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
                 <details class="thinking">
                   <summary>
                     <Icon name="sparkles" size={13} />
-                    <span>Thinking</span>
+                    <span>{t("kern.thinking")}</span>
                     <Show when={(row as Extract<Row, { kind: "thought" }>).ms}>
                       {(ms) => <span class="rc-muted">for {duration(0, ms())}</span>}
                     </Show>
@@ -530,7 +550,7 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
                           : void send(userText())
                       }
                     >
-                      <Icon name="rotate-ccw" size={11} /> Retry
+                      <Icon name="rotate-ccw" size={11} /> {t("kern.retryBtn")}
                     </button>
                   </Show>
                 </div>
@@ -546,7 +566,7 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
         <Show when={(!props.busy || !props.last) && stats().touchedFiles.length > 0}>
           <div class="touched-files-strip">
             <span class="touched-files-label">
-              <Icon name="file-diff" size={11} /> Touched
+              <Icon name="file-diff" size={11} /> {t("kern.touchedLabel")}
             </span>
             <For each={stats().touchedFiles}>
               {(file) => (
@@ -572,7 +592,7 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
           <div class="rc-turn-summary">
             <span classList={{ "rc-summary-ok": !stats().failed, "rc-summary-bad": stats().failed }}>
               <Icon name={stats().failed ? "x-circle" : "circle-check"} size={13} />
-              {stats().failed ? "Failed" : "Completed"}
+              {stats().failed ? t("kern.failed") : t("kern.completed")}
             </span>
             <Show when={stats().duration > 0}>
               <span>{duration(0, stats().duration)}</span>
@@ -581,14 +601,14 @@ function TurnView(props: { turn: Turn; index: number; last: boolean; busy: boole
               <span>{stats().files} file{stats().files === 1 ? "" : "s"}</span>
             </Show>
             <Show when={stats().testsPassed}>
-              <span class="rc-evidence ok">tests passed</span>
+              <span class="rc-evidence ok">{t("kern.testsPassed")}</span>
             </Show>
             <Show when={stats().testsFailed}>
-              <span class="rc-evidence bad">tests failed</span>
+              <span class="rc-evidence bad">{t("kern.testsFailed")}</span>
             </Show>
             <Show when={stats().files > 0 || stats().commands > 0}>
               <button class="btn ghost small" style={{ "margin-left": "auto" }} onClick={props.onOpenGit}>
-                Review changes
+                {t("kern.reviewChanges")}
               </button>
             </Show>
           </div>
@@ -611,14 +631,14 @@ export default function Timeline(props: { items: TimelineItem[]; busy: boolean; 
         if (!scroller) return;
         atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
       }}
-      aria-label="Conversation"
+      aria-label={t("kern.conversationLabel")}
     >
       <Show
         when={turns().length > 0}
         fallback={
           <div class="chat-empty">
-            <p class="rc-empty-title">Start with a task.</p>
-            <p class="rc-empty-copy">Describe what you want to change. Kern will read, edit, and verify in this workspace.</p>
+            <p class="rc-empty-title">{t("kern.emptyTitle")}</p>
+            <p class="rc-empty-copy">{t("kern.emptyCopy")}</p>
           </div>
         }
       >
@@ -634,7 +654,7 @@ export default function Timeline(props: { items: TimelineItem[]; busy: boolean; 
               />
             )}
           </For>
-          <div class="live-edge">You’re at the live edge.</div>
+          <div class="live-edge">{t("kern.liveEdge")}</div>
         </div>
       </Show>
     </div>

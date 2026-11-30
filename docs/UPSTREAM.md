@@ -13,7 +13,7 @@
 ## How the reference is used
 
 OpenCode is the **behavioural oracle**, not a runtime dependency and not code to copy.
-R-Code extracts contracts (schema, routes, event shapes, storage layout, auth flow)
+Kern extracts contracts (schema, routes, event shapes, storage layout, auth flow)
 and reimplements them idiomatically in Rust. See `docs/PORTING.md` for the module map.
 
 The pinned commit is recorded in `docs/upstream-sha.txt`. Re-cloning or updating the
@@ -31,10 +31,10 @@ Updating the pin is its own commit with a diff summary in this file.
 
 - OpenCode brand, logo, wordmark, icons and marketing copy.
 - OpenCode's TypeScript implementation or its generated drizzle client.
-- The user's OpenCode installation at runtime. Only `rcode migrate opencode` reads it,
+- The user's OpenCode installation at runtime. Only `kern migrate` reads it,
   read-only, with explicit consent.
 
 ## Compatibility statement
 
-R-Code is an independent client that is **compatible with** OpenCode v2 data and
+Kern is an independent client that is **compatible with** OpenCode v2 data and
 Console endpoints where documented. It is not affiliated with or endorsed by OpenCode.

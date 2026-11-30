@@ -78,12 +78,71 @@ export function inferGlyphMode(action?: string): GlyphMode {
 export function StatusGlyph(props: { mode?: GlyphMode; size?: number; class?: string }) {
   let svgRef: SVGSVGElement | undefined;
   let visible = true;
+  let running = false;
   let rafId = 0;
 
   let currentMode: GlyphMode = props.mode ?? "thinking";
   let fromPoints = pointsFor(currentMode, 0);
   let morphStart = 0;
   const [pts, setPts] = createSignal<[Point, Point, Point]>(fromPoints);
+
+  const still = (): [Point, Point, Point] => [
+    { x: 6, y: 12 },
+    { x: 12, y: 12 },
+    { x: 18, y: 12 },
+  ];
+
+  const shouldAnimate = () =>
+    visible && kernMotion() === "full" && !document.hidden;
+
+  const stop = () => {
+    running = false;
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (kernMotion() !== "full") setPts(still());
+  };
+
+  const tick = (now: number) => {
+    if (!shouldAnimate()) {
+      stop();
+      return;
+    }
+    const target = pointsFor(currentMode, now);
+    const dt = now - morphStart;
+    if (morphStart > 0 && dt < MORPH_MS) {
+      const ease = 1 - Math.pow(1 - dt / MORPH_MS, 3);
+      setPts([
+        {
+          x: fromPoints[0].x + (target[0].x - fromPoints[0].x) * ease,
+          y: fromPoints[0].y + (target[0].y - fromPoints[0].y) * ease,
+        },
+        {
+          x: fromPoints[1].x + (target[1].x - fromPoints[1].x) * ease,
+          y: fromPoints[1].y + (target[1].y - fromPoints[1].y) * ease,
+        },
+        {
+          x: fromPoints[2].x + (target[2].x - fromPoints[2].x) * ease,
+          y: fromPoints[2].y + (target[2].y - fromPoints[2].y) * ease,
+        },
+      ]);
+    } else {
+      setPts(target);
+    }
+    rafId = window.requestAnimationFrame(tick);
+  };
+
+  const start = () => {
+    if (!shouldAnimate() || running) return;
+    running = true;
+    rafId = window.requestAnimationFrame(tick);
+  };
+
+  const sync = () => {
+    if (shouldAnimate()) start();
+    else stop();
+  };
 
   createEffect(() => {
     const next = props.mode ?? "thinking";
@@ -94,51 +153,27 @@ export function StatusGlyph(props: { mode?: GlyphMode; size?: number; class?: st
     }
   });
 
+  createEffect(() => {
+    kernMotion();
+    sync();
+  });
+
   onMount(() => {
     const observer =
       typeof IntersectionObserver !== "undefined"
         ? new IntersectionObserver((entries) => {
             visible = entries.some((entry) => entry.isIntersecting);
+            sync();
           })
         : null;
     if (svgRef && observer) observer.observe(svgRef);
+    const onVisibility = () => sync();
+    document.addEventListener("visibilitychange", onVisibility);
+    sync();
 
-    const tick = (now: number) => {
-      if (visible && kernMotion() === "full") {
-        const target = pointsFor(currentMode, now);
-        const dt = now - morphStart;
-        if (morphStart > 0 && dt < MORPH_MS) {
-          const ease = 1 - Math.pow(1 - dt / MORPH_MS, 3);
-          setPts([
-            {
-              x: fromPoints[0].x + (target[0].x - fromPoints[0].x) * ease,
-              y: fromPoints[0].y + (target[0].y - fromPoints[0].y) * ease,
-            },
-            {
-              x: fromPoints[1].x + (target[1].x - fromPoints[1].x) * ease,
-              y: fromPoints[1].y + (target[1].y - fromPoints[1].y) * ease,
-            },
-            {
-              x: fromPoints[2].x + (target[2].x - fromPoints[2].x) * ease,
-              y: fromPoints[2].y + (target[2].y - fromPoints[2].y) * ease,
-            },
-          ]);
-        } else {
-          setPts(target);
-        }
-      } else if (kernMotion() !== "full") {
-        setPts([
-          { x: 6, y: 12 },
-          { x: 12, y: 12 },
-          { x: 18, y: 12 },
-        ]);
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
     onCleanup(() => {
-      window.cancelAnimationFrame(rafId);
+      document.removeEventListener("visibilitychange", onVisibility);
+      stop();
       observer?.disconnect();
     });
   });

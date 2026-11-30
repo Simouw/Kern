@@ -1,5 +1,6 @@
 import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { createPresence } from "./effects";
+import { t } from "./store";
 
 function formatCompact(n: number) {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -93,32 +94,32 @@ export function ContextRing(props: {
           class="context-popover glass-surface-pop"
           data-state={presence.phase()}
           role="dialog"
-          aria-label="Context window breakdown"
+          aria-label={t("kern.contextBudget")}
         >
           <div class="context-pop-head">
-            <span>Context budget</span>
+            <span>{t("kern.contextBudget")}</span>
             <b>{pct()}% used</b>
           </div>
           <div class="context-bar-track">
             <div class={`context-bar-fill ${tone()}`} style={{ width: `${Math.max(3, pct())}%` }} />
           </div>
           <div class="context-pop-grid">
-            <span>Input</span>
+            <span>{t("kern.input")}</span>
             <b>{props.inputTokens.toLocaleString()}</b>
-            <span>Output</span>
+            <span>{t("kern.outputLabel")}</span>
             <b>{props.outputTokens.toLocaleString()}</b>
             <Show when={props.reasoningTokens > 0}>
-              <span>Reasoning</span>
+              <span>{t("kern.reasoning")}</span>
               <b>{props.reasoningTokens.toLocaleString()}</b>
             </Show>
             <Show when={props.cacheReadTokens > 0}>
-              <span>Cache read</span>
+              <span>{t("kern.cacheRead")}</span>
               <b>{props.cacheReadTokens.toLocaleString()}</b>
             </Show>
-            <span>Window</span>
+            <span>{t("kern.window")}</span>
             <b>{formatCompact(limit())}</b>
             <Show when={(props.cost ?? 0) > 0}>
-              <span>Est. cost</span>
+              <span>{t("kern.estimatedCost")}</span>
               <b>${(props.cost ?? 0).toFixed(4)}</b>
             </Show>
           </div>

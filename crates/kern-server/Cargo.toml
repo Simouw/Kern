@@ -1,0 +1,44 @@
+[package]
+name = "kern-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kern-schema = { workspace = true }
+kern-core = { workspace = true }
+kern-storage = { workspace = true }
+kern-agent = { workspace = true }
+kern-tools = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tower-http = { workspace = true }
+futures = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+kern-provider = { workspace = true }
+kern-auth = { workspace = true }
+kern-studio = { workspace = true }
+kern-re = { workspace = true }
+kern-mcp = { workspace = true }
+kern-git = { workspace = true }
+kern-lsp = { path = "../kern-lsp" }
+ulid = { workspace = true }
+reqwest = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+url = { workspace = true }
+rand = "0.8"
+subtle = "2"
+async-stream = "0.3"
+portable-pty = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+http-body-util = "0.1"
+tower = { workspace = true, features = ["util"] }

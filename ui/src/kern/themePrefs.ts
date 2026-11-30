@@ -69,6 +69,7 @@ export function initThemeSync() {
     root.setAttribute("data-density", density);
     root.setAttribute("data-motion", motion);
     root.setAttribute("data-shell", "huly");
+    root.style.colorScheme = theme === "bone" ? "light" : "dark";
 
     const accentObj = ACCENT_OPTIONS.find((a) => a.id === accent) ?? ACCENT_OPTIONS[0];
     const hex = theme === "bone" ? accentObj.lightHex : accentObj.darkHex;

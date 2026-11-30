@@ -11,7 +11,7 @@ default:
 
 rust:
   stage: check
-  image: rust:1.88-bookworm
+  image: rust:1.97-bookworm
   before_script:
     - apt-get update
     - apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf pkg-config
@@ -28,4 +28,5 @@ ui:
     - cd ui
     - npm ci
     - npm run typecheck
+    - npm run check:i18n
     - npm run build

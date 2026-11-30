@@ -8,6 +8,7 @@ import {
   activeProject,
   current,
   favorites,
+  lang,
   openSession,
   openSettings,
   projectColor,
@@ -19,10 +20,11 @@ import {
   setSpaceId,
   sortMode,
   spaceId,
+  t,
 } from "./store";
 
 export function projectName(project: Project) {
-  return project.name ?? project.worktree.split(/[\\/]/).filter(Boolean).pop() ?? "Project";
+  return project.name ?? project.worktree.split(/[\\/]/).filter(Boolean).pop() ?? t("kern.project");
 }
 
 export function projectGlyph(project: Project) {
@@ -41,17 +43,17 @@ export function ChatRow(props: { session: Session; showPin?: boolean }) {
       onClick={() => void openSession(props.session)}
     >
       <StatusAvatar session={props.session} size={30} />
-      <span class="chat-row-title">{props.session.title || "Untitled chat"}</span>
+      <span class="chat-row-title">{props.session.title || t("kern.untitledChat")}</span>
       <StateGlyph session={props.session} />
       <Show when={props.session.parentId}>
-        <span class="chat-row-sub" title="Subagent session">sub</span>
+        <span class="chat-row-sub" title={t("kern.subagentSession")}>sub</span>
       </Show>
       <Show when={props.showPin && favorite()}>
-        <span class="chat-row-pin" title="Pinned">
+        <span class="chat-row-pin" title={t("kern.pinned")}>
           <Icon name="pin" size={11} />
         </span>
       </Show>
-      <span class="chat-row-time">{relativeTime(props.session.timeUpdated, "en")}</span>
+      <span class="chat-row-time">{relativeTime(props.session.timeUpdated, lang())}</span>
     </button>
   );
 }
@@ -64,7 +66,7 @@ function DateGroups() {
   const groups = () => {
     const map = new Map<string, Session[]>();
     for (const session of rest()) {
-      const key = dateGroup(session.timeUpdated, "en");
+      const key = dateGroup(session.timeUpdated, lang());
       map.set(key, [...(map.get(key) ?? []), session]);
     }
     return [...map.entries()].map(([title, chats]) => ({ title, chats }));
@@ -73,7 +75,7 @@ function DateGroups() {
     <>
       <Show when={pinned().length > 0}>
         <section class="sidebar-section">
-          <div class="sidebar-label"><span>Pinned</span></div>
+          <div class="sidebar-label"><span>{t("kern.pinned")}</span></div>
           <For each={pinned()}>{(session) => <ChatRow session={session} />}</For>
         </section>
       </Show>
@@ -128,7 +130,7 @@ export function ChatGroups() {
 
 export function SortSwitch() {
   return (
-    <div class="sort-switch" role="tablist" aria-label="Sort chats">
+    <div class="sort-switch" role="tablist" aria-label={t("kern.sortChats")}>
       <button
         classList={{ active: sortMode() === "date" }}
         role="tab"
@@ -136,7 +138,7 @@ export function SortSwitch() {
         onClick={() => setSortMode("date")}
       >
         <Icon name="clock" size={12} />
-        <span>Date</span>
+        <span>{t("kern.date")}</span>
       </button>
       <button
         classList={{ active: sortMode() === "project" }}
@@ -145,7 +147,7 @@ export function SortSwitch() {
         onClick={() => setSortMode("project")}
       >
         <Icon name="folder" size={12} />
-        <span>Project</span>
+        <span>{t("kern.project")}</span>
       </button>
     </div>
   );
@@ -164,7 +166,7 @@ export default function Sidebar() {
   const spacePresence = createPresence(spaceMenu, 150);
 
   return (
-    <aside class="sidebar" aria-label="Sidebar">
+    <aside class="sidebar" aria-label={t("kern.sidebar")}>
       <button
         class="space-switcher"
         onClick={() => setSpaceMenu((value) => !value)}
@@ -176,9 +178,9 @@ export default function Sidebar() {
         </span>
         <span class="space-switcher-copy">
           <span class="space-switcher-name">
-            {activeProject() ? projectName(activeProject()!) : "Select a project"}
+            {activeProject() ? projectName(activeProject()!) : t("kern.selectProject")}
           </span>
-          <span class="space-switcher-meta">{activeProject()?.worktree ?? "Local workspace"}</span>
+          <span class="space-switcher-meta">{activeProject()?.worktree ?? t("kern.localWorkspace")}</span>
         </span>
         <Icon name="chevron-down" size={14} />
       </button>
@@ -186,23 +188,23 @@ export default function Sidebar() {
       <button
         class="sidebar-search"
         onClick={() => window.dispatchEvent(new Event("kern:spotlight"))}
-        aria-label="Search"
+        aria-label={t("kern.searchSessions")}
       >
         <Icon name="search" size={15} />
-        <span>Search</span>
+        <span>{t("kern.searchSessions")}</span>
         <kbd class="kbd">⌘K</kbd>
       </button>
 
       <div class="sidebar-sort">
-        <span class="sidebar-sort-label">Sort</span>
+        <span class="sidebar-sort-label">{t("kern.sort")}</span>
         <SortSwitch />
       </div>
 
       <div class="sidebar-scroll">
-        <Show when={projects().length} fallback={<div class="sidebar-empty">No projects yet.</div>}>
+        <Show when={projects().length} fallback={<div class="sidebar-empty">{t("kern.noProjects")}</div>}>
           <Show
             when={sortMode() === "date" ? projectSessions(spaceId()).length : sessions().length}
-            fallback={<div class="sidebar-empty">No chats yet.</div>}
+            fallback={<div class="sidebar-empty">{t("kern.noChats")}</div>}
           >
             <ChatGroups />
           </Show>
@@ -212,14 +214,14 @@ export default function Sidebar() {
       <div class="sidebar-footer">
         <span class="connection">
           <span class="connection-check"><Icon name="circle-check" size={12} /></span>
-          Local · connected
+          {t("kern.localConnected")}
         </span>
       </div>
 
       <Show when={spacePresence.mounted()}>
         <div class="menu-scrim" data-state={spacePresence.phase()} onClick={() => setSpaceMenu(false)} />
-        <div class="menu-popover space-menu" data-state={spacePresence.phase()} role="menu" aria-label="Spaces">
-          <div class="menu-head">Spaces</div>
+        <div class="menu-popover space-menu" data-state={spacePresence.phase()} role="menu" aria-label={t("kern.spaces")}>
+          <div class="menu-head">{t("kern.spaces")}</div>
           <For each={projects()}>
             {(project) => (
               <button
@@ -243,11 +245,11 @@ export default function Sidebar() {
           <div class="menu-sep" />
           <button class="menu-row" onClick={() => { setSpaceMenu(false); setProjectPickerOpen(true); }}>
             <Icon name="plus" size={15} />
-            <span class="menu-row-copy"><b>Add project…</b></span>
+            <span class="menu-row-copy"><b>{t("kern.addProject")}</b></span>
           </button>
           <button class="menu-row" onClick={() => { setSpaceMenu(false); openSettings("spaces"); }}>
             <Icon name="settings" size={15} />
-            <span class="menu-row-copy"><b>Manage Spaces…</b></span>
+            <span class="menu-row-copy"><b>{t("kern.manageSpaces")}</b></span>
           </button>
         </div>
       </Show>

@@ -144,7 +144,7 @@ export type PermissionRequest = {
 
 export class Unauthorized extends Error {}
 
-const TOKEN_KEY = "rcode.token";
+const TOKEN_KEY = "kern.token";
 
 export function loadToken(): string {
   const url = new URL(window.location.href);
@@ -155,7 +155,7 @@ export function loadToken(): string {
     window.history.replaceState({}, "", url.toString());
     return fromUrl;
   }
-  return localStorage.getItem(TOKEN_KEY) ?? "";
+  return localStorage.getItem(TOKEN_KEY) ?? localStorage.getItem("rcode.token") ?? "";
 }
 
 export function saveToken(token: string) {
@@ -164,7 +164,7 @@ export function saveToken(token: string) {
 }
 
 export function token(): string {
-  return localStorage.getItem(TOKEN_KEY) ?? "";
+  return localStorage.getItem(TOKEN_KEY) ?? localStorage.getItem("rcode.token") ?? "";
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -629,6 +629,14 @@ export const authApi = {
     }),
   logout: (integration: string) =>
     request<{ removed: number }>(`/api/auth/${integration}/logout`, { method: "POST" }),
+  antigravityStatus: () =>
+    request<{ installed: boolean; binary?: string | null; modelCount: number }>(
+      "/api/auth/antigravity/status",
+    ),
+  antigravityLogin: () =>
+    request<{ ok: boolean; modelCount: number }>("/api/auth/antigravity/login", {
+      method: "POST",
+    }),
 };
 
 export type GitFile = {
@@ -965,7 +973,28 @@ export type McpOAuthStatus = {
   message?: string | null;
 };
 
+export type BuiltinSkillBadge = {
+  slug: string;
+  displayName: string;
+  category: string;
+  fileCount: number;
+  description: string;
+};
+
+export type BuiltinMcpInfo = {
+  name: string;
+  protocolVersion: string;
+  status: string;
+  skillCount: number;
+  reSkillCount: number;
+  uiSkillCount: number;
+  hostReaCli?: string | null;
+  tools: string[];
+  skills: BuiltinSkillBadge[];
+};
+
 export const mcpApi = {
+  builtin: () => request<BuiltinMcpInfo>("/api/mcp/builtin"),
   servers: async () => {
     const config = await request<{ mcp?: { servers?: Record<string, McpServerConfig> } }>("/api/config");
     return config.mcp?.servers ?? {};

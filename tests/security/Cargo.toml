@@ -1,5 +1,5 @@
 [package]
-name = "rcode-security-tests"
+name = "kern-security-tests"
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -7,10 +7,10 @@ publish = false
 [dependencies]
 
 [dev-dependencies]
-rcode-core = { workspace = true }
-rcode-schema = { workspace = true }
-rcode-storage = { workspace = true }
-rcode-tools = { workspace = true }
+kern-core = { workspace = true }
+kern-schema = { workspace = true }
+kern-storage = { workspace = true }
+kern-tools = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 serde_json = { workspace = true }

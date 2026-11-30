@@ -5,4 +5,4 @@ if [ ! -d ui/node_modules ]; then
   (cd ui && npm install)
 fi
 (cd ui && npm run build)
-exec cargo run -p rcode-cli -- serve --ui ui/dist "$@"
+exec cargo run -p kern-cli -- serve --ui ui/dist "$@"

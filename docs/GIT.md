@@ -39,11 +39,11 @@ The GitHub tabs read pull requests, issues and releases for the repository's
 Authentication, in order:
 
 1. `gh` CLI installed and authenticated (`gh auth status`);
-2. a personal access token saved by R-Code (Settings or the inline field in the
+2. a personal access token saved by Kern (Settings or the inline field in the
    Git view), stored through the credential manager;
 3. `GITHUB_TOKEN` / `GH_TOKEN` environment variables.
 
-`gh` is used when no R-Code token is saved; otherwise the REST API is called
+`gh` is used when no Kern token is saved; otherwise the REST API is called
 directly. Tokens never reach the renderer after they are saved.
 
 ## HTTP API
@@ -59,7 +59,7 @@ directly. Tokens never reach the renderer after they are saved.
 | POST | `/api/git/fetch` / `pull` / `push` | remotes |
 | POST | `/api/git/checkout` / `branch/*` / `merge` / `rebase` | branches |
 | POST | `/api/git/stash` / `tags` / `abort` / `resolve` | advanced |
-| GET | `/api/git/projects` | status for every R-Code project |
+| GET | `/api/git/projects` | status for every Kern project |
 | GET | `/api/github/status` | gh/token state |
 | GET | `/api/github/pulls` / `issues` / `releases` | GitHub lists |
 | POST | `/api/github/pull` / `pull/{n}/action` | create/comment/review/merge |

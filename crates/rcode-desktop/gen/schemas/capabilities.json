@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"Main R-Code window. No Tauri IPC is exposed to the preview or remote content.","local":true,"windows":["main"],"permissions":["core:default","dialog:default"]}}

@@ -22,11 +22,35 @@ import {
 import { askText, confirmDialog } from "../dialog";
 import { playSettleChime } from "./effects";
 import type { FilePeekTarget } from "./FilePeek";
+import { initOnboardingOnBoot, readOnboardingState } from "./tour/TourController";
 import { readStore, writeStore } from "../lib";
 import { notify } from "../toast";
-import { translator } from "../i18n";
+import { translator, type Lang, type T } from "../i18n";
 
-export const t = translator("en");
+const LANG_KEY = "kern.lang";
+
+function initialLang(): Lang {
+  try {
+    return localStorage.getItem(LANG_KEY) === "fr" ? "fr" : "en";
+  } catch {
+    return "en";
+  }
+}
+
+export const [lang, setLangSignal] = createSignal<Lang>(initialLang());
+
+export function setLang(value: Lang) {
+  setLangSignal(value);
+  try {
+    localStorage.setItem(LANG_KEY, value);
+  } catch {
+    /* local preference only */
+  }
+}
+
+// Read the language signal inside the translator so every t("…") call in a
+// running Solid computation re-renders when the setting changes.
+export const t: T = (key, variables) => translator(lang())(key, variables);
 
 export type View = "chat" | "settings" | "git" | "re";
 export type SortMode = "date" | "project";
@@ -37,6 +61,7 @@ const FAVORITES_KEY = "kern.favorites";
 const TABS_KEY = "kern.tabs";
 const LAST_SESSION_KEY = "kern.lastSession";
 const SORT_KEY = "kern.sort";
+const STUDIO_OPEN_KEY = "kern.studioOpen";
 
 const sortFromStore = (): SortMode => {
   try {
@@ -78,7 +103,9 @@ export const [permission, setPermission] = createSignal<PermissionRequest | null
 export const [view, setView] = createSignal<View>("chat");
 export const [settingsSection, setSettingsSection] = createSignal("appearance");
 export const [gitPath, setGitPath] = createSignal("");
-export const [studioOpenByProject, setStudioOpenByProject] = createSignal<Record<string, boolean>>({});
+export const [studioOpenByProject, setStudioOpenByProject] = createSignal<Record<string, boolean>>(
+  readStore<Record<string, boolean>>(STUDIO_OPEN_KEY, {}),
+);
 export const [studioCompatBySession, setStudioCompatBySession] = createSignal<Record<string, StudioCompatibility>>({});
 export const [studioPreviewTick, setStudioPreviewTick] = createSignal(0);
 export const [studioAttachments, setStudioAttachments] = createSignal<StudioAttachment[]>([]);
@@ -113,7 +140,6 @@ export const [problemsOpen, setProblemsOpen] = createSignal(false);
 export const [stickiesOpen, setStickiesOpen] = createSignal(false);
 export const [filePeek, setFilePeek] = createSignal<FilePeekTarget | null>(null);
 export const [fullAccessConfirm, setFullAccessConfirm] = createSignal(false);
-export const [onboarding, setOnboarding] = createSignal(false);
 export const [mobileTab, setMobileTab] = createSignal<MobileTab>("chats");
 export const [sidebarSortOpen, setSidebarSortOpen] = createSignal(false);
 
@@ -158,6 +184,7 @@ let source: EventSource | undefined;
 let after = 0;
 let refreshTimer: number | undefined;
 let reconnectTimer: number | undefined;
+let reconnectDelay = 1200;
 let inboxTimer: number | undefined;
 
 export const activeProject = () => projects().find((project) => project.id === spaceId()) ?? null;
@@ -221,7 +248,7 @@ export function modelBrand(model: ModelInfo | undefined): string {
   if (id.includes("kimi") || id.includes("moonshot")) return "kimi";
   if (provider.includes("anthropic")) return "claude";
   if (provider.includes("openai")) return "openai";
-  if (provider.includes("google")) return "gemini";
+  if (provider.includes("google") || provider.includes("antigravity")) return "gemini";
   if (provider.includes("deepseek")) return "deepseek";
   if (provider.includes("groq")) return "meta";
   if (provider.includes("mistral")) return "mistral";
@@ -236,7 +263,7 @@ export function providerBrand(providerId: string): string {
   const id = providerId.toLowerCase();
   if (id.includes("anthropic")) return "anthropic";
   if (id.includes("openai")) return "openai";
-  if (id.includes("google")) return "google";
+  if (id.includes("google") || id.includes("antigravity")) return "google";
   if (id.includes("opencode")) return "opencode";
   if (id.includes("groq")) return "groq";
   if (id.includes("mistral")) return "mistral";
@@ -262,7 +289,7 @@ export function toggleFavorite(session: Session) {
   const next = active ? favorites().filter((id) => id !== session.id) : [session.id, ...favorites()];
   setFavorites(next);
   writeStore(FAVORITES_KEY, next);
-  notify(active ? "Removed from favorites" : "Added to favorites", { tone: "success", timeout: 1600 });
+  notify(active ? t("store.favoriteRemoved") : t("store.favoriteAdded"), { tone: "success", timeout: 1600 });
 }
 
 export async function refreshInbox() {
@@ -298,7 +325,7 @@ function scheduleInbox() {
 
 export async function enableDesktopNotifications() {
   if (typeof Notification === "undefined") {
-    notify("Desktop notifications are not available in this webview.", { tone: "error" });
+    notify(t("store.desktopAlertsUnavailable"), { tone: "error" });
     return;
   }
   const permission = await Notification.requestPermission();
@@ -306,7 +333,7 @@ export async function enableDesktopNotifications() {
   setDesktopNotifications(permission === "granted");
   writeStore("kern.desktopNotifications", permission === "granted");
   notify(
-    permission === "granted" ? "Desktop alerts enabled." : "Desktop alerts were not allowed.",
+    permission === "granted" ? t("store.desktopAlertsEnabled") : t("store.desktopAlertsDenied"),
     { tone: permission === "granted" ? "success" : "error", timeout: 2200 },
   );
 }
@@ -491,13 +518,21 @@ function connect(id: string) {
     }
   });
   source = opened;
+  opened.onopen = () => {
+    reconnectDelay = 1200;
+  };
   opened.onerror = () => {
     if (source !== opened) return;
     opened.close();
     window.clearTimeout(reconnectTimer);
+    // Local server restarts are usually brief; back off up to 15 s instead of
+    // reconnecting every 1.2 s forever, and avoid reconnect storms while hidden.
     reconnectTimer = window.setTimeout(() => {
-      if (current()?.id === id && hasToken()) connect(id);
-    }, 1200);
+      if (current()?.id === id && hasToken()) {
+        reconnectDelay = Math.min(reconnectDelay * 2, 15_000);
+        connect(id);
+      }
+    }, reconnectDelay);
   };
 }
 
@@ -613,7 +648,7 @@ export async function send(
     }
     const base = text.trim() || "Describe the attached image.";
     const prompt = recrafter()
-      ? `Recrafter / Reverse Engineering mode active: inspect target artifacts and evidence using the \`re_*\` tools (\`re_overview\`, \`re_open\`, \`re_triage\`, \`re_js_analyze\`, \`re_functions\`, \`re_pseudocode\`, \`re_web_study\`, \`re_unknowns\`, \`re_rebuild_plan\`) before answering or building.\n\n${base}`
+      ? `Kern Inspector mode active: analyze target workspace artifacts, binaries, JS bundles, and evidence using the \`re_*\` tools (\`re_overview\`, \`re_open\`, \`re_triage\`, \`re_js_analyze\`, \`re_functions\`, \`re_pseudocode\`, \`re_web_study\`, \`re_unknowns\`, \`re_rebuild_plan\`) and load \`kern_skill_load(skill="rea")\` before answering or building.\n\n${base}`
       : base;
     const result = await api.send(session.id, {
       parts: [
@@ -632,7 +667,7 @@ export async function send(
     setQueued(Boolean(result.queued));
     if (result.queued) {
       await refreshQueue(session.id);
-      notify("Queued — it will run when the current turn finishes.", { tone: "info", timeout: 2000 });
+      notify(t("store.queued"), { tone: "info", timeout: 2000 });
     }
     scheduleTimeline(session.id);
     scheduleInbox();
@@ -662,7 +697,7 @@ export async function editMessage(text: string) {
     await api.editMessage(session.id, edit.messageId, text.trim());
     await Promise.all([refreshTimeline(session.id), refreshState(session.id)]);
     scheduleInbox();
-    notify("Message edited. The run restarted.", { tone: "success", timeout: 1800 });
+    notify(t("store.messageEdited"), { tone: "success", timeout: 1800 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -675,7 +710,7 @@ export async function retryMessage(messageId: string) {
     await api.retryMessage(session.id, messageId);
     await Promise.all([refreshTimeline(session.id), refreshState(session.id)]);
     scheduleInbox();
-    notify("Retrying the turn.", { tone: "info", timeout: 1400 });
+    notify(t("store.retrying"), { tone: "info", timeout: 1400 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -688,7 +723,7 @@ export async function revertSnapshot(messageId: string) {
     const diff = await api.snapshotDiff(session.id, messageId);
     const total = diff.added + diff.modified + diff.deleted;
     if (total === 0) {
-      notify("The workspace already matches this checkpoint.", { tone: "info", timeout: 1800 });
+      notify(t("store.checkpointClean"), { tone: "info", timeout: 1800 });
       return;
     }
     const files = diff.files
@@ -696,15 +731,20 @@ export async function revertSnapshot(messageId: string) {
       .map((entry) => `${entry.status}: ${entry.path}`)
       .join("\n");
     const confirmed = await confirmDialog({
-      title: "Revert files to this checkpoint?",
-      message: `${diff.modified} modified, ${diff.deleted} deleted, ${diff.added} added.\n\n${files}${diff.files.length > 8 ? "\n…" : ""}\n\nThe chat history is kept.`,
-      confirmLabel: "Revert files",
+      title: t("store.revertTitle"),
+      message: t("store.revertMessage", {
+        modified: diff.modified,
+        deleted: diff.deleted,
+        added: diff.added,
+        files: `${files}${diff.files.length > 8 ? "\n…" : ""}`,
+      }),
+      confirmLabel: t("store.revertConfirm"),
       tone: "danger",
     });
     if (!confirmed) return;
     const result = await api.revertSnapshot(session.id, messageId);
     await refreshTimeline(session.id);
-    notify(`Files reverted: ${result.restored} restored, ${result.removed} removed.`, {
+    notify(t("store.revertedFiles", { restored: result.restored, removed: result.removed }), {
       tone: "success",
       timeout: 2200,
     });
@@ -721,7 +761,7 @@ export async function branchMessage(messageId: string) {
     await refreshSessions();
     await refreshInbox();
     await openSession(created);
-    notify("Branched from this message.", { tone: "success", timeout: 1800 });
+    notify(t("store.branchedFromMessage"), { tone: "success", timeout: 1800 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -748,7 +788,7 @@ export async function reply(allow: boolean) {
     await api.reply(request.sessionID, request.id, allow ? "allow" : "deny");
     setSessionState((row) => (row ? { ...row, state: "working", attention: "working" } : row));
     await refreshInbox();
-    notify(allow ? "Allowed. Running the command." : "Denied.", { tone: allow ? "success" : "info", timeout: 1800 });
+    notify(allow ? t("store.allowed") : t("store.denied"), { tone: allow ? "success" : "info", timeout: 1800 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -761,7 +801,7 @@ export async function denyWithNote(note: string) {
   try {
     await api.reply(request.sessionID, request.id, "deny");
     await send(note);
-    notify("Denied. Your note is queued for the agent.", { tone: "info", timeout: 2600 });
+    notify(t("store.deniedWithNote"), { tone: "info", timeout: 2600 });
     await refreshInbox();
   } catch (cause) {
     setError(String(cause));
@@ -775,7 +815,7 @@ export async function markReviewed() {
     const row = await api.markReviewed(session.id);
     setSessionState(row);
     await refreshInbox();
-    notify("Marked as reviewed", { tone: "success", timeout: 1600 });
+    notify(t("store.markedReviewed"), { tone: "success", timeout: 1600 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -805,17 +845,17 @@ export async function editQueue(entry: QueueEntry) {
   const session = current();
   if (!session) return;
   const value = await askText({
-    title: "Edit queued message",
-    message: "This message will run when the current turn finishes.",
+    title: t("store.editQueueTitle"),
+    message: t("store.editQueueMessage"),
     value: entry.texts.join("\n\n"),
-    placeholder: "Message",
-    confirmLabel: "Save",
+    placeholder: t("store.editQueuePlaceholder"),
+    confirmLabel: t("common.save"),
   });
   if (value === null || !value.trim()) return;
   try {
     await api.updateQueue(session.id, entry.id, value.trim());
     await refreshQueue(session.id);
-    notify("Queued message updated", { tone: "success", timeout: 1400 });
+    notify(t("store.queuedUpdated"), { tone: "success", timeout: 1400 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -840,7 +880,7 @@ export async function resumeQueue(entry: QueueEntry) {
     await refreshQueue(session.id);
     await refreshState(session.id);
     scheduleTimeline(session.id);
-    notify("Queued message sent.", { tone: "success", timeout: 1600 });
+    notify(t("store.queuedSent"), { tone: "success", timeout: 1600 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -848,11 +888,11 @@ export async function resumeQueue(entry: QueueEntry) {
 
 export async function renameSession(session: Session) {
   const value = await askText({
-    title: "Rename chat",
+    title: t("store.renameTitle"),
     message: session.directory,
     value: session.title ?? "",
-    placeholder: "Chat name",
-    confirmLabel: "Save",
+    placeholder: t("store.renamePlaceholder"),
+    confirmLabel: t("common.save"),
   });
   if (value === null) return;
   try {
@@ -860,7 +900,7 @@ export async function renameSession(session: Session) {
     setSessions((list) => list.map((item) => (item.id === updated.id ? updated : item)));
     if (current()?.id === updated.id) setCurrent(updated);
     await refreshInbox();
-    notify("Renamed", { tone: "success", timeout: 1400 });
+    notify(t("store.renamed"), { tone: "success", timeout: 1400 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -872,7 +912,7 @@ export async function archiveSession(session: Session) {
     setSessions((list) => list.filter((item) => item.id !== session.id));
     closeTab(session.id);
     await refreshInbox();
-    notify("Archived", { tone: "info", timeout: 1600 });
+    notify(t("store.archived"), { tone: "info", timeout: 1600 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -883,7 +923,7 @@ export async function restoreSession(session: Session) {
     await api.updateSession(session.id, { archived: false });
     await refreshSessions();
     await refreshInbox();
-    notify("Restored", { tone: "success", timeout: 1400 });
+    notify(t("store.restored"), { tone: "success", timeout: 1400 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -891,9 +931,9 @@ export async function restoreSession(session: Session) {
 
 export async function deleteSession(session: Session) {
   const confirmed = await confirmDialog({
-    title: "Delete chat?",
-    message: "This permanently deletes the chat and its history.",
-    confirmLabel: "Delete",
+    title: t("store.deleteTitle"),
+    message: t("store.deleteMessage"),
+    confirmLabel: t("store.deleteConfirm"),
     tone: "danger",
   });
   if (!confirmed) return;
@@ -902,7 +942,7 @@ export async function deleteSession(session: Session) {
     setSessions((list) => list.filter((item) => item.id !== session.id));
     closeTab(session.id);
     await refreshInbox();
-    notify("Deleted", { tone: "success", timeout: 1400 });
+    notify(t("store.deleted"), { tone: "success", timeout: 1400 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -916,7 +956,7 @@ export async function branchSession() {
     await refreshSessions();
     await refreshInbox();
     await openSession(created);
-    notify("Chat branched. The history was copied.", { tone: "success", timeout: 1800 });
+    notify(t("store.chatBranched"), { tone: "success", timeout: 1800 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -927,7 +967,7 @@ export async function adoptSession(session: Session) {
     const updated = await api.adopt(session.id);
     setSessions((list) => list.map((item) => (item.id === updated.id ? updated : item)));
     if (current()?.id === updated.id) setCurrent(updated);
-    notify("Session adopted", { tone: "success", timeout: 1600 });
+    notify(t("store.sessionAdopted"), { tone: "success", timeout: 1600 });
   } catch (cause) {
     setError(String(cause));
   }
@@ -979,7 +1019,7 @@ export async function setFullAccess(enabled: boolean) {
   try {
     const result = await api.setNeverAskPermissions(enabled);
     setNeverAsk(Boolean(result.neverAskPermissions));
-    notify(enabled ? "Full Access enabled. Every action runs without asking." : "Full Access disabled.", {
+    notify(enabled ? t("store.fullAccessEnabled") : t("store.fullAccessDisabled"), {
       tone: enabled ? "info" : "success",
       timeout: 2400,
     });
@@ -1056,11 +1096,19 @@ export async function removeStudioAttachment(id: string) {
 
 export function openStudio() {
   if (current()) void refreshStudioAttachments();
-  setStudioOpenByProject((all) => ({ ...all, [spaceId()]: true }));
+  setStudioOpenByProject((all) => {
+    const next = { ...all, [spaceId()]: true };
+    writeStore(STUDIO_OPEN_KEY, next);
+    return next;
+  });
 }
 
 export function closeStudio() {
-  setStudioOpenByProject((all) => ({ ...all, [spaceId()]: false }));
+  setStudioOpenByProject((all) => {
+    const next = { ...all, [spaceId()]: false };
+    writeStore(STUDIO_OPEN_KEY, next);
+    return next;
+  });
 }
 
 export function studioOpen() {
@@ -1076,11 +1124,6 @@ export async function detectStudioForSession(session: Session) {
   try {
     const compat = await studioApi.compatibility(session.id);
     setStudioCompatBySession((all) => ({ ...all, [session.id]: compat }));
-    // Onlook-first UX: auto-open Studio split-view on compatible projects unless
-    // the user explicitly dismissed Studio for this Space.
-    if (compat.compatible && studioOpenByProject()[session.projectId] === undefined) {
-      setStudioOpenByProject((all) => ({ ...all, [session.projectId]: true }));
-    }
   } catch {
     /* ignore */
   }
@@ -1147,10 +1190,10 @@ export async function boot() {
     if (target) {
       await openSession(target);
       if (window.innerWidth <= 819) setMobileTab("chats");
-    } else {
+    } else if (readOnboardingState().welcomeStatus !== "pending") {
       setProjectPickerOpen(true);
-      if (projectList.length === 0) setOnboarding(true);
     }
+    initOnboardingOnBoot();
   } catch (cause) {
     setReady(false);
     if (cause instanceof Unauthorized) {

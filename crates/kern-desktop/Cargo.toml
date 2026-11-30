@@ -1,0 +1,28 @@
+[package]
+name = "kern-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kern desktop shell (Tauri v2)"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+anyhow = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+kern-schema = { workspace = true }
+kern-core = { workspace = true }
+kern-storage = { workspace = true }
+kern-auth = { workspace = true }
+kern-provider = { workspace = true }
+kern-agent = { workspace = true }
+kern-tools = { workspace = true }
+kern-plugin = { workspace = true }
+kern-mcp = { workspace = true }
+kern-server = { workspace = true }

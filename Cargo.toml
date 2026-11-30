@@ -1,22 +1,23 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/rcode-schema",
-  "crates/rcode-core",
-  "crates/rcode-storage",
-  "crates/rcode-auth",
-  "crates/rcode-provider",
-  "crates/rcode-agent",
-  "crates/rcode-tools",
-  "crates/rcode-plugin",
-  "crates/rcode-mcp",
-  "crates/rcode-studio",
-  "crates/rcode-re",
-  "crates/rcode-git",
-  "crates/rcode-lsp",
-  "crates/rcode-server",
-  "crates/rcode-cli",
-  "crates/rcode-desktop",
+  "crates/kern-schema",
+  "crates/kern-core",
+  "crates/kern-storage",
+  "crates/kern-auth",
+  "crates/kern-provider",
+  "crates/kern-agent",
+  "crates/kern-skills",
+  "crates/kern-tools",
+  "crates/kern-plugin",
+  "crates/kern-mcp",
+  "crates/kern-studio",
+  "crates/kern-re",
+  "crates/kern-git",
+  "crates/kern-lsp",
+  "crates/kern-server",
+  "crates/kern-cli",
+  "crates/kern-desktop",
   "crates/re/evidence",
   "crates/re/formats",
   "crates/re/disasm",
@@ -27,11 +28,11 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 rust-version = "1.97"
 license = "MIT"
-repository = "https://gitlab.com/simolorotor/R-Code"
+repository = "https://gitlab.com/simolorotor/Kern"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -39,28 +40,24 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 anyhow = "1"
 async-trait = "0.1"
-axum = { version = "0.8", features = ["ws", "macros"] }
+axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
 hex = "0.4"
-hmac = "0.12"
-http = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
-schemars = "0.8"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 sha2 = "0.10"
-similar = "2"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tower = "0.5"
-tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
+tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ulid = { version = "1", features = ["serde"] }
@@ -112,25 +109,30 @@ oxc_syntax = "0.153"
 oxc_codegen = "0.153"
 oxc_semantic = "0.153"
 
-rcode-schema = { path = "crates/rcode-schema" }
-rcode-core = { path = "crates/rcode-core" }
-rcode-storage = { path = "crates/rcode-storage" }
-rcode-auth = { path = "crates/rcode-auth" }
-rcode-provider = { path = "crates/rcode-provider" }
-rcode-agent = { path = "crates/rcode-agent" }
-rcode-tools = { path = "crates/rcode-tools" }
-rcode-plugin = { path = "crates/rcode-plugin" }
-rcode-mcp = { path = "crates/rcode-mcp" }
-rcode-studio = { path = "crates/rcode-studio" }
-rcode-re = { path = "crates/rcode-re" }
-rcode-git = { path = "crates/rcode-git" }
-rcode-server = { path = "crates/rcode-server" }
+kern-schema = { path = "crates/kern-schema" }
+kern-core = { path = "crates/kern-core" }
+kern-storage = { path = "crates/kern-storage" }
+kern-auth = { path = "crates/kern-auth" }
+kern-provider = { path = "crates/kern-provider" }
+kern-agent = { path = "crates/kern-agent" }
+kern-skills = { path = "crates/kern-skills" }
+kern-tools = { path = "crates/kern-tools" }
+kern-plugin = { path = "crates/kern-plugin" }
+kern-mcp = { path = "crates/kern-mcp" }
+kern-studio = { path = "crates/kern-studio" }
+kern-re = { path = "crates/kern-re" }
+kern-git = { path = "crates/kern-git" }
+kern-server = { path = "crates/kern-server" }
+
+[profile.dev]
+# Line tables keep app backtraces useful without the multi-hundred-megabyte
+# debuginfo of the full dependency tree.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
-
-[patch.crates-io]
-# libc 0.2.190 removed ENOATTR on Linux; xattr 0.2.3 (via zed-async-tar) still names it.
-xattr = { path = "third_party/xattr" }

@@ -1,0 +1,20 @@
+[package]
+name = "kern-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kern-schema = { workspace = true }
+kern-core = { workspace = true }
+kern-storage = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+axum = { workspace = true }
+reqwest = { workspace = true }
+thiserror = { workspace = true }
+bytes = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

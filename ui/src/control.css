@@ -428,9 +428,13 @@
   text-transform: uppercase;
   white-space: nowrap;
 }
-.rc-status-pill.live { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 32%, var(--border-soft)); background: var(--accent-soft); }
-.rc-status-pill.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 32%, var(--border-soft)); background: var(--warning-soft); }
-.rc-status-pill.ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 30%, var(--border-soft)); background: var(--success-soft); }
+.rc-status-pill.live,
+.rc-status-pill.warn,
+.rc-status-pill.ok {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--surface-2);
+}
 .rc-surfacebar {
   flex: none;
   height: 38px;

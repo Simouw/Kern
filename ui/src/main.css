@@ -1,0 +1,10 @@
+@layer legacy, kern, motion, shell, tokens, polish;
+
+@import "./styles.css" layer(legacy);
+@import "./revamp.css" layer(legacy);
+@import "./control.css" layer(legacy);
+@import "./kern/kern.css" layer(kern);
+@import "./kern/hulyMotion.css" layer(motion);
+@import "./kern/hulyTheme.css" layer(shell);
+@import "./kern/tokens.css" layer(tokens);
+@import "./kern/polish.css" layer(polish);

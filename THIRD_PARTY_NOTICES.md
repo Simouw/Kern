@@ -2,7 +2,7 @@
 
 ## OpenCode
 
-R-Code is an independent, compatible implementation. It does not include OpenCode
+Kern is an independent, compatible implementation. It does not include OpenCode
 source code, but its public contracts and data formats were studied from:
 
 - https://github.com/anomalyco/opencode (branch `dev`, commit pinned in `docs/UPSTREAM.md`)
@@ -59,17 +59,34 @@ Provider and model logos are generated from `@lobehub/icons-static-svg`.
 - Full license text: [`ui/src/assets/licenses/lobehub-MIT.txt`](ui/src/assets/licenses/lobehub-MIT.txt).
 - Brand marks are trademarks of their respective owners and are used only to identify a provider or model.
 
-## GPUI — Apache License 2.0
+## Tauri — Apache License 2.0 / MIT
 
-The native desktop shell embeds [GPUI](https://github.com/zed-industries/zed), the
-GPU-accelerated UI framework from Zed Industries, under the Apache License 2.0.
+The desktop shell uses [Tauri v2](https://tauri.app), licensed under Apache-2.0 or
+MIT. The webview engine is provided by the operating system.
+
+## Craft Anything — MIT OR Apache-2.0
+
+The reverse-engineering engine uses the `craft-anything-*` crates (Copyright (c) 2026
+ArtCraft Team and contributors), dual-licensed under MIT or Apache-2.0. Their
+license and notice files ship in `crates/re/`.
+
+## Built-in MCP Skills — MIT / Apache-2.0
+
+Kern's internal MCP server (`crates/kern-skills/`) bundles third-party methodology
+and UI engineering skills in markdown form for on-demand offline reference:
+
+- **REA (`reverse-engineer-anything`)** — MIT License (methodology reference for evidence-backed reverse engineering workflows; optional host integration via `rea-agents`).
+- **Impeccable** (`pbakaus/impeccable`) — Apache-2.0 License.
+- **Apple Design Skill** (`dickwu/apple-design-skill`) — MIT License; guideline summaries reference Apple Inc.'s public Human Interface Guidelines.
+- **Modern Web Guidance** (`GoogleChrome/modern-web-guidance`) — Apache-2.0 License.
+- **Emil Kowalski UI & Animation Skills** (`emilkowalski/skills`) — MIT License.
+- **Jakub Krehel Better UI Skills** (`jakubkrehel/skills`) — MIT License.
+- **Taste Frontend Skill** (`Leonxlnx/taste-skill`) — MIT License.
 
 ## Fonts — SIL Open Font License 1.1
 
 - **Instrument Sans**, Copyright (c) 2022 The Instrument Sans Project Authors.
-- **Instrument Serif**, Copyright (c) 2022 The Instrument Serif Project Authors.
 - **JetBrains Mono**, Copyright (c) 2020 The JetBrains Mono Project Authors.
-- **Inter**, Copyright (c) 2016 The Inter Project Authors.
 
 These fonts are self-hosted subsets distributed under the SIL Open Font License 1.1.
 The full license text is reproduced at [`ui/src/assets/licenses/OFL-1.1.txt`](ui/src/assets/licenses/OFL-1.1.txt).

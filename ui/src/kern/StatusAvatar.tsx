@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import type { Session } from "../api";
-import { composerModel, current, inbox, modelBrand, models, preferredModel } from "./store";
+import { composerModel, current, inbox, modelBrand, models, preferredModel, t } from "./store";
 import { BrandIcon, Icon } from "./icons";
 
 export type ChatStatus = "working" | "attention" | "done" | "failed" | "idle" | "read_only";
@@ -29,17 +29,17 @@ export function statusOf(session: Session): ChatStatus {
 export function statusLabel(status: ChatStatus) {
   switch (status) {
     case "working":
-      return "Working";
+      return t("kern.working");
     case "attention":
-      return "Needs attention";
+      return t("kern.needsAttention");
     case "done":
-      return "Done";
+      return t("kern.done");
     case "failed":
-      return "Failed";
+      return t("kern.failed");
     case "read_only":
-      return "Read only";
+      return t("kern.readOnly");
     default:
-      return "Idle";
+      return t("kern.idle");
   }
 }
 
@@ -73,7 +73,7 @@ export function StatusAvatar(props: { session: Session; size?: number; compact?:
     preferredModel() ??
     models()[0];
   const brand = () => modelBrand(model());
-  const label = () => model()?.name ?? props.session.model?.modelId ?? "Default model";
+  const label = () => model()?.name ?? props.session.model?.modelId ?? t("kern.defaultModel");
 
   return (
     <span
@@ -121,22 +121,22 @@ export function StateGlyph(props: { session: Session }) {
   return (
     <>
       <Show when={status() === "working"}>
-        <span class="row-state working" title="Working">
+        <span class="row-state working" title={t("kern.working")}>
           <Icon name="pencil" size={13} />
         </span>
       </Show>
       <Show when={status() === "attention"}>
-        <span class="row-state attention" title="Needs attention">
+        <span class="row-state attention" title={t("kern.needsAttention")}>
           <Icon name="bell" size={13} />
         </span>
       </Show>
       <Show when={status() === "failed"}>
-        <span class="row-state failed" title="Failed">
+        <span class="row-state failed" title={t("kern.failed")}>
           <Icon name="alert-triangle" size={13} />
         </span>
       </Show>
       <Show when={status() === "done"}>
-        <span class="row-state done" title="Done">
+        <span class="row-state done" title={t("kern.done")}>
           <Icon name="circle-check" size={13} />
         </span>
       </Show>

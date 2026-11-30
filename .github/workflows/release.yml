@@ -39,15 +39,87 @@ jobs:
         run: |
           cd ui
           npm ci
+          npm run typecheck
+          npm run check:i18n
           npm run build
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          projectPath: crates/rcode-desktop
+          projectPath: crates/kern-desktop
           tagName: ${{ github.ref_name }}
           releaseName: Kern ${{ github.ref_name }}
           releaseBody: See CHANGELOG.md for the full release notes.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            ext: ""
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            ext: ""
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: ".exe"
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build UI
+        run: |
+          cd ui
+          npm ci
+          npm run typecheck
+          npm run check:i18n
+          npm run build
+      - name: Build kern CLI
+        run: cargo build --release -p kern-cli
+      - name: Package CLI archive (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist-cli stage
+          cp target/release/kern stage/kern
+          cp README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md stage/
+          tar -C stage -czf "dist-cli/kern-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" .
+          (cd dist-cli && shasum -a 256 "kern-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" > "kern-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256")
+      - name: Package CLI archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-cli, stage | Out-Null
+          Copy-Item target/release/kern.exe stage/kern.exe
+          Copy-Item README.md, LICENSE, CHANGELOG.md, THIRD_PARTY_NOTICES.md stage/
+          $zip = "dist-cli/kern-${{ github.ref_name }}-${{ matrix.target }}.zip"
+          Compress-Archive -Path stage/* -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  kern-${{ github.ref_name }}-${{ matrix.target }}.zip" | Out-File -Encoding ascii "$zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kern-cli-${{ matrix.target }}
+          path: dist-cli/*
+
+  publish-cli:
+    needs: [bundle, cli]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: cli-artifacts
+          merge-multiple: true
+      - name: Upload standalone CLI assets to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" cli-artifacts/* --clobber

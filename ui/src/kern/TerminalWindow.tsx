@@ -5,7 +5,47 @@ import "@xterm/xterm/css/xterm.css";
 import type { Session } from "../api";
 import { token } from "../api";
 import { Icon } from "./icons";
-import { setTerminalOpen } from "./store";
+import { setTerminalOpen, t } from "./store";
+import { kernTheme, type KernTheme } from "./themePrefs";
+
+function terminalPalette(mode: KernTheme) {
+  if (mode === "bone") {
+    return {
+      background: "#F7F3EA",
+      foreground: "#181611",
+      cursor: "#181611",
+      cursorAccent: "#F7F3EA",
+      selectionBackground: "rgba(24, 22, 17, 0.16)",
+      black: "#181611",
+      red: "#A63327",
+      green: "#1D6E49",
+      yellow: "#8D600B",
+      blue: "#1D5FD6",
+      magenta: "#5E38C7",
+      cyan: "#146C78",
+      white: "#F5F0E6",
+      brightBlack: "#645D50",
+      brightWhite: "#181611",
+    };
+  }
+  return {
+    background: "#0B0C0E",
+    foreground: "#F5F3EE",
+    cursor: "#F5F3EE",
+    cursorAccent: "#0B0C0E",
+    selectionBackground: "rgba(245, 243, 238, 0.18)",
+    black: "#0B0C0E",
+    red: "#EB6E63",
+    green: "#5AC994",
+    yellow: "#E7B34B",
+    blue: "#6AA4FF",
+    magenta: "#B197FC",
+    cyan: "#72C7CE",
+    white: "#F5F3EE",
+    brightBlack: "#938C80",
+    brightWhite: "#FFFFFF",
+  };
+}
 
 export default function TerminalWindow(props: { session: Session }) {
   let host: HTMLDivElement | undefined;
@@ -71,22 +111,7 @@ export default function TerminalWindow(props: { session: Session }) {
       fontSize: 12,
       lineHeight: 1.35,
       scrollback: 5000,
-      theme: {
-        background: "#08090b",
-        foreground: "#f5f5f7",
-        cursor: "#f5f5f7",
-        selectionBackground: "rgba(255,255,255,0.18)",
-        black: "#08090b",
-        red: "#e07a72",
-        green: "#74c69d",
-        yellow: "#e0b15c",
-        blue: "#a8b8cf",
-        magenta: "#b8a8cf",
-        cyan: "#9cc6c6",
-        white: "#f5f5f7",
-        brightBlack: "#6e6e73",
-        brightWhite: "#ffffff",
-      },
+      theme: terminalPalette(kernTheme()),
     });
     fit = new FitAddon();
     term.loadAddon(fit);
@@ -107,6 +132,11 @@ export default function TerminalWindow(props: { session: Session }) {
   });
 
   createEffect(() => {
+    const palette = terminalPalette(kernTheme());
+    if (term) term.options.theme = palette;
+  });
+
+  createEffect(() => {
     const id = props.session.id;
     if (!lastSession) {
       lastSession = id;
@@ -119,24 +149,24 @@ export default function TerminalWindow(props: { session: Session }) {
   });
 
   return (
-    <div class="terminal-shell" role="dialog" aria-modal="true" aria-label="Terminal">
+    <div class="terminal-shell" role="dialog" aria-modal="true" aria-label={t("kern.terminal")}>
       <header class="terminal-head">
         <span class="terminal-head-icon" aria-hidden="true">
           <Icon name="terminal" size={14} />
         </span>
         <div class="terminal-copy">
-          <b>Terminal</b>
-          <span>{props.session.title || "Untitled thread"} · {props.session.directory}</span>
+          <b>{t("kern.terminal")}</b>
+          <span>{props.session.title || t("kern.untitledThread")} · {props.session.directory}</span>
         </div>
         <span class="rc-meta-chip">shell</span>
-        <button class="icon-btn" onClick={() => setTerminalOpen(false)} aria-label="Close terminal">
+        <button class="icon-btn" onClick={() => setTerminalOpen(false)} aria-label={t("kern.closeTerminal")}>
           <Icon name="x" size={16} />
         </button>
       </header>
       <div class="terminal-host" ref={host} />
       <div class="terminal-foot">
-        <span>Ctrl+D closes the shell</span>
-        <span>Workspace confined</span>
+        <span>{t("kern.ctrlD")}</span>
+        <span>{t("kern.confined")}</span>
       </div>
       <Show when={false}><span /></Show>
     </div>
