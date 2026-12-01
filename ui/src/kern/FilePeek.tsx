@@ -13,7 +13,7 @@ export type FilePeekTarget = {
 };
 
 /**
- * Lightweight Onlook-inspired quick file preview overlay triggered from
+ * Lightweight Kern quick file preview overlay triggered from
  * touched-file chips, Studio source hints, or ⌘K Spotlight without leaving chat.
  */
 export default function FilePeek(props: {

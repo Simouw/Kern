@@ -12,9 +12,9 @@ the server binary.
 - **Desktop:** `kern-desktop` starts the same server on a random loopback port,
   injects a per-process token, then opens a Tauri webview at
   `http://127.0.0.1:<port>/?token=…`.
-- **One engine per process.** There is no Electron, Bun, Node or `opencode`
-  subprocess on the critical path. Optional T3 plugins may run in a separate,
-  explicitly enabled process; nothing else leaves the Rust process.
+- **One engine per process.** There is no Electron, Bun, or Node subprocess on
+  the critical path. Optional T3 plugins may run in a separate, explicitly enabled
+  process; nothing else leaves the Rust process.
 - **No remote surface by default.** The listener binds loopback unless
   `--allow-remote` is passed. Every `/api/*` route requires the per-process token.
 
@@ -23,7 +23,7 @@ the server binary.
 ```
 kern-schema ── types, events, config, permissions
    ▲
-kern-storage ── SQLite, migrations, blobs, OpenCode import
+kern-storage ── SQLite, migrations, blobs, legacy DB import
    ▲
 kern-core ── paths, config, event bus, agents, permission engine
    ▲
@@ -31,8 +31,8 @@ kern-provider ── catalog + OpenAI/Anthropic streaming adapters
 kern-tools ── built-in tools and workspace confinement
 kern-mcp ── MCP client, OAuth, tool adapter
 kern-plugin ── triage + T0/T1/T2/T3 runtimes
-kern-studio ── preview proxy, inspector, Recrafter
-kern-re ── RE engine (uses the craft-anything-* crates)
+kern-studio ── preview proxy, inspector, live preview engine
+kern-re ── Pure-Rust binary & bundle inspection engine
 kern-git ── gix status, git operations, GitHub
 kern-lsp ── language-server client
 kern-agent ── run loop, prompt, history, compaction
@@ -93,7 +93,7 @@ spawned with `tokio::task::spawn_blocking`.
 ## Interface
 
 The UI is SolidJS with Vite. `KernApp` chooses the mobile or desktop shell;
-`HulyShell` owns the desktop rail, navigator, chat, dock and overlays. State lives
+`KernShell` owns the desktop rail, navigator, chat, dock and overlays. State lives
 in signals in `ui/src/kern/store.ts`; network access is centralized in
 `ui/src/api.ts`.
 

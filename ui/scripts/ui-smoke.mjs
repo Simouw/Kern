@@ -10,7 +10,7 @@ import { chromium } from "playwright-core";
 const url = process.env.KERN_URL ?? "http://127.0.0.1:4096/?token=smoke";
 const executablePath =
   process.env.CHROMIUM_PATH ??
-  ["/home/cmo/.local/bin/chromium", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"].find(
+  [process.env.HOME ? `${process.env.HOME}/.local/bin/chromium` : "", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"].find(
     (candidate) => existsSync(candidate),
   );
 
@@ -49,8 +49,8 @@ const check = async (name, fn) => {
 await page.goto(url, { waitUntil: "domcontentloaded" });
 
 await check("shell renders and first-launch welcome shows", async () => {
-  await page.locator(".huly-workbench").waitFor({ timeout: 30_000 });
-  if ((await page.locator(".huly-app-rail button").count()) < 6) throw new Error("navigation rail is incomplete");
+  await page.locator(".shell-workbench").waitFor({ timeout: 30_000 });
+  if ((await page.locator(".shell-app-rail button").count()) < 6) throw new Error("navigation rail is incomplete");
   const welcome = page.locator(".tour-welcome-dialog");
   await welcome.waitFor({ timeout: 5_000 });
   await welcome.getByRole("button", { name: /Skip for now/i }).click();
@@ -62,7 +62,7 @@ await check("shell renders and first-launch welcome shows", async () => {
 
 await check("welcome stays dismissed on reload", async () => {
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.locator(".huly-workbench").waitFor({ timeout: 30_000 });
+  await page.locator(".shell-workbench").waitFor({ timeout: 30_000 });
   await page.waitForTimeout(300);
   if ((await page.locator(".tour-welcome-dialog[open]").count()) > 0) {
     throw new Error("welcome dialog reappeared after skip");
@@ -70,7 +70,7 @@ await check("welcome stays dismissed on reload", async () => {
 });
 
 await check("settings opens and closes", async () => {
-  await page.locator('.huly-app-rail button[aria-label="Settings"]').click();
+  await page.locator('.shell-app-rail button[aria-label="Settings"]').click();
   await page.locator(".settings").waitFor({ timeout: 8_000 });
   await page.locator(".settings-close").click();
 });
@@ -94,7 +94,7 @@ await check("git opens", async () => {
 });
 
 await check("language switches to French and back", async () => {
-  await page.locator('.huly-app-rail button[aria-label="Settings"]').click();
+  await page.locator('.shell-app-rail button[aria-label="Settings"]').click();
   await page.locator(".settings").waitFor({ timeout: 8_000 });
   await page.locator("#lang button").nth(0).click();
   await page.waitForTimeout(250);

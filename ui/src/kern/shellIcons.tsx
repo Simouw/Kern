@@ -1,6 +1,6 @@
 /**
- * Pro vector icon set for the Huly Workbench shell + official Huly animations
- * (SquareSpinner & huly.io directional CTA arrow).
+ * Pro vector icon set for the Kern Workbench shell + official Kern animations
+ * (SquareSpinner & Kern directional CTA arrow).
  */
 
 type IconDef = {
@@ -9,7 +9,7 @@ type IconDef = {
   stroke?: boolean;
 };
 
-export const HULY_SVG_PATHS: Record<string, IconDef> = {
+export const SHELL_SVG_PATHS: Record<string, IconDef> = {
   inbox: {
     viewBox: "0 0 24 24",
     stroke: true,
@@ -106,11 +106,11 @@ export const HULY_SVG_PATHS: Record<string, IconDef> = {
   },
 };
 
-export function HulyIcon(props: { name: string; size?: number; class?: string }) {
-  const def = () => HULY_SVG_PATHS[props.name] ?? HULY_SVG_PATHS.thread;
+export function ShellIcon(props: { name: string; size?: number; class?: string }) {
+  const def = () => SHELL_SVG_PATHS[props.name] ?? SHELL_SVG_PATHS.thread;
   return (
     <svg
-      class={`huly-svg ${props.class ?? ""}`}
+      class={`shell-svg ${props.class ?? ""}`}
       width={props.size ?? 16}
       height={props.size ?? 16}
       viewBox={def().viewBox}
@@ -125,11 +125,11 @@ export function HulyIcon(props: { name: string; size?: number; class?: string })
   );
 }
 
-/** Authentic Huly 4-point box-shadow SquareSpinner extracted from SquareSpinner.svelte */
-export function HulySquareSpinner(props: { size?: "small" | "medium" }) {
+/** Authentic Kern 4-point box-shadow SquareSpinner for subtle inline progress */
+export function ShellSpinner(props: { size?: "small" | "medium" }) {
   return (
-    <span class={`huly-sq-spinner ${props.size === "small" ? "sm" : "md"}`} aria-hidden="true">
-      <span class="huly-sq-loader" />
+    <span class={`shell-sq-spinner ${props.size === "small" ? "sm" : "md"}`} aria-hidden="true">
+      <span class="shell-sq-loader" />
     </span>
   );
 }

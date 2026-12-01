@@ -1,5 +1,5 @@
 /* ============================================================================
-   Huly-inspired obsidian surface depth, cursor-reactive specular lighting,
+   Kern obsidian surface depth, cursor-reactive specular lighting,
    micro-animations on every control/asset, and Solid Glass hierarchy.
    Respects `[data-motion="reduced"]`, `[data-motion="off"]`, and system prefs.
    ============================================================================ */
@@ -7,15 +7,15 @@
 :root {
   --glass-rim: rgba(255, 255, 255, 0.14);
   --glass-edge: rgba(255, 255, 255, 0.08);
-  --huly-warm-glow: rgba(255, 198, 148, 0.28);
-  --spring-huly: cubic-bezier(0.22, 1, 0.36, 1);
+  --shell-warm-glow: rgba(255, 198, 148, 0.28);
+  --spring-kern: cubic-bezier(0.22, 1, 0.36, 1);
   --spring-snap: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 :root[data-theme="bone"] {
   --glass-rim: rgba(255, 255, 255, 0.72);
   --glass-edge: rgba(20, 18, 14, 0.09);
-  --huly-warm-glow: rgba(228, 104, 59, 0.18);
+  --shell-warm-glow: rgba(228, 104, 59, 0.18);
 }
 
 /* Tooltip warmth: zero delay across neighboring rail/header buttons once active */
@@ -44,11 +44,11 @@
     0 20px 50px rgba(24, 18, 10, 0.14);
 }
 
-/* ----------------------------------------------------- Huly Cursor Spotlight CTA */
+/* ----------------------------------------------------- Kern Cursor Spotlight CTA */
 
 .btn.primary,
 .send-btn,
-.huly-glow {
+.shell-glow {
   position: relative;
   overflow: hidden;
   isolation: isolate;
@@ -56,7 +56,7 @@
 
 .btn.primary::before,
 .send-btn::before,
-.huly-glow::before {
+.shell-glow::before {
   content: "";
   position: absolute;
   inset: -1px;
@@ -69,19 +69,19 @@
   );
   opacity: 0;
   pointer-events: none;
-  transition: opacity 220ms var(--spring-huly);
+  transition: opacity 220ms var(--spring-kern);
   z-index: 0;
 }
 
 .btn.primary:hover::before,
 .send-btn:not(:disabled):hover::before,
-.huly-glow:hover::before {
+.shell-glow:hover::before {
   opacity: 1;
 }
 
 .btn.primary > *,
 .send-btn > *,
-.huly-glow > * {
+.shell-glow > * {
   position: relative;
   z-index: 1;
 }
@@ -101,7 +101,7 @@
 /* Subtle glass rim highlight on secondary controls & cards */
 .btn:not(.ghost):not(.primary) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  transition: background 140ms, border-color 140ms, transform 150ms var(--spring-huly), box-shadow 180ms;
+  transition: background 140ms, border-color 140ms, transform 150ms var(--spring-kern), box-shadow 180ms;
 }
 .btn:not(.ghost):not(.primary):hover {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 6px 18px rgba(0, 0, 0, 0.25);
@@ -166,7 +166,7 @@
   transform: scale(0.92);
 }
 
-/* Special micro-motion per semantic icon (Huly alive asset details) */
+/* Special micro-motion per semantic icon (Kern alive asset details) */
 button:hover .icon[innerHTML*="circle"],
 .rail-btn[aria-label*="Settings"]:hover .icon,
 button[title*="Refresh"]:hover .icon {
@@ -248,10 +248,10 @@ button:hover .icon-nudge-up,
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: huly-text-shimmer 2.1s linear infinite;
+  animation: shell-text-shimmer 2.1s linear infinite;
 }
 
-@keyframes huly-text-shimmer {
+@keyframes shell-text-shimmer {
   from { background-position: 100% 0; }
   to { background-position: -120% 0; }
 }
@@ -294,7 +294,7 @@ button:hover .icon-nudge-up,
   color: var(--text-primary);
 }
 .context-ring-arc {
-  transition: stroke-dashoffset 320ms var(--spring-huly), stroke 200ms;
+  transition: stroke-dashoffset 320ms var(--spring-kern), stroke 200ms;
 }
 .context-ring-pct {
   font-variant-numeric: tabular-nums;
@@ -308,7 +308,7 @@ button:hover .icon-nudge-up,
   padding: 12px;
   border-radius: 13px;
   z-index: 85;
-  animation: fade-up 180ms var(--spring-huly) both;
+  animation: fade-up 180ms var(--spring-kern) both;
 }
 
 .context-pop-head {
@@ -334,7 +334,7 @@ button:hover .icon-nudge-up,
 .context-bar-fill {
   height: 100%;
   border-radius: 999px;
-  transition: width 320ms var(--spring-huly);
+  transition: width 320ms var(--spring-kern);
 }
 .context-bar-fill.ok { background: linear-gradient(90deg, #5496f5, #7bb2ff); }
 .context-bar-fill.warn { background: linear-gradient(90deg, #dca02c, #f4be54); }
@@ -415,7 +415,7 @@ button:hover .icon-nudge-up,
   flex-direction: column;
   border-radius: var(--radius-xl);
   overflow: hidden;
-  animation: spotlight-in 240ms var(--spring-huly) both;
+  animation: spotlight-in 240ms var(--spring-kern) both;
 }
 
 .file-peek-head {
@@ -522,7 +522,7 @@ button:hover .icon-nudge-up,
   flex-direction: column;
   border-radius: var(--radius-xl);
   overflow: hidden;
-  animation: drop-in 260ms var(--spring-huly) both;
+  animation: drop-in 260ms var(--spring-kern) both;
 }
 
 .stickies-head {
@@ -636,7 +636,7 @@ button:hover .icon-nudge-up,
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-left: 3px solid var(--sticky-accent, #dca02c);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  transition: transform 160ms var(--spring-huly), border-color 160ms, background 160ms;
+  transition: transform 160ms var(--spring-kern), border-color 160ms, background 160ms;
 }
 .sticky-card:hover {
   transform: translateY(-1px);
@@ -735,7 +735,7 @@ button:hover .icon-nudge-up,
 }
 
 /* ============================================================================
-   Intentional Huly + Solid Glass Micro-Motion, Sliding Indicators,
+   Intentional KernSolid Glass Micro-Motion, Sliding Indicators,
    Unified Open/Close Presence Transitions, Accordions & Tactile Controls.
    Strictly honors `[data-motion="reduced"]`, `[data-motion="off"]`, and
    system `prefers-reduced-motion: reduce`.
@@ -745,15 +745,15 @@ button:hover .icon-nudge-up,
 
 .segmented,
 .notif-filters,
-.huly-dock-inbox-filters,
-.onlook-vp-group {
+.shell-dock-inbox-filters,
+.preview-vp-group {
   position: relative;
 }
 
 .segmented > button,
 .notif-filters > .notif-filter,
-.huly-dock-inbox-filters > .huly-dock-filter,
-.onlook-vp-group > .onlook-vp-btn {
+.shell-dock-inbox-filters > .shell-dock-filter,
+.preview-vp-group > .preview-vp-btn {
   position: relative;
   z-index: 1;
   white-space: nowrap;
@@ -762,8 +762,8 @@ button:hover .icon-nudge-up,
 }
 .segmented > button:active,
 .notif-filters > .notif-filter:active,
-.huly-dock-inbox-filters > .huly-dock-filter:active,
-.onlook-vp-group > .onlook-vp-btn:active {
+.shell-dock-inbox-filters > .shell-dock-filter:active,
+.preview-vp-group > .preview-vp-btn:active {
   transform: scale(0.95);
 }
 
@@ -790,8 +790,8 @@ button:hover .icon-nudge-up,
 .notif-filters .seg-glide {
   border-radius: 999px;
 }
-.huly-dock-inbox-filters .seg-glide,
-.onlook-vp-group .seg-glide {
+.shell-dock-inbox-filters .seg-glide,
+.preview-vp-group .seg-glide {
   border-radius: 6px;
 }
 
@@ -805,8 +805,8 @@ button:hover .icon-nudge-up,
 
 .segmented[data-gliding="true"] > button.active,
 .notif-filters[data-gliding="true"] > .notif-filter.active,
-.huly-dock-inbox-filters[data-gliding="true"] > .huly-dock-filter.active,
-.onlook-vp-group[data-gliding="true"] > .onlook-vp-btn.active {
+.shell-dock-inbox-filters[data-gliding="true"] > .shell-dock-filter.active,
+.preview-vp-group[data-gliding="true"] > .preview-vp-btn.active {
   background: transparent !important;
   box-shadow: none !important;
   color: var(--text-primary);
@@ -1016,7 +1016,7 @@ details[open] > *:not(summary) {
 }
 
 .menu-popover,
-.huly-inbox-pop,
+.shell-inbox-pop,
 .floating {
   animation: none !important;
   opacity: 1;
@@ -1035,13 +1035,13 @@ details[open] > *:not(summary) {
   transform-origin: bottom left;
 }
 .menu-popover[data-state="entering"],
-.huly-inbox-pop[data-state="entering"],
+.shell-inbox-pop[data-state="entering"],
 .floating[data-state="entering"] {
   opacity: 0;
   transform: translateY(-7px) scale(0.96);
 }
 .menu-popover[data-state="exiting"],
-.huly-inbox-pop[data-state="exiting"],
+.shell-inbox-pop[data-state="exiting"],
 .floating[data-state="exiting"] {
   opacity: 0;
   transform: translateY(-5px) scale(0.965);
@@ -1092,11 +1092,11 @@ details[open] > *:not(summary) {
 }
 
 .toast[data-state="exiting"] {
-  animation: huly-toast-out 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+  animation: shell-toast-out 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
   pointer-events: none;
 }
 
-@keyframes huly-toast-out {
+@keyframes shell-toast-out {
   from {
     opacity: 1;
     transform: translateX(-50%) translateY(0) scale(1);
@@ -1107,10 +1107,10 @@ details[open] > *:not(summary) {
   }
 }
 
-.onlook-split.resizing .onlook-preview-pane {
+.preview-split.resizing .preview-preview-pane {
   transition: none !important;
 }
-.onlook-preview-pane {
+.preview-preview-pane {
   transition: width 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -1121,8 +1121,8 @@ details[open] > *:not(summary) {
   scroll-behavior: auto !important;
 }
 
-:root[data-motion="reduced"] .huly-dock-slot,
-:root[data-motion="reduced"] .huly-navigator,
+:root[data-motion="reduced"] .shell-dock-slot,
+:root[data-motion="reduced"] .shell-navigator,
 :root[data-motion="reduced"] .spotlight,
 :root[data-motion="reduced"] .file-peek,
 :root[data-motion="reduced"] .dialog,
@@ -1142,7 +1142,7 @@ details[open] > *:not(summary) {
 
 :root[data-motion="off"] .bell-wave-anchor.attention::after,
 :root[data-motion="off"] .rail-logo-wrap.working::after,
-:root[data-motion="off"] .huly-sq-loader {
+:root[data-motion="off"] .shell-sq-loader {
   animation: none !important;
   display: none;
 }
@@ -1150,11 +1150,11 @@ details[open] > *:not(summary) {
 :root[data-motion="off"] .btn,
 :root[data-motion="off"] .kbd,
 :root[data-motion="off"] .rail-btn .icon,
-:root[data-motion="off"] .huly-app-item,
-:root[data-motion="off"] .huly-nav-row,
-:root[data-motion="off"] .huly-dock-slot,
-:root[data-motion="off"] .huly-navigator,
-:root[data-motion="off"] .huly-dock-pane,
+:root[data-motion="off"] .shell-app-item,
+:root[data-motion="off"] .shell-nav-row,
+:root[data-motion="off"] .shell-dock-slot,
+:root[data-motion="off"] .shell-navigator,
+:root[data-motion="off"] .shell-dock-pane,
 :root[data-motion="off"] .seg-glide,
 :root[data-motion="off"] .rc-collapse,
 :root[data-motion="off"] .rc-switch,
@@ -1180,15 +1180,15 @@ details[open] > *:not(summary) {
   .bell-wave-anchor.attention::after,
   .rail-logo-wrap.working::after,
   .turn-status-shimmer,
-  .huly-dock-pane,
-  .huly-sq-loader {
+  .shell-dock-pane,
+  .shell-sq-loader {
     animation: none !important;
   }
 }
 
 /* ============================================================================
    Popup & Overlay Hardening (Obsidian Solid Surfaces — Zero Washout Bleed)
-   & Huly/Plane Compact Notification Inbox + Onlook Split Workspace
+   & Kern Compact Notification Inbox + Kern Split Workspace
    ============================================================================ */
 
 .notification-stack,
@@ -1248,15 +1248,15 @@ details[open] > *:not(summary) {
   border: 1px solid var(--border-faint);
 }
 
-/* Compact Huly/Plane Inbox Popover replacing stacked gray cards */
-.huly-inbox-pop {
+/* Compact Kern Inbox Popover replacing stacked gray cards */
+.shell-inbox-pop {
   width: min(376px, calc(100vw - 24px));
   padding: 0;
   border-radius: 14px;
   overflow: hidden;
 }
 
-.huly-inbox-pop .notification-stack-head {
+.shell-inbox-pop .notification-stack-head {
   min-block-size: 40px;
   padding: 4px 10px 4px 13px;
   border-bottom: 1px solid var(--border-faint);
@@ -1363,7 +1363,7 @@ details[open] > *:not(summary) {
   opacity: 1;
 }
 
-.huly-inbox-pop .notification-view-all {
+.shell-inbox-pop .notification-view-all {
   width: 100%;
   min-block-size: 36px;
   border-radius: 0;
@@ -1374,7 +1374,7 @@ details[open] > *:not(summary) {
   justify-content: center;
   margin-top: 0;
 }
-.huly-inbox-pop .notification-view-all:hover {
+.shell-inbox-pop .notification-view-all:hover {
   background: var(--bg-hover);
 }
 
@@ -1389,9 +1389,9 @@ details[open] > *:not(summary) {
   background: var(--bg-hover);
 }
 
-/* ----------------------------------------------------- Onlook Split-View Workspace */
+/* ----------------------------------------------------- Kern Split-View Workspace */
 
-.onlook-split {
+.preview-split {
   display: flex;
   flex: 1;
   min-height: 0;
@@ -1401,7 +1401,7 @@ details[open] > *:not(summary) {
   background: var(--bg-canvas);
 }
 
-.onlook-preview-pane {
+.preview-preview-pane {
   display: flex;
   flex-direction: column;
   min-width: 340px;
@@ -1410,7 +1410,7 @@ details[open] > *:not(summary) {
   background: var(--bg-sidebar);
 }
 
-.onlook-preview-pane .studio {
+.preview-preview-pane .studio {
   width: 100%;
   height: 100%;
   border-left: 0;
@@ -1419,7 +1419,7 @@ details[open] > *:not(summary) {
   flex-direction: column;
 }
 
-.onlook-preview-pane .studio-head {
+.preview-preview-pane .studio-head {
   padding: 8px 12px;
   min-height: 46px;
   border-bottom: 1px solid var(--border-faint);
@@ -1440,17 +1440,17 @@ details[open] > *:not(summary) {
   border: 1px solid color-mix(in srgb, var(--state-success) 38%, transparent);
 }
 
-.onlook-select-btn {
+.preview-select-btn {
   border-color: var(--border-soft);
   min-block-size: 26px;
 }
-.onlook-select-btn.active {
+.preview-select-btn.active {
   background: var(--ember-soft);
   border-color: var(--ember-border);
   color: var(--ember);
 }
 
-.onlook-vp-group {
+.preview-vp-group {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1460,7 +1460,7 @@ details[open] > *:not(summary) {
   border: 1px solid var(--border-faint);
 }
 
-.onlook-vp-btn {
+.preview-vp-btn {
   min-block-size: 24px;
   min-inline-size: 28px;
   padding: 0 7px;
@@ -1470,14 +1470,14 @@ details[open] > *:not(summary) {
   color: var(--text-tertiary);
   transition: background 120ms, color 120ms;
 }
-.onlook-vp-btn:hover { color: var(--text-primary); }
-.onlook-vp-btn.active {
+.preview-vp-btn:hover { color: var(--text-primary); }
+.preview-vp-btn.active {
   background: var(--bg-elevated);
   color: var(--text-primary);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
-.onlook-canvas-stage {
+.preview-canvas-stage {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1490,7 +1490,7 @@ details[open] > *:not(summary) {
   overflow: auto;
 }
 
-.onlook-canvas-stage .studio-frame {
+.preview-canvas-stage .studio-frame {
   margin: 0;
   height: 100%;
   flex: 0 0 auto;
@@ -1498,16 +1498,16 @@ details[open] > *:not(summary) {
   border-radius: 10px;
   border: 1px solid var(--border-soft);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
-  transition: width 220ms var(--spring-huly);
+  transition: width 220ms var(--spring-kern);
 }
-.onlook-canvas-stage.vp-tablet .studio-frame {
+.preview-canvas-stage.vp-tablet .studio-frame {
   width: min(768px, 100%);
 }
-.onlook-canvas-stage.vp-mobile .studio-frame {
+.preview-canvas-stage.vp-mobile .studio-frame {
   width: min(390px, 100%);
 }
 
-.onlook-resizer {
+.preview-resizer {
   width: 5px;
   flex: 0 0 5px;
   cursor: col-resize;
@@ -1515,12 +1515,12 @@ details[open] > *:not(summary) {
   border-left: 1px solid var(--border-faint);
   transition: background 120ms, border-color 120ms;
 }
-.onlook-resizer:hover {
+.preview-resizer:hover {
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   border-left-color: var(--accent);
 }
 
-.onlook-chat-pane {
+.preview-chat-pane {
   flex: 1;
   min-width: 340px;
   min-height: 0;
@@ -1531,7 +1531,7 @@ details[open] > *:not(summary) {
   background: var(--bg-canvas);
 }
 
-.onlook-chat-pane .composer {
+.preview-chat-pane .composer {
   width: calc(100% - 20px);
 }
 

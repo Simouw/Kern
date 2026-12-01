@@ -4248,7 +4248,7 @@ a {
   display: none;
 }
 
-.huly-marker-count {
+.shell-marker-count {
   position: absolute;
   top: 3px;
   right: 3px;
@@ -4262,7 +4262,7 @@ a {
   font-weight: 700;
   line-height: 15px;
   text-align: center;
-  box-shadow: 0 0 0 2px var(--huly-nav, var(--bg-canvas));
+  box-shadow: 0 0 0 2px var(--shell-nav, var(--bg-canvas));
 }
 
 @media (max-width: 819px) {

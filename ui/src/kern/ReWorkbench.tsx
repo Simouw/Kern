@@ -10,7 +10,7 @@ import {
   type ReUnknown,
 } from "../api";
 import { notify } from "../toast";
-import { HulyIcon } from "./hulyIcons";
+import { ShellIcon } from "./shellIcons";
 import {
   activeProject,
   closeRe,
@@ -377,7 +377,7 @@ export default function ReWorkbench() {
       <header class="re-header">
         <div class="re-header-left">
           <h1 class="re-title">
-            <HulyIcon name="re" size={16} />
+            <ShellIcon name="re" size={16} />
             <span>{t("kern.reTitle")}</span>
           </h1>
           <div class="re-mode-switch" role="group" aria-label={t("kern.reMode")}>
@@ -446,7 +446,7 @@ export default function ReWorkbench() {
 
         <div class="re-header-right">
           <button type="button" class="icon-btn" onClick={closeRe} aria-label={t("kern.closeRe")}>
-            <HulyIcon name="close" size={16} />
+            <ShellIcon name="close" size={16} />
           </button>
         </div>
       </header>

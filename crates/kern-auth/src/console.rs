@@ -123,7 +123,7 @@ impl ConsoleClient {
     }
 
     fn user_agent() -> String {
-        format!("Kern/{} (OpenCode-compatible)", env!("CARGO_PKG_VERSION"))
+        format!("Kern/{}", env!("CARGO_PKG_VERSION"))
     }
 
     fn headers(&self, access: Option<&str>, org: Option<&str>) -> reqwest::header::HeaderMap {

@@ -22,7 +22,7 @@ import {
 } from "./Overlays";
 import { TourOverlay, WelcomeModal } from "./tour/TourOverlay";
 import Sidebar from "./Sidebar";
-import HulyShell from "./HulyShell";
+import KernShell from "./KernShell";
 import Spotlight from "./Spotlight";
 import { initGlobalMotionEffects } from "./effects";
 import { initThemeSync } from "./themePrefs";
@@ -226,7 +226,7 @@ export default function KernApp() {
             </div>
           }
         >
-          <HulyShell />
+          <KernShell />
         </Show>
 
         <Spotlight />

@@ -1171,7 +1171,7 @@ export default function Settings(props: Props) {
                               </button>
                               <button
                                 type="button"
-                                class="btn primary small huly-glow"
+                                class="btn primary small shell-glow"
                                 disabled={savingSpace()}
                                 onClick={() => void saveEdit()}
                               >
@@ -1203,7 +1203,7 @@ export default function Settings(props: Props) {
                 </div>
                 <button
                   type="button"
-                  class="btn primary small huly-glow"
+                  class="btn primary small shell-glow"
                   onClick={() => void startTour("core")}
                 >
                   <Icon name="play" size={12} /> {props.t("settings.replayGuidedTour")}

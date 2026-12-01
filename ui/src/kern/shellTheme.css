@@ -1,27 +1,27 @@
 /* ============================================================================
-   HULY WORKBENCH + HULY.IO DESIGN SYSTEM (Main Kern Desktop Experience)
+   Kern WORKBENCH + Kern DESIGN SYSTEM (Main Kern Desktop Experience)
    Grounded in hcengineering/platform (_colors.scss, panel.scss, button.scss)
-   & huly.io while strictly honoring user-chosen Kern Theme (Obsidian / Bone)
+   & Kern while strictly honoring user-chosen Kern Theme (Obsidian / Bone)
    and dynamic Accent Color (`var(--accent)` / `var(--on-accent)`).
    ============================================================================ */
 
-:root[data-shell="huly"] {
-  --huly-back: #0E0F10;
-  --huly-bg: #161719;
-  --huly-nav: #0E0F10;
-  --huly-comp-header: #1E2024;
-  --huly-divider: rgba(255, 255, 255, 0.08);
-  --huly-nav-divider: #22242A;
-  --huly-popup: #1F2328;
-  --huly-hover: #2A2E34;
-  --huly-selected: rgba(255, 255, 255, 0.08);
-  --huly-primary-btn: var(--accent);
-  --huly-primary-btn-hover: color-mix(in srgb, var(--accent) 88%, #fff);
-  --huly-notify: var(--accent);
-  --huly-won: #34DB80;
-  --huly-busy: #FCC500;
-  --huly-error: #EB5757;
-  --huly-link: var(--accent);
+:root[data-shell="kern"] {
+  --shell-back: #0E0F10;
+  --shell-bg: #161719;
+  --shell-nav: #0E0F10;
+  --shell-comp-header: #1E2024;
+  --shell-divider: rgba(255, 255, 255, 0.08);
+  --shell-nav-divider: #22242A;
+  --shell-popup: #1F2328;
+  --shell-hover: #2A2E34;
+  --shell-selected: rgba(255, 255, 255, 0.08);
+  --shell-primary-btn: var(--accent);
+  --shell-primary-btn-hover: color-mix(in srgb, var(--accent) 88%, #fff);
+  --shell-notify: var(--accent);
+  --shell-won: #34DB80;
+  --shell-busy: #FCC500;
+  --shell-error: #EB5757;
+  --shell-link: var(--accent);
 
   --bg-canvas: #161719;
   --bg-sidebar: #0E0F10;
@@ -32,16 +32,16 @@
   --border-soft: rgba(255, 255, 255, 0.13);
 }
 
-:root[data-shell="huly"][data-theme="bone"] {
-  --huly-back: #EDE7DB;
-  --huly-bg: #FBF8F1;
-  --huly-nav: #F3EEE4;
-  --huly-comp-header: #EFE9DD;
-  --huly-divider: rgba(24, 22, 17, 0.10);
-  --huly-nav-divider: rgba(24, 22, 17, 0.12);
-  --huly-popup: #FFFFFF;
-  --huly-hover: rgba(24, 22, 17, 0.06);
-  --huly-selected: rgba(24, 22, 17, 0.08);
+:root[data-shell="kern"][data-theme="bone"] {
+  --shell-back: #EDE7DB;
+  --shell-bg: #FBF8F1;
+  --shell-nav: #F3EEE4;
+  --shell-comp-header: #EFE9DD;
+  --shell-divider: rgba(24, 22, 17, 0.10);
+  --shell-nav-divider: rgba(24, 22, 17, 0.12);
+  --shell-popup: #FFFFFF;
+  --shell-hover: rgba(24, 22, 17, 0.06);
+  --shell-selected: rgba(24, 22, 17, 0.08);
 
   --bg-canvas: #FBF8F1;
   --bg-sidebar: #F3EEE4;
@@ -53,22 +53,22 @@
 }
 
 /* Composer & Primary Buttons — dynamically track Accent Color */
-:root[data-shell="huly"] .composer {
+:root[data-shell="kern"] .composer {
   background: #1B1D21 !important;
   border: 1px solid rgba(255, 255, 255, 0.11) !important;
   border-radius: 12px !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
-  transition: border-color 180ms var(--spring-huly, cubic-bezier(0.22, 1, 0.36, 1)), box-shadow 220ms var(--spring-huly, ease);
+  transition: border-color 180ms var(--spring-kern, cubic-bezier(0.22, 1, 0.36, 1)), box-shadow 220ms var(--spring-kern, ease);
 }
 
-:root[data-shell="huly"][data-theme="bone"] .composer {
+:root[data-shell="kern"][data-theme="bone"] .composer {
   background: #FFFFFF !important;
   border-color: rgba(24, 22, 17, 0.14) !important;
   box-shadow: 0 10px 28px rgba(24, 18, 10, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
 }
 
-:root[data-shell="huly"] .composer.focus,
-:root[data-shell="huly"] .composer:focus-within {
+:root[data-shell="kern"] .composer.focus,
+:root[data-shell="kern"] .composer:focus-within {
   border-color: color-mix(in srgb, var(--accent) 68%, rgba(255, 255, 255, 0.22)) !important;
   box-shadow:
     0 14px 36px rgba(0, 0, 0, 0.46),
@@ -76,8 +76,8 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.09) !important;
 }
 
-:root[data-shell="huly"] .btn.primary,
-:root[data-shell="huly"] .send-btn {
+:root[data-shell="kern"] .btn.primary,
+:root[data-shell="kern"] .send-btn {
   background: var(--accent) !important;
   color: var(--on-accent) !important;
   border-color: color-mix(in srgb, var(--accent) 76%, rgba(255, 255, 255, 0.18)) !important;
@@ -86,8 +86,8 @@
     0 2px 10px color-mix(in srgb, var(--accent) 26%, transparent) !important;
 }
 
-:root[data-shell="huly"] .btn.primary:not(:disabled):hover,
-:root[data-shell="huly"] .send-btn:not(:disabled):hover {
+:root[data-shell="kern"] .btn.primary:not(:disabled):hover,
+:root[data-shell="kern"] .send-btn:not(:disabled):hover {
   background: color-mix(in srgb, var(--accent) 88%, #fff) !important;
   border-color: color-mix(in srgb, var(--accent) 62%, #fff) !important;
   box-shadow:
@@ -95,8 +95,8 @@
     0 6px 22px color-mix(in srgb, var(--accent) 38%, transparent) !important;
 }
 
-:root[data-shell="huly"] .btn.primary:disabled,
-:root[data-shell="huly"] .send-btn:disabled {
+:root[data-shell="kern"] .btn.primary:disabled,
+:root[data-shell="kern"] .send-btn:disabled {
   background: color-mix(in srgb, var(--accent) 20%, rgba(255, 255, 255, 0.05)) !important;
   color: rgba(243, 239, 230, 0.45) !important;
   border-color: color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.08)) !important;
@@ -105,15 +105,15 @@
   cursor: not-allowed !important;
 }
 
-:root[data-shell="huly"][data-theme="bone"] .btn.primary:disabled,
-:root[data-shell="huly"][data-theme="bone"] .send-btn:disabled {
+:root[data-shell="kern"][data-theme="bone"] .btn.primary:disabled,
+:root[data-shell="kern"][data-theme="bone"] .send-btn:disabled {
   background: color-mix(in srgb, var(--accent) 16%, rgba(24, 22, 17, 0.06)) !important;
   color: rgba(24, 22, 17, 0.45) !important;
   border-color: color-mix(in srgb, var(--accent) 18%, rgba(24, 22, 17, 0.1)) !important;
 }
 
-/* Official huly.io Hero CTA Glow Button — dynamically harmonized with Accent */
-.huly-site-cta {
+/* Official Kern Hero CTA Glow Button — dynamically harmonized with Accent */
+.shell-site-cta {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -139,7 +139,7 @@
     box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
     background 150ms;
 }
-.huly-site-cta::before {
+.shell-site-cta::before {
   content: "";
   position: absolute;
   inset: -1px;
@@ -155,11 +155,11 @@
   z-index: 0;
   transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.huly-site-cta > * {
+.shell-site-cta > * {
   position: relative;
   z-index: 1;
 }
-.huly-site-cta:hover {
+.shell-site-cta:hover {
   background: color-mix(in srgb, var(--accent) 88%, #fff);
   transform: translateY(-1px);
   box-shadow:
@@ -167,37 +167,37 @@
     0 0 28px color-mix(in srgb, var(--accent) 52%, transparent),
     0 4px 14px color-mix(in srgb, var(--accent) 36%, transparent);
 }
-.huly-site-cta:hover::before {
+.shell-site-cta:hover::before {
   opacity: 0.72;
 }
-.huly-site-cta:active {
+.shell-site-cta:active {
   transform: scale(0.955);
 }
-.huly-site-cta svg {
+.shell-site-cta svg {
   color: currentColor;
   transition: transform 190ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.huly-site-cta:hover svg:last-child {
+.shell-site-cta:hover svg:last-child {
   transform: translateX(2.5px);
 }
 
-/* Official Huly SquareSpinner from SquareSpinner.svelte — colored via Accent */
-.huly-sq-spinner {
+/* Official Kern SquareSpinner from SquareSpinner.svelte — colored via Accent */
+.shell-sq-spinner {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   position: relative;
 }
-.huly-sq-spinner.sm { width: 16px; height: 16px; }
-.huly-sq-spinner.md { width: 22px; height: 22px; }
-.huly-sq-loader {
+.shell-sq-spinner.sm { width: 16px; height: 16px; }
+.shell-sq-spinner.md { width: 22px; height: 22px; }
+.shell-sq-loader {
   width: 4px;
   height: 4px;
   border-radius: 1px;
   color: var(--accent);
-  animation: hulySquareSpin 2.2s infinite ease-in-out;
+  animation: kernSquareSpin 2.2s infinite ease-in-out;
 }
-@keyframes hulySquareSpin {
+@keyframes kernSquareSpin {
   0%, 100% {
     box-shadow:
       -4px -4px 0 0 currentColor,
@@ -229,14 +229,14 @@
 }
 
 /* ============================================================================
-   Huly Workbench Architecture (Left AppPanel + Navigator + Main Panel + Widgets)
+   Kern Workbench Architecture (Left AppPanel + Navigator + Main Panel + Widgets)
    ============================================================================ */
 
-.huly-workbench {
+.shell-workbench {
   display: flex;
   width: 100%;
   height: 100%;
-  background: var(--huly-back);
+  background: var(--shell-back);
   color: var(--text-primary);
   overflow: hidden;
   padding: 6px 6px 6px 0;
@@ -244,19 +244,19 @@
 }
 
 /* Column 1: App Rail (56px) */
-.huly-app-rail {
+.shell-app-rail {
   width: 56px;
   flex: 0 0 56px;
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 6px 0 8px;
-  background: var(--huly-nav);
-  border-right: 1px solid var(--huly-divider);
+  background: var(--shell-nav);
+  border-right: 1px solid var(--shell-divider);
   gap: 4px;
 }
 
-.huly-rail-group {
+.shell-rail-group {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -264,7 +264,7 @@
   width: 100%;
 }
 
-.huly-ws-badge {
+.shell-ws-badge {
   position: relative;
   width: 34px;
   height: 34px;
@@ -286,17 +286,17 @@
   cursor: pointer;
   transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 180ms ease;
 }
-.huly-ws-badge:hover {
+.shell-ws-badge:hover {
   transform: scale(1.06);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.5),
     0 5px 16px color-mix(in srgb, var(--accent) 42%, transparent);
 }
-.huly-ws-badge:active {
+.shell-ws-badge:active {
   transform: scale(0.93);
 }
 
-.huly-app-item {
+.shell-app-item {
   position: relative;
   width: 38px;
   height: 36px;
@@ -313,7 +313,7 @@
     border-color 140ms,
     transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.huly-app-item::after {
+.shell-app-item::after {
   content: "";
   position: absolute;
   left: -5px;
@@ -326,29 +326,29 @@
   opacity: 0;
   transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 140ms;
 }
-.huly-app-item svg {
+.shell-app-item svg {
   transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.huly-app-item:hover {
-  background: var(--huly-hover);
+.shell-app-item:hover {
+  background: var(--shell-hover);
   color: var(--text-primary);
 }
-.huly-app-item:hover svg {
+.shell-app-item:hover svg {
   transform: scale(1.1);
 }
-.huly-app-item:active {
+.shell-app-item:active {
   transform: scale(0.91);
 }
-.huly-app-item.selected {
-  background: color-mix(in srgb, var(--accent) 14%, var(--huly-selected));
+.shell-app-item.selected {
+  background: color-mix(in srgb, var(--accent) 14%, var(--shell-selected));
   border-color: color-mix(in srgb, var(--accent) 32%, transparent);
   color: var(--text-primary);
 }
-.huly-app-item.selected::after {
+.shell-app-item.selected::after {
   transform: translateY(-50%) scaleY(1);
   opacity: 1;
 }
-.huly-marker-count {
+.shell-marker-count {
   position: absolute;
   top: 3px;
   right: 3px;
@@ -362,24 +362,24 @@
   font-weight: 700;
   line-height: 15px;
   text-align: center;
-  box-shadow: 0 0 0 2px var(--huly-nav, var(--bg-canvas));
+  box-shadow: 0 0 0 2px var(--shell-nav, var(--bg-canvas));
 }
 
-.huly-rail-sep {
+.shell-rail-sep {
   width: 24px;
   height: 1px;
-  background: var(--huly-divider);
+  background: var(--shell-divider);
   margin: 4px 0;
 }
 
-/* Column 2: Huly Navigator (Collapsible Spaces + Threads) */
-.huly-navigator {
+/* Column 2: Kern Navigator (Collapsible Spaces + Threads) */
+.shell-navigator {
   width: 258px;
   flex: 0 0 258px;
   display: flex;
   flex-direction: column;
   background: #111215;
-  border: 1px solid var(--huly-nav-divider);
+  border: 1px solid var(--shell-nav-divider);
   border-radius: 10px;
   overflow: hidden;
   opacity: 1;
@@ -391,10 +391,10 @@
     transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 180ms ease;
 }
-:root[data-shell="huly"][data-theme="bone"] .huly-navigator {
+:root[data-shell="kern"][data-theme="bone"] .shell-navigator {
   background: #F6F1E7;
 }
-.huly-navigator.collapsed {
+.shell-navigator.collapsed {
   width: 0;
   flex-basis: 0;
   opacity: 0;
@@ -403,20 +403,20 @@
   margin-left: -6px;
 }
 
-.huly-nav-head {
+.shell-nav-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 13px 12px 10px 14px;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
-.huly-nav-title {
+.shell-nav-title {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-.huly-nav-title b {
+.shell-nav-title b {
   font-size: 15px;
   font-weight: 700;
   color: var(--text-primary);
@@ -425,7 +425,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.huly-nav-title span {
+.shell-nav-title span {
   font-size: 10.5px;
   color: var(--text-tertiary);
   white-space: nowrap;
@@ -433,14 +433,14 @@
   text-overflow: ellipsis;
 }
 
-.huly-nav-actions {
+.shell-nav-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 9px 10px;
 }
 
-.huly-nav-search {
+.shell-nav-search {
   flex: 1;
   display: flex;
   align-items: center;
@@ -449,30 +449,30 @@
   padding: 0 9px;
   border-radius: 7px;
   background: #1A1C21;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   color: var(--text-tertiary);
   font-size: 11.5px;
   cursor: pointer;
   transition: border-color 150ms, color 150ms, background 150ms, transform 130ms;
 }
-:root[data-shell="huly"][data-theme="bone"] .huly-nav-search {
+:root[data-shell="kern"][data-theme="bone"] .shell-nav-search {
   background: rgba(255, 255, 255, 0.72);
 }
-.huly-nav-search:hover {
+.shell-nav-search:hover {
   border-color: var(--border-soft);
   color: var(--text-primary);
 }
-.huly-nav-search:active {
+.shell-nav-search:active {
   transform: scale(0.985);
 }
 
-.huly-nav-scroll {
+.shell-nav-scroll {
   flex: 1;
   overflow-y: auto;
   padding: 4px 8px 10px;
 }
 
-.huly-nav-section {
+.shell-nav-section {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -483,29 +483,29 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
-.huly-nav-section-btn {
+.shell-nav-section-btn {
   width: 100%;
   border-radius: 6px;
   cursor: pointer;
   transition: color 130ms, background 130ms;
 }
-.huly-nav-section-btn:hover {
+.shell-nav-section-btn:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
 }
-.huly-nav-section-label {
+.shell-nav-section-label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
-.huly-nav-section-label svg {
+.shell-nav-section-label svg {
   transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.huly-nav-section-btn[aria-expanded="true"] .huly-nav-section-label svg {
+.shell-nav-section-btn[aria-expanded="true"] .shell-nav-section-label svg {
   transform: rotate(90deg);
 }
 
-.huly-nav-row {
+.shell-nav-row {
   position: relative;
   display: flex;
   align-items: center;
@@ -522,26 +522,26 @@
     color 130ms,
     transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.huly-nav-row:hover {
+.shell-nav-row:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
-.huly-nav-row:active {
+.shell-nav-row:active {
   transform: scale(0.982);
 }
-.huly-nav-row.active {
-  background: var(--huly-selected);
+.shell-nav-row.active {
+  background: var(--shell-selected);
   color: var(--text-primary);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
-.huly-nav-row-title {
+.shell-nav-row-title {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.huly-nav-badge {
+.shell-nav-badge {
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 999px;
@@ -550,9 +550,9 @@
   font-weight: 600;
 }
 
-.huly-nav-foot {
+.shell-nav-foot {
   padding: 8px 10px;
-  border-top: 1px solid var(--huly-divider);
+  border-top: 1px solid var(--shell-divider);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -561,19 +561,19 @@
 }
 
 /* Column 3: Main Workbench Panel */
-.huly-main-panel {
+.shell-main-panel {
   flex: 1;
   min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--huly-bg);
-  border: 1px solid var(--huly-divider);
+  background: var(--shell-bg);
+  border: 1px solid var(--shell-divider);
   border-radius: 10px;
   overflow: hidden;
 }
 
-.huly-workbench-bar {
+.shell-workbench-bar {
   flex: 0 0 44px;
   min-height: 44px;
   display: flex;
@@ -582,27 +582,27 @@
   height: 44px;
   padding: 0 12px;
   background: #1A1C21;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
-:root[data-shell="huly"][data-theme="bone"] .huly-workbench-bar {
+:root[data-shell="kern"][data-theme="bone"] .shell-workbench-bar {
   background: #F3EEE4;
 }
 
-.huly-breadcrumbs {
+.shell-breadcrumbs {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   font-size: 12.5px;
 }
-.huly-breadcrumbs .space-tag {
+.shell-breadcrumbs .space-tag {
   color: var(--text-tertiary);
   font-weight: 500;
 }
-.huly-breadcrumbs .sep {
+.shell-breadcrumbs .sep {
   color: var(--text-quaternary);
 }
-.huly-breadcrumbs .thread-tag {
+.shell-breadcrumbs .thread-tag {
   color: var(--text-primary);
   font-weight: 600;
   white-space: nowrap;
@@ -610,9 +610,9 @@
   text-overflow: ellipsis;
 }
 
-.huly-bar-spacer { flex: 1; }
+.shell-bar-spacer { flex: 1; }
 
-.huly-shell-switch-pill {
+.shell-shell-switch-pill {
   position: relative;
   overflow: hidden;
   display: inline-flex;
@@ -634,22 +634,22 @@
     transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1),
     box-shadow 180ms;
 }
-.huly-shell-switch-pill:hover {
+.shell-shell-switch-pill:hover {
   background: var(--bg-active);
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border-soft));
   color: var(--text-primary);
 }
-.huly-shell-switch-pill:active {
+.shell-shell-switch-pill:active {
   transform: scale(0.95);
 }
-.huly-shell-switch-pill.active {
+.shell-shell-switch-pill.active {
   background: color-mix(in srgb, var(--accent) 18%, var(--bg-surface));
   border-color: color-mix(in srgb, var(--accent) 62%, transparent);
   color: var(--accent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
-.huly-main-body {
+.shell-main-body {
   position: relative;
   flex: 1;
   min-height: 0;
@@ -659,7 +659,7 @@
   background: var(--bg-canvas);
 }
 
-.huly-view-stage {
+.shell-view-stage {
   position: relative;
   flex: 1;
   min-height: 0;
@@ -667,10 +667,10 @@
   flex-direction: column;
   overflow: hidden;
   background: var(--bg-canvas);
-  animation: huly-view-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: shell-view-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes huly-view-enter {
+@keyframes shell-view-enter {
   from {
     opacity: 0;
     transform: translateY(4px) scale(0.994);
@@ -681,9 +681,9 @@
   }
 }
 
-.huly-view-stage > .settings-full,
-.huly-view-stage > .git-full,
-.huly-view-stage > .re-full {
+.shell-view-stage > .settings-full,
+.shell-view-stage > .git-full,
+.shell-view-stage > .re-full {
   position: absolute;
   inset: 0;
   z-index: 6;
@@ -692,23 +692,23 @@
   backdrop-filter: none !important;
 }
 
-.huly-view-stage > .settings-full .settings {
+.shell-view-stage > .settings-full .settings {
   padding-top: 0 !important;
 }
 
-.huly-view-stage > .settings-full .settings-head {
+.shell-view-stage > .settings-full .settings-head {
   display: none;
 }
 
-.huly-view-stage > .settings-full .settings-sidebar {
+.shell-view-stage > .settings-full .settings-sidebar {
   padding: 16px 12px 24px;
 }
 
-.huly-view-stage > .settings-full .settings-content {
+.shell-view-stage > .settings-full .settings-content {
   padding: 24px 32px 80px;
 }
 
-.huly-view-stage > .settings-full .settings-close {
+.shell-view-stage > .settings-full .settings-close {
   position: absolute;
   top: 20px;
   right: 24px;
@@ -721,19 +721,19 @@
   background: var(--bg-canvas) !important;
 }
 
-.huly-main-body .tabbar {
+.shell-main-body .tabbar {
   background: #14161A;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
-:root[data-shell="huly"][data-theme="bone"] .huly-main-body .tabbar {
+:root[data-shell="kern"][data-theme="bone"] .shell-main-body .tabbar {
   background: #EFE9DD;
 }
-.huly-main-body .stage-header {
+.shell-main-body .stage-header {
   display: none;
 }
 
 /* Column 4: Resizable Docked Right Widgets Panel + Animated Enter/Exit */
-.huly-dock-slot {
+.shell-dock-slot {
   position: relative;
   display: flex;
   align-items: stretch;
@@ -748,19 +748,19 @@
     transform 230ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: width, opacity, transform;
 }
-.huly-dock-slot[data-state="entering"],
-.huly-dock-slot[data-state="exiting"] {
+.shell-dock-slot[data-state="entering"],
+.shell-dock-slot[data-state="exiting"] {
   width: 0 !important;
   opacity: 0;
   transform: translateX(18px);
   pointer-events: none;
   overflow: hidden;
 }
-.huly-dock-slot.resizing {
+.shell-dock-slot.resizing {
   transition: none !important;
 }
 
-.huly-dock-resizer {
+.shell-dock-resizer {
   position: relative;
   width: 8px;
   flex: 0 0 8px;
@@ -771,7 +771,7 @@
   justify-content: center;
   z-index: 4;
 }
-.huly-dock-resizer-pill {
+.shell-dock-resizer-pill {
   width: 2px;
   height: 36px;
   border-radius: 999px;
@@ -782,15 +782,15 @@
     width 140ms ease,
     box-shadow 160ms ease;
 }
-:root[data-shell="huly"][data-theme="bone"] .huly-dock-resizer-pill {
+:root[data-shell="kern"][data-theme="bone"] .shell-dock-resizer-pill {
   background: rgba(24, 22, 17, 0.16);
 }
-.huly-dock-resizer:hover .huly-dock-resizer-pill {
+.shell-dock-resizer:hover .shell-dock-resizer-pill {
   width: 3px;
   height: 56px;
   background: color-mix(in srgb, var(--accent) 72%, rgba(255, 255, 255, 0.25));
 }
-.huly-dock-slot.resizing .huly-dock-resizer-pill {
+.shell-dock-slot.resizing .shell-dock-resizer-pill {
   width: 3px;
   height: 100%;
   background: var(--accent);
@@ -806,46 +806,46 @@ body.resizing-dock .xterm {
   pointer-events: none !important;
 }
 
-.huly-dock-expanded {
+.shell-dock-expanded {
   width: 100%;
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
   background: #111317;
-  border: 1px solid var(--huly-nav-divider);
+  border: 1px solid var(--shell-nav-divider);
   border-radius: 10px;
   overflow: hidden;
   container-type: inline-size;
 }
-.huly-dock-slot[data-state="entering"] .huly-dock-expanded,
-.huly-dock-slot[data-state="exiting"] .huly-dock-expanded {
+.shell-dock-slot[data-state="entering"] .shell-dock-expanded,
+.shell-dock-slot[data-state="exiting"] .shell-dock-expanded {
   width: calc(var(--dock-w, 420px) - 2px);
   min-width: calc(var(--dock-w, 420px) - 2px);
   flex: 0 0 auto;
 }
-:root[data-shell="huly"][data-theme="bone"] .huly-dock-expanded {
+:root[data-shell="kern"][data-theme="bone"] .shell-dock-expanded {
   background: #F6F1E7;
 }
 
-.huly-dock-head {
+.shell-dock-head {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 44px;
   padding: 0 12px;
   background: #191B20;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
-:root[data-shell="huly"][data-theme="bone"] .huly-dock-head {
+:root[data-shell="kern"][data-theme="bone"] .shell-dock-head {
   background: #EFE9DD;
 }
-.huly-dock-head b {
+.shell-dock-head b {
   font-size: 13px;
   font-weight: 650;
   color: var(--text-primary);
 }
-.huly-dock-body {
+.shell-dock-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -853,15 +853,15 @@ body.resizing-dock .xterm {
   flex-direction: column;
 }
 
-.huly-dock-pane {
+.shell-dock-pane {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: huly-dock-pane-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: shell-dock-pane-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes huly-dock-pane-in {
+@keyframes shell-dock-pane-in {
   from {
     opacity: 0;
     transform: translateY(6px);
@@ -872,10 +872,10 @@ body.resizing-dock .xterm {
   }
 }
 
-.huly-dock-body .missions-shell,
-.huly-dock-body .problems-shell,
-.huly-dock-body .terminal-shell,
-.huly-dock-body .stickies-drawer {
+.shell-dock-body .missions-shell,
+.shell-dock-body .problems-shell,
+.shell-dock-body .terminal-shell,
+.shell-dock-body .stickies-drawer {
   position: static !important;
   inset: auto !important;
   width: 100% !important;
@@ -889,72 +889,72 @@ body.resizing-dock .xterm {
   animation: none !important;
 }
 
-.huly-dock-body .stickies-head {
+.shell-dock-body .stickies-head {
   display: none;
 }
 
 /* Responsive dock panels — prevent clipping at narrow widths & expand gracefully when widened */
-.huly-dock-body .problems-head,
-.huly-dock-body .terminal-head {
+.shell-dock-body .problems-head,
+.shell-dock-body .terminal-head {
   flex-wrap: wrap;
   height: auto !important;
   min-height: 46px;
   padding: 9px 12px;
   gap: 6px 8px;
 }
-.huly-dock-body .terminal-copy {
+.shell-dock-body .terminal-copy {
   min-width: 120px;
   flex: 1 1 140px;
 }
-.huly-dock-body .terminal-copy span {
+.shell-dock-body .terminal-copy span {
   white-space: normal;
   word-break: break-word;
 }
-.huly-dock-body .problems-list {
+.shell-dock-body .problems-list {
   padding: 14px 14px 36px;
 }
-.huly-dock-body .problems-empty {
+.shell-dock-body .problems-empty {
   padding: 44px 14px;
   text-align: center;
 }
-.huly-dock-body .problems-shell .problems-head > .icon-btn:last-child,
-.huly-dock-body .terminal-shell .terminal-head > .icon-btn:last-child {
+.shell-dock-body .problems-shell .problems-head > .icon-btn:last-child,
+.shell-dock-body .terminal-shell .terminal-head > .icon-btn:last-child {
   display: none;
 }
 
-.huly-dock-body .missions-shell {
+.shell-dock-body .missions-shell {
   grid-template-columns: 1fr !important;
   position: relative;
 }
-.huly-dock-body .missions-close {
+.shell-dock-body .missions-close {
   display: none;
 }
-.huly-dock-body .missions-side {
+.shell-dock-body .missions-side {
   max-height: 280px;
   border-right: 0;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
 
 @container (min-width: 560px) {
-  .huly-dock-body .missions-shell {
+  .shell-dock-body .missions-shell {
     grid-template-columns: 240px 1fr !important;
   }
-  .huly-dock-body .missions-side {
+  .shell-dock-body .missions-side {
     max-height: none;
     border-bottom: 0;
-    border-right: 1px solid var(--huly-divider);
+    border-right: 1px solid var(--shell-divider);
   }
 }
 
-.huly-dock-inbox-filters {
+.shell-dock-inbox-filters {
   position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
-.huly-dock-filter {
+.shell-dock-filter {
   position: relative;
   z-index: 1;
   height: 24px;
@@ -964,46 +964,46 @@ body.resizing-dock .xterm {
   color: var(--text-tertiary);
   transition: color 140ms ease;
 }
-.huly-dock-filter:hover {
+.shell-dock-filter:hover {
   color: var(--text-primary);
 }
-.huly-dock-filter:focus,
-.huly-dock-filter:focus-visible {
+.shell-dock-filter:focus,
+.shell-dock-filter:focus-visible {
   outline: none;
 }
-.huly-dock-filter:focus-visible {
+.shell-dock-filter:focus-visible {
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
 }
-.huly-dock-filter.active {
+.shell-dock-filter.active {
   background: #22262E;
   color: #fff;
 }
-.huly-dock-inbox-filters[data-gliding="true"] .huly-dock-filter.active {
+.shell-dock-inbox-filters[data-gliding="true"] .shell-dock-filter.active {
   background: transparent;
   color: var(--text-primary);
 }
 
-.huly-dock-inbox-row {
+.shell-dock-inbox-row {
   display: flex;
   flex-direction: column;
   gap: 5px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
   cursor: pointer;
   transition: background 120ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.huly-dock-inbox-row:hover {
-  background: var(--huly-hover);
+.shell-dock-inbox-row:hover {
+  background: var(--shell-hover);
 }
-.huly-dock-inbox-row:active {
+.shell-dock-inbox-row:active {
   transform: scale(0.99);
 }
-.huly-dock-inbox-top {
+.shell-dock-inbox-top {
   display: flex;
   align-items: center;
   gap: 7px;
 }
-.huly-dock-inbox-title {
+.shell-dock-inbox-title {
   flex: 1;
   min-width: 0;
   font-size: 12.5px;
@@ -1013,18 +1013,18 @@ body.resizing-dock .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.huly-dock-inbox-meta {
+.shell-dock-inbox-meta {
   font-size: 10.5px;
   color: var(--text-tertiary);
 }
-.huly-dock-inbox-sub {
+.shell-dock-inbox-sub {
   font-size: 11.5px;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.huly-dock-inbox-actions {
+.shell-dock-inbox-actions {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1032,10 +1032,10 @@ body.resizing-dock .xterm {
 }
 
 @media (max-width: 960px) {
-  .huly-navigator { display: none; }
+  .shell-navigator { display: none; }
 }
 
-/* ---------- Huly Reverse Engineering Workbench ---------- */
+/* ---------- Kern Reverse Engineering Workbench ---------- */
 .re-workbench {
   display: flex;
   flex-direction: column;
@@ -1054,8 +1054,8 @@ body.resizing-dock .xterm {
   align-items: center;
   gap: 10px 14px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--huly-divider);
-  background: var(--huly-surface, var(--bg-elevated));
+  border-bottom: 1px solid var(--shell-divider);
+  background: var(--shell-surface, var(--bg-elevated));
 }
 .re-header-left {
   display: flex;
@@ -1075,7 +1075,7 @@ body.resizing-dock .xterm {
   display: inline-flex;
   padding: 2px;
   border-radius: 7px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   background: var(--bg-canvas);
 }
 .re-mode-btn {
@@ -1110,7 +1110,7 @@ body.resizing-dock .xterm {
   height: 29px;
   padding: 0 9px;
   border-radius: 7px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-size: 12px;
@@ -1135,8 +1135,8 @@ body.resizing-dock .xterm {
   justify-content: space-between;
   gap: 8px 12px;
   padding: 6px 16px;
-  border-bottom: 1px solid var(--huly-divider);
-  background: color-mix(in srgb, var(--huly-surface, var(--bg-canvas)) 60%, transparent);
+  border-bottom: 1px solid var(--shell-divider);
+  background: color-mix(in srgb, var(--shell-surface, var(--bg-canvas)) 60%, transparent);
 }
 .re-target-tabs {
   display: flex;
@@ -1151,14 +1151,14 @@ body.resizing-dock .xterm {
   gap: 6px;
   padding: 3px 8px;
   border-radius: 6px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   background: var(--bg-canvas);
   font-size: 11.5px;
   cursor: pointer;
   transition: border-color 130ms ease, background 130ms ease;
 }
 .re-target-pill:hover {
-  background: var(--huly-hover);
+  background: var(--shell-hover);
 }
 .re-target-pill.active {
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
@@ -1178,7 +1178,7 @@ body.resizing-dock .xterm {
   color: var(--accent);
 }
 .re-tag.muted {
-  background: var(--huly-hover);
+  background: var(--shell-hover);
   color: var(--text-secondary);
 }
 .re-target-name {
@@ -1213,7 +1213,7 @@ body.resizing-dock .xterm {
   border-radius: 5px;
   font-size: 10.5px;
   color: var(--text-tertiary);
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
 }
 .re-engine-chip.ready {
   color: var(--text-primary);
@@ -1225,7 +1225,7 @@ body.resizing-dock .xterm {
   align-items: center;
   gap: 4px;
   padding: 6px 16px;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
 .re-tab {
   display: inline-flex;
@@ -1240,7 +1240,7 @@ body.resizing-dock .xterm {
   transition: background 130ms ease, color 130ms ease;
 }
 .re-tab:hover {
-  background: var(--huly-hover);
+  background: var(--shell-hover);
   color: var(--text-primary);
 }
 .re-tab.active {
@@ -1251,7 +1251,7 @@ body.resizing-dock .xterm {
   padding: 1px 5px;
   border-radius: 999px;
   font-size: 10px;
-  background: var(--huly-hover);
+  background: var(--shell-hover);
   color: var(--text-secondary);
 }
 .re-tab-badge.warn {
@@ -1267,7 +1267,7 @@ body.resizing-dock .xterm {
   font-size: 12px;
   background: color-mix(in srgb, var(--state-danger, #e05252) 14%, transparent);
   color: var(--state-danger, #e05252);
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
 .re-content {
   flex: 1;
@@ -1292,8 +1292,8 @@ body.resizing-dock .xterm {
   gap: 10px;
   padding: 14px 16px;
   border-radius: 10px;
-  border: 1px solid var(--huly-divider);
-  background: var(--huly-surface, var(--bg-elevated));
+  border: 1px solid var(--shell-divider);
+  background: var(--shell-surface, var(--bg-elevated));
 }
 .re-card-wide {
   grid-column: 1 / -1;
@@ -1334,7 +1334,7 @@ body.resizing-dock .xterm {
   gap: 5px;
   padding: 2px 7px;
   border-radius: 5px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   font-size: 11px;
   font-family: var(--font-mono, monospace);
 }
@@ -1351,7 +1351,7 @@ body.resizing-dock .xterm {
   object-fit: cover;
   object-position: top;
   border-radius: 8px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
 }
 .re-expect-list {
   display: flex;
@@ -1389,11 +1389,11 @@ body.resizing-dock .xterm {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--huly-divider);
+  border-right: 1px solid var(--shell-divider);
 }
 .re-side-search {
   padding: 10px;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
 .re-list-scroll {
   flex: 1;
@@ -1420,7 +1420,7 @@ body.resizing-dock .xterm {
   transition: background 120ms ease;
 }
 .re-fn-row:hover {
-  background: var(--huly-hover);
+  background: var(--shell-hover);
 }
 .re-fn-row.active {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -1466,13 +1466,13 @@ body.resizing-dock .xterm {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
 }
 .re-seg {
   display: inline-flex;
   padding: 2px;
   border-radius: 7px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   background: var(--bg-canvas);
 }
 .re-seg button {
@@ -1499,7 +1499,7 @@ body.resizing-dock .xterm {
 }
 .re-code-block {
   border-radius: 8px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   overflow: hidden;
   background: var(--bg-canvas);
 }
@@ -1510,7 +1510,7 @@ body.resizing-dock .xterm {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--huly-divider);
+  border-bottom: 1px solid var(--shell-divider);
   font-size: 11.5px;
   color: var(--text-secondary);
 }
@@ -1528,7 +1528,7 @@ body.resizing-dock .xterm {
 .re-mini-pre {
   font-size: 11px;
   border-radius: 7px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   background: var(--bg-canvas);
 }
 .re-asm-table {
@@ -1546,7 +1546,7 @@ body.resizing-dock .xterm {
   border-radius: 4px;
 }
 .re-asm-row:hover {
-  background: var(--huly-hover);
+  background: var(--shell-hover);
 }
 .re-asm-mnem {
   color: var(--accent);
@@ -1585,7 +1585,7 @@ body.resizing-dock .xterm {
   font-size: 11.5px;
 }
 .re-str-row:hover {
-  background: var(--huly-hover);
+  background: var(--shell-hover);
 }
 .re-str-text {
   font-family: var(--font-mono, monospace);
@@ -1604,8 +1604,8 @@ body.resizing-dock .xterm {
   min-height: 0;
   padding: 14px;
   border-radius: 10px;
-  border: 1px solid var(--huly-divider);
-  background: var(--huly-surface, var(--bg-elevated));
+  border: 1px solid var(--shell-divider);
+  background: var(--shell-surface, var(--bg-elevated));
 }
 .re-card-col h3 {
   margin: 0;
@@ -1618,7 +1618,7 @@ body.resizing-dock .xterm {
   padding: 10px 12px;
   margin-bottom: 8px;
   border-radius: 8px;
-  border: 1px solid var(--huly-divider);
+  border: 1px solid var(--shell-divider);
   background: var(--bg-canvas);
 }
 .re-badge {
@@ -1626,11 +1626,11 @@ body.resizing-dock .xterm {
   border-radius: 4px;
   font-size: 10.5px;
   font-weight: 600;
-  background: var(--huly-hover);
+  background: var(--shell-hover);
   color: var(--text-secondary);
 }
 .re-badge.ok {
-  background: var(--huly-selected);
+  background: var(--shell-selected);
   color: var(--text-primary);
 }
 .re-ledger-foot {
@@ -1649,7 +1649,7 @@ body.resizing-dock .xterm {
   flex-direction: column;
   gap: 6px;
   padding-top: 6px;
-  border-top: 1px dashed var(--huly-divider);
+  border-top: 1px dashed var(--shell-divider);
 }
 @media (max-width: 780px) {
   .re-split,

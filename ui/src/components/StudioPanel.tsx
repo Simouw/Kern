@@ -306,17 +306,17 @@ export default function StudioPanel(props: Props) {
         <div class="studio-head-actions">
           <Show when={studio()}>
             <button
-              class="btn tiny onlook-select-btn"
+              class="btn tiny preview-select-btn"
               classList={{ active: selectMode() }}
               title={props.t("studio.pickElement")}
               onClick={toggleSelectMode}
             >
               <Icon name="target" size={12} /> {selectMode() ? props.t("studio.selecting") : props.t("studio.select")}
             </button>
-            <div class="onlook-vp-group" role="group" aria-label={props.t("studio.viewport")}>
+            <div class="preview-vp-group" role="group" aria-label={props.t("studio.viewport")}>
               <button
                 type="button"
-                class="onlook-vp-btn"
+                class="preview-vp-btn"
                 classList={{ active: viewportMode() === "desktop" }}
                 onClick={() => setViewportMode("desktop")}
                 title={props.t("studio.desktop")}
@@ -325,7 +325,7 @@ export default function StudioPanel(props: Props) {
               </button>
               <button
                 type="button"
-                class="onlook-vp-btn"
+                class="preview-vp-btn"
                 classList={{ active: viewportMode() === "tablet" }}
                 onClick={() => setViewportMode("tablet")}
                 title={props.t("studio.tablet")}
@@ -334,7 +334,7 @@ export default function StudioPanel(props: Props) {
               </button>
               <button
                 type="button"
-                class="onlook-vp-btn"
+                class="preview-vp-btn"
                 classList={{ active: viewportMode() === "mobile" }}
                 onClick={() => setViewportMode("mobile")}
                 title={props.t("studio.mobile")}
@@ -429,7 +429,7 @@ export default function StudioPanel(props: Props) {
       >
         {(info) => (
           <>
-            <div class={`studio-frame-wrap onlook-canvas-stage vp-${viewportMode()}`}>
+            <div class={`studio-frame-wrap preview-canvas-stage vp-${viewportMode()}`}>
               <iframe
                 ref={frame}
                 class="studio-frame"

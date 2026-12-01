@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 #[command(
     name = "kern",
     version,
-    about = "Kern — a Rust coding agent compatible with OpenCode v2"
+    about = "Kern — local coding agent, UI workbench, internal MCP, and Rust engine"
 )]
 struct Cli {
     /// Override the SQLite database path.

@@ -165,7 +165,7 @@ export default function Notifications() {
       </Show>
 
       <Show when={stackPresence.mounted()}>
-        <div class="notification-stack huly-inbox-pop" data-state={stackPresence.phase()} role="status" aria-live="polite">
+        <div class="notification-stack shell-inbox-pop" data-state={stackPresence.phase()} role="status" aria-live="polite">
           <div class="notification-stack-head">
             <span class="inbox-pop-title">
               {t("kern.inbox")}

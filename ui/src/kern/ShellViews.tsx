@@ -101,7 +101,7 @@ export function StudioShell() {
     return () => window.clearTimeout(timer);
   });
 
-  // Studio is now embedded natively as an Onlook-first Split View inside ChatStage / HulyShell,
+  // Studio is now embedded natively as an native split preview inside ChatStage / KernShell,
   // never as a floating overlay covering the UI.
   return null;
 }

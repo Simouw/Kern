@@ -71,7 +71,7 @@ export function WelcomeModal() {
         <div class="tour-welcome-actions">
           <button
             type="button"
-            class="btn primary huly-glow"
+            class="btn primary shell-glow"
             onClick={() => void startTour("core")}
           >
             {t("tour.welcome.start")}
@@ -431,7 +431,7 @@ export function TourOverlay() {
                 </Show>
                 <button
                   type="button"
-                  class="btn primary small huly-glow"
+                  class="btn primary small shell-glow"
                   onClick={() => (isLast() ? finishTour() : void nextTourStep())}
                 >
                   {isLast() ? t("tour.controls.finish") : t("tour.controls.next")}

@@ -12,11 +12,11 @@ an ADR update and a new test.
    reference and non-secret metadata. Secrets live in the OS keyring, or in an
    Argon2id + XChaCha20-Poly1305 vault with `0600` permissions.
 4. **No writes to another agent's configuration.** Kern only writes under its own
-   XDG directories. OpenCode files are read exclusively by `kern migrate`, read-only.
+   XDG directories. Legacy files imported via `kern migrate` are read-only.
 5. **Workspace confinement.** Tools canonicalize paths, reject `..`, reject symlinks
    that resolve outside the workspace, and protect `.env` and `.env.*`, API-token
    files (`.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`), credentials, private
-   keys, `.ssh`, `.config`, `.rcode` and `.git/config`.
+   keys, `.ssh`, `.config`, `.kern`, `.rcode` and `.git/config`.
 6. **No shell interpolation.** Only the `shell` tool invokes a shell, with the user's
    command as a single argument string. Every other tool uses structured arguments.
 7. **Untrusted output is data.** Files, web pages, tool results and MCP content are
@@ -31,9 +31,9 @@ an ADR update and a new test.
 
 ## Reporting a vulnerability
 
-Open a private security advisory on the repository, or email the maintainer listed in
-`README.md`. Include the affected version, a minimal reproduction and the impact.
-Do not include real tokens in the report.
+See [`SECURITY.md`](../SECURITY.md) for responsible disclosure instructions. Include
+the affected version, a minimal reproduction, and the impact, and do not include real
+tokens in the report.
 
 ## Operator guidance
 

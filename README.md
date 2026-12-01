@@ -3,12 +3,11 @@
 **Version 1.1.0 — local-first coding agent.** See [`CHANGELOG.md`](CHANGELOG.md)
 for the release scope and known limitations.
 
-Kern is a Rust coding agent compatible with the OpenCode v2 contracts. It reads,
-edits and verifies code in a real workspace. The engine, providers, storage, tools,
-built-in MCP & skills server, MCP client and HTTP server are Rust. The desktop
-application is a Tauri v2 shell around the same embedded server and the SolidJS
-interface in `ui/`; there is no Electron, Bun or Node runtime in the shipped
-application.
+Kern is a local-first coding agent built in Rust. It reads, edits, and verifies code
+directly in your workspace. The engine, providers, SQLite storage, built-in tools,
+internal MCP & skills server, external MCP client, and HTTP/SSE server are all written
+in Rust. The desktop application is a Tauri v2 shell around the same embedded server
+and SolidJS interface in `ui/` — with no Electron, Bun, or Node runtime in shipped builds.
 
 The developer environment and all repository documentation are English. The
 application itself is bilingual: **English and French** are both supported, and the
@@ -16,7 +15,7 @@ language can be changed in **Settings → Appearance**.
 
 > **Status:** engine, storage, HTTP server, OpenAI Chat Completions, Anthropic
 > Messages, Antigravity CLI (`agy acp`), tools, Console/Go auth, built-in MCP
-> (`kern-skills` bundling REA + UI engineering skills), stdio/HTTP MCP client,
+> (`kern-skills` built-in skill library), stdio/HTTP MCP client,
 > Live Preview, Git Diffs & Commits, App & Binary Inspector, message queue,
 > interactive onboarding tour, desktop shell, and multi-OS release builds are
 > implemented and tested. `kern` remains fully usable headless. See
@@ -61,7 +60,7 @@ cargo build --release -p kern-cli
 ```
 
 `kern serve` prints a URL containing `?token=…`. The token is generated per process
-and can be fixed with `--token` or `KERN_TOKEN` (`RCODE_TOKEN` also works). The server
+and can be fixed with `--token` or `KERN_TOKEN`. The server
 only listens on `127.0.0.1` unless `--allow-remote` is passed explicitly.
 
 Without a built UI, the server still exposes the API and a minimal landing page.
@@ -75,7 +74,7 @@ cargo build -p kern-desktop
 
 The desktop shell starts the embedded server on a random loopback port and opens a
 Tauri webview on it. One process owns the engine, storage and UI; no Node, Bun,
-Electron or `opencode` subprocess is involved. The release workflow in
+or Electron subprocess is involved. The release workflow in
 [`.github/workflows/release.yml`](.github/workflows/release.yml) builds AppImage,
 deb, dmg, msi and NSIS bundles; published bundles must be signed with the platform
 secrets before distribution.
@@ -209,16 +208,14 @@ through the `git` executable. Details: [`docs/GIT.md`](docs/GIT.md).
 ## Internal MCP & Built-in Skills
 
 Kern ships an internal MCP server (`kern mcp-server`) enabled automatically in every
-agent session via `kern_skills_list`, `kern_skill_load`, and `kern_skills_search`:
-
-- **REA (`reverse-engineer-anything`)**: embedded proof-gated reverse engineering methodology and reference guides (`kern_skill_load(skill="rea")`), paired with automatic host detection when `rea-agents` is installed.
-- **Curated third-party UI engineering skills**: Impeccable, Apple Design Skill (HIG), Modern Web Guidance, Emil Kowalski UI & animation skills, Jakub Krehel UI skills, and Taste Frontend Craft — MIT / Apache-2.0 licensed, compressed at compile time in `crates/kern-skills/`.
+agent session via `kern_skills_list`, `kern_skill_load`, and `kern_skills_search`.
+Its compiled-in library embeds reverse-engineering workflows (`kern_skill_load(skill="rea")`)
+alongside UI/UX design, layout, typography, accessibility, animation, and web guidance
+references inside `crates/kern-skills/`.
 
 ## Reverse engineering
 
-The App & Binary Inspector and the `re` agent use the pure-Rust `kern-re` engine
-built on the **Craft Anything** crates (`craft-anything-*` + `craft-libs` by ArtCraft Team)
-and **REA** (`reverse-engineer-anything`) workflows:
+The App & Binary Inspector and the `re` agent use the pure-Rust `kern-re` engine:
 
 - native binaries (ELF, PE, Mach-O, DOS), disassembly, pseudo-C, xrefs and call paths;
 - Electron/ASAR, JavaScript/TypeScript, sourcemaps, HAR, PCAP, Android APK, SQLite,
@@ -238,7 +235,7 @@ The inspector separates **Public Web Only** (Clean Room external behavior) from
 - `webfetch` blocks loopback, private and link-local networks (SSRF protection).
 - No telemetry. No session sharing.
 - No automatic merge. No quota, SSO or payment bypass.
-- No Node, Bun, Electron or `opencode` subprocess in the engine.
+- No Node, Bun, or Electron subprocess in the engine.
 - Plugins without a portability triage sheet are refused; the Node bridge (T3) is
   disabled unless both the global switch and the plugin opt-in are set.
 
@@ -251,11 +248,11 @@ Details: [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and
 crates/
   kern-schema/      serializable types, events, config, permissions
   kern-core/        config, paths, event bus, agents, permissions
-  kern-storage/     SQLite, migrations, blobs, OpenCode import
+  kern-storage/     SQLite, migrations, blobs, legacy DB import
   kern-auth/        keyring/vault, device flow, orgs, config, usage
   kern-provider/    catalog, OpenAI/Anthropic adapters, streaming
   kern-agent/       loop, system prompt, history, compaction
-  kern-skills/      bundled internal MCP skills (REA + UI/UX craft markdown)
+  kern-skills/      bundled internal MCP skill library
   kern-tools/       read/write/edit/patch/glob/grep/list/shell/todo/webfetch/skills
   kern-mcp/         internal MCP stdio server + stdio/HTTP MCP client
   kern-plugin/      registry, portability triage, T0/T1/T2/T3 runtimes
@@ -266,7 +263,7 @@ crates/
   kern-server/      axum REST/SSE, auth, replay, embedded assets
   kern-cli/         `kern` binary
   kern-desktop/     Tauri v2 desktop shell
-  re/               Craft Anything format/disassembly/JS analysis crates
+  re/               pure-Rust format, disassembly, and JS analysis crates
 ui/                 SolidJS + Vite interface (embedded in the binary)
 docs/               architecture, decisions, security, parity and operations
 tests/security/     security regression tests
@@ -284,11 +281,8 @@ scripts/dev.sh --port 4096
 cargo test --workspace
 ```
 
-Run the UI build before Rust tests: `rcode-server` embeds `ui/dist` at compile time.
+Run the UI build before Rust tests: `kern-server` embeds `ui/dist` at compile time.
 `scripts/check.sh` enforces this order.
-
-The OpenCode reference is cloned read-only into `vendor/opencode-reference/`
-(gitignored). See [`docs/UPSTREAM.md`](docs/UPSTREAM.md).
 
 ### Performance notes
 
@@ -323,10 +317,11 @@ The OpenCode reference is cloned read-only into `vendor/opencode-reference/`
 - [Testing](docs/TESTING.md)
 - [Security invariants](docs/SECURITY.md) and [threat model](docs/THREAT_MODEL.md)
 - [Studio](docs/STUDIO.md), [Git](docs/GIT.md), [migration](docs/MIGRATION.md)
-- [Plugin portability](docs/PLUGIN_PORTABILITY.md), [upstream reference](docs/UPSTREAM.md)
+- [Contributing](CONTRIBUTING.md) and [security policy](SECURITY.md)
+- [Plugin portability](docs/PLUGIN_PORTABILITY.md)
 
 ## License
 
-MIT for R-Code. The MIT notice of OpenCode (behavioural reference) is reproduced in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). No OpenCode brand, logo or asset
-is used. “Compatible with OpenCode” describes interoperability, not affiliation.
+MIT License — see [`LICENSE`](LICENSE). Required copyright notices for bundled
+libraries, icons, fonts, and embedded skill references are retained in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

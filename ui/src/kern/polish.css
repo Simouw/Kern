@@ -17,7 +17,7 @@ dialog.kern-modal {
   transform: translateY(0) scale(1);
   transition:
     opacity 160ms var(--ease-out),
-    transform 180ms var(--spring-huly),
+    transform 180ms var(--spring-kern),
     display 180ms allow-discrete,
     overlay 180ms allow-discrete;
 }
@@ -209,7 +209,7 @@ dialog.fullscreen.catalog.kern-modal {
   transform: translateY(6px) scale(0.985);
   transition:
     opacity 150ms var(--ease-out),
-    transform 160ms var(--spring-huly),
+    transform 160ms var(--spring-kern),
     display 160ms allow-discrete,
     overlay 160ms allow-discrete;
 }
@@ -379,7 +379,7 @@ dialog.fullscreen.catalog.kern-modal {
   border-radius: 999px;
   background: var(--text-primary);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  transition: transform 180ms var(--spring-huly), background 180ms var(--ease-out);
+  transition: transform 180ms var(--spring-kern), background 180ms var(--ease-out);
 }
 
 .rc-native-switch:checked {
@@ -520,13 +520,13 @@ dialog.fullscreen.catalog.kern-modal {
   min-block-size: 28px;
 }
 
-/* ---- 6. Huly Shell & Navigator Refinements ------------------------------ */
-.huly-app-item {
+/* ---- 6. Shell & Navigator Refinements ------------------------------ */
+.shell-app-item {
   position: relative;
 }
 
 /* Prevent French search string wrapping onto 2 lines */
-.huly-nav-search {
+.shell-nav-search {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -536,7 +536,7 @@ dialog.fullscreen.catalog.kern-modal {
   padding: 0 8px;
   white-space: nowrap;
 }
-.huly-nav-search-label {
+.shell-nav-search-label {
   flex: 1 1 auto;
   min-inline-size: 0;
   overflow: hidden;
@@ -545,7 +545,7 @@ dialog.fullscreen.catalog.kern-modal {
   text-align: left;
   font-size: 0.75rem;
 }
-.huly-nav-kbd {
+.shell-nav-kbd {
   flex: 0 0 auto;
   font-family: var(--font-mono);
   font-size: 0.625rem;
@@ -553,7 +553,7 @@ dialog.fullscreen.catalog.kern-modal {
   opacity: 0.9;
 }
 
-.huly-nav-more-btn {
+.shell-nav-more-btn {
   display: inline-flex;
   align-items: center;
   width: 100%;
@@ -565,24 +565,24 @@ dialog.fullscreen.catalog.kern-modal {
   color: var(--ember);
   text-align: left;
 }
-.huly-nav-more-btn:hover {
+.shell-nav-more-btn:hover {
   background: var(--bg-hover);
 }
 
-.huly-nav-row-wrap {
+.shell-nav-row-wrap {
   position: relative;
   display: flex;
   align-items: center;
   min-inline-size: 0;
 }
 
-.huly-nav-row-wrap .huly-nav-row {
+.shell-nav-row-wrap .shell-nav-row {
   flex: 1 1 auto;
   min-inline-size: 0;
   padding-inline-end: 28px;
 }
 
-.huly-nav-row-age {
+.shell-nav-row-age {
   flex: 0 0 auto;
   font-size: 0.6875rem;
   color: var(--text-quaternary);
@@ -590,7 +590,7 @@ dialog.fullscreen.catalog.kern-modal {
   margin-inline-start: 4px;
 }
 
-.huly-nav-row-menu {
+.shell-nav-row-menu {
   position: absolute;
   inset-inline-end: 2px;
   display: inline-flex;
@@ -604,44 +604,44 @@ dialog.fullscreen.catalog.kern-modal {
   transition: opacity 120ms, background 120ms, color 120ms;
 }
 
-.huly-nav-row-wrap:hover .huly-nav-row-menu,
-.huly-nav-row-wrap:focus-within .huly-nav-row-menu {
+.shell-nav-row-wrap:hover .shell-nav-row-menu,
+.shell-nav-row-wrap:focus-within .shell-nav-row-menu {
   opacity: 1;
 }
 
-.huly-nav-row-menu:hover {
+.shell-nav-row-menu:hover {
   background: var(--bg-active);
   color: var(--text-primary);
 }
 
 @media (hover: none) {
-  .huly-nav-row-menu {
+  .shell-nav-row-menu {
     opacity: 0.85;
   }
 }
 
 /* Workbench bar actions */
-.huly-breadcrumb-btn {
+.shell-breadcrumb-btn {
   background: transparent;
   border: 0;
   padding: 2px 4px;
   border-radius: 5px;
   cursor: pointer;
 }
-.huly-breadcrumb-btn:hover {
+.shell-breadcrumb-btn:hover {
   background: var(--bg-hover);
 }
 
-.huly-bar-actions {
+.shell-bar-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.huly-bar-inbox-btn {
+.shell-bar-inbox-btn {
   position: relative;
 }
-.huly-bar-badge {
+.shell-bar-badge {
   position: absolute;
   top: 1px;
   right: 1px;
@@ -869,7 +869,7 @@ dialog.fullscreen.catalog.kern-modal {
   .tab-new,
   .sticky-act,
   .git-file-act,
-  .huly-nav-row-menu,
+  .shell-nav-row-menu,
   .toast-close,
   .mobile-tabbar button {
     min-inline-size: 44px;
@@ -878,14 +878,14 @@ dialog.fullscreen.catalog.kern-modal {
 
   .btn,
   .tab-item,
-  .onlook-vp-btn {
+  .preview-vp-btn {
     min-block-size: 40px;
   }
 }
 
 /* Flexible block heights on text controls so 200% OS text scale never clips */
 .btn,
-.huly-nav-row,
+.shell-nav-row,
 .settings-nav button,
 .segmented button,
 .git-tab,

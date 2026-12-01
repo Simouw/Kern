@@ -100,7 +100,7 @@ export function createPresence<T>(
 }
 
 /**
- * Huly-inspired cursor spotlight tracker: updates `--mx` / `--my` percentages
+ * Cursor spotlight tracker: updates `--mx` / `--my` percentages
  * for soft specular highlights and rim light on interactive surfaces.
  */
 export function useCursorGlow(el: () => HTMLElement | undefined) {
@@ -138,9 +138,9 @@ export function useCursorGlow(el: () => HTMLElement | undefined) {
 }
 
 const GLOW_SELECTOR =
-  ".btn.primary, .send-btn, .huly-glow, .huly-site-cta, .huly-shell-switch-pill";
+  ".btn.primary, .send-btn, .shell-glow, .shell-site-cta, .shell-shell-switch-pill";
 const SEG_SELECTOR =
-  ".segmented, .notif-filters, .huly-dock-inbox-filters, .onlook-vp-group";
+  ".segmented, .notif-filters, .shell-dock-inbox-filters, .preview-vp-group";
 
 function syncSegmentedGlide(container: HTMLElement) {
   if (!container.isConnected) return;
@@ -270,7 +270,7 @@ export function initGlobalMotionEffects(): () => void {
 
   const onResize = () => scanSegments();
   const onTransitionEnd = (event: TransitionEvent) => {
-    if (event.target instanceof HTMLElement && (event.target.matches(".huly-dock-slot") || event.target.matches(".huly-navigator"))) {
+    if (event.target instanceof HTMLElement && (event.target.matches(".shell-dock-slot") || event.target.matches(".shell-navigator"))) {
       scanSegments(event.target);
     }
   };
@@ -323,7 +323,7 @@ export function initGlobalMotionEffects(): () => void {
 }
 
 /**
- * Gentle synthesized Web Audio chime inspired by Onlook's settleChime.
+ * Gentle synthesized Web Audio chime for turn settle feedback.
  * Zero external assets; triggers only when enabled and meaningful.
  */
 export function playSettleChime(kind: "done" | "attention") {

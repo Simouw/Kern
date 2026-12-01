@@ -63,11 +63,12 @@ inside a transaction, then broadcast on a `tokio::sync::broadcast` channel. SSE
 clients replay with `?after=<seq>`, which gives crash-safe timelines and gap-free
 reconnects. The UI reconnects with bounded exponential backoff.
 
-## ADR-009 — OpenCode compatibility without impersonation
+## ADR-009 — External provider and CLI integration without credential scraping
 
-**Accepted.** Console requests use `User-Agent: Kern/<version> (OpenCode-compatible)`
-and the public `opencode-cli` client id. Tokens are never scraped from another
-process or database. Quotas, SSO and rate limits are respected, not bypassed.
+**Accepted.** Console and provider requests identify cleanly with `User-Agent: Kern/<version>`
+and use explicit user-authorized device flow, OAuth, API keys, or installed CLI bridges.
+Tokens are never scraped from another process or database. Quotas, SSO and rate limits are
+respected, not bypassed.
 
 ## ADR-010 — Bilingual application, English development environment
 

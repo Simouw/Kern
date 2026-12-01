@@ -194,7 +194,7 @@ export default function ChatStage() {
           >
             <Icon name="bell" size={17} />
             <Show when={blockingEntries().length > 0}>
-              <span class="huly-marker-count">{blockingEntries().length}</span>
+              <span class="shell-marker-count">{blockingEntries().length}</span>
             </Show>
           </button>
           <Show when={window.innerWidth > 819}>
@@ -288,12 +288,12 @@ export default function ChatStage() {
             </Show>
           }
         >
-          <div class="onlook-split" classList={{ resizing: resizingSplit() }}>
+          <div class="preview-split" classList={{ resizing: resizingSplit() }}>
             <section
-              class="onlook-preview-pane"
+              class="preview-preview-pane"
               style={studioChatVisible() ? { width: `${studioRatio()}%` } : { width: "100%" }}
             >
-              <Suspense fallback={<div class="onlook-preview-pane" aria-busy="true" />}>
+              <Suspense fallback={<div class="preview-preview-pane" aria-busy="true" />}>
                 <StudioPanel
                   t={t}
                   session={session()!}
@@ -308,7 +308,7 @@ export default function ChatStage() {
             </section>
             <Show when={studioChatVisible()}>
               <div
-                class="onlook-resizer"
+                class="preview-resizer"
                 role="separator"
                 tabIndex={0}
                 aria-orientation="vertical"
@@ -327,7 +327,7 @@ export default function ChatStage() {
                   }
                 }}
               />
-              <section class="onlook-chat-pane">
+              <section class="preview-chat-pane">
                 <Show
                   when={timeline().length > 0}
                   fallback={<EmptyWelcomeStage compact />}

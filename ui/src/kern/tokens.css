@@ -77,7 +77,7 @@
   --danger-soft: rgba(235, 110, 99, 0.16);
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --spring-huly: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --spring-kern: cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
 [data-theme="bone"] {
@@ -140,24 +140,24 @@
 [data-theme="bone"][data-accent="amber"]  { --ember: #7D5408; --ember-fill: #8D600B; --ember-soft: rgba(141, 96, 11, 0.11); --ember-border: rgba(141, 96, 11, 0.34); --on-ember: #FFFFFF; }
 [data-theme="bone"][data-accent="crimson"]{ --ember: #A3173C; --ember-fill: #B81D46; --ember-soft: rgba(184, 29, 70, 0.11); --ember-border: rgba(184, 29, 70, 0.34); --on-ember: #FFFFFF; }
 
-/* Huly workbench variable bridge synced for both Obsidian & Bone */
-:root[data-shell="huly"] {
-  --huly-back: var(--bg-sidebar);
-  --huly-bg: var(--bg-canvas);
-  --huly-nav: var(--bg-sidebar);
-  --huly-comp-header: var(--bg-surface);
-  --huly-divider: var(--border-faint);
-  --huly-nav-divider: var(--border-soft);
-  --huly-popup: var(--bg-elevated);
-  --huly-hover: var(--bg-hover);
-  --huly-selected: var(--bg-active);
-  --huly-primary-btn: var(--ember-fill);
-  --huly-primary-btn-hover: color-mix(in srgb, var(--ember-fill) 88%, #ffffff);
-  --huly-notify: var(--ember-fill);
-  --huly-won: var(--state-success);
-  --huly-busy: var(--state-attention);
-  --huly-error: var(--state-danger);
-  --huly-link: var(--ember);
+/* Kern workbench theme variables for Obsidian and Bone */
+:root[data-shell="kern"] {
+  --shell-back: var(--bg-sidebar);
+  --shell-bg: var(--bg-canvas);
+  --shell-nav: var(--bg-sidebar);
+  --shell-comp-header: var(--bg-surface);
+  --shell-divider: var(--border-faint);
+  --shell-nav-divider: var(--border-soft);
+  --shell-popup: var(--bg-elevated);
+  --shell-hover: var(--bg-hover);
+  --shell-selected: var(--bg-active);
+  --shell-primary-btn: var(--ember-fill);
+  --shell-primary-btn-hover: color-mix(in srgb, var(--ember-fill) 88%, #ffffff);
+  --shell-notify: var(--ember-fill);
+  --shell-won: var(--state-success);
+  --shell-busy: var(--state-attention);
+  --shell-error: var(--state-danger);
+  --shell-link: var(--ember);
 }
 
 /* Forced-Colors (Windows High Contrast) system color fallbacks */
@@ -165,7 +165,7 @@
   :root,
   [data-theme="obsidian"],
   [data-theme="bone"],
-  :root[data-shell="huly"] {
+  :root[data-shell="kern"] {
     --bg-canvas: Canvas;
     --bg-sidebar: Canvas;
     --bg-surface: Canvas;
@@ -186,11 +186,11 @@
     --accent: LinkText;
     --accent-hover: Highlight;
     --on-accent: HighlightText;
-    --huly-back: Canvas;
-    --huly-bg: Canvas;
-    --huly-nav: Canvas;
-    --huly-popup: Canvas;
-    --huly-divider: CanvasText;
+    --shell-back: Canvas;
+    --shell-bg: Canvas;
+    --shell-nav: Canvas;
+    --shell-popup: Canvas;
+    --shell-divider: CanvasText;
   }
 
   button,

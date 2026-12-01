@@ -1,8 +1,7 @@
 # Reverse engineering
 
-Kern ships a pure-Rust reverse-engineering engine (`kern-re`) built on the
-`craft-anything-*` crates (ArtCraft), paired with REA (`reverse-engineer-anything`)
-methodology bundled in Kern's internal MCP (`kern_skill_load(skill="rea")`).
+Kern ships a pure-Rust reverse-engineering engine (`kern-re`) paired with
+inspection workflows bundled in Kern's internal MCP (`kern_skill_load(skill="rea")`).
 It is available from the **App & Binary Inspector** in the UI, the `re` agent,
 the internal MCP server, and the REST API. No host tool is required for the built-in
 analysis; optional host engines (including `rea`, `ghidra`, `jadx`, `frida`, `gdb`,
@@ -84,5 +83,6 @@ instructions.
 
 ## Licensing
 
-The `craft-anything-*` crates are MIT OR Apache-2.0. Their notice and license files
-are under `crates/re/`. No third-party brand asset is used by the workbench.
+Required dual-license notices (`MIT OR Apache-2.0`) for the format/analysis
+subcrates under `crates/re/` are retained in `crates/re/` and
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). No third-party brand asset is used by the workbench.

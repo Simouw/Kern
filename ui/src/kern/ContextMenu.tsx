@@ -410,7 +410,7 @@ export default function ContextMenu() {
       // 4. Active text selection or selectable message/code block
       const selected = window.getSelection()?.toString() ?? "";
       const blockEl = target.closest<HTMLElement>(
-        ".code-block pre, .rc-prose, .rc-user-bubble, .git-patch, .problem-copy, .huly-dock-inbox-sub, .terminal-copy",
+        ".code-block pre, .rc-prose, .rc-user-bubble, .git-patch, .problem-copy, .shell-dock-inbox-sub, .terminal-copy",
       );
       if (selected.trim().length > 0 || blockEl) {
         const items = buildTextMenu(selected, blockEl);

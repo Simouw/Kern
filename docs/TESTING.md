@@ -84,11 +84,11 @@ a new session shows the timeline; sending a prompt streams parts, tool cards and
 inline permission requests; Settings shows models and Console usage; Git and Studio
 open as full-screen tools; the mobile tab bar works below 820 px.
 
-### Import against a real OpenCode install
+### Import verification
 
 ```bash
 cargo run -p kern-cli -- migrate --dry-run
-KERN_DB=/tmp/rcode-import.db cargo run -p kern-cli -- migrate --apply
+KERN_DB=/tmp/kern-import.db cargo run -p kern-cli -- migrate --apply
 ```
 
 The source database is opened read-only. Verify with

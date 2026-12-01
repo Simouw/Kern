@@ -1,8 +1,8 @@
-# Migrating from OpenCode
+# Importing existing local sessions
 
 ```bash
-rcode migrate --dry-run
-rcode migrate --apply
+kern migrate --dry-run
+kern migrate --apply
 ```
 
 ## Source files
@@ -39,7 +39,7 @@ present.
 - **Provider/MCP configuration.** The OpenCode config file is detected and printed.
   Automatic mapping is deliberately deferred: provider schemas differ and a wrong
   mapping could route prompts to an unintended endpoint. Copy the relevant blocks
-  into `~/.config/rcode/config.json` or `kern.json` manually.
+  into `~/.config/kern/config.json` or `kern.json` manually.
 - **v1 databases.** Run OpenCode's own migration first; the importer detects the v1
   `session` table and tells you.
 - **OpenCode snapshots, shares, jobs and schedules.** Not part of the first import.
@@ -59,5 +59,5 @@ Adoption clears `read_only` and emits `session.updated`. It does not modify Open
 ## Recovery
 
 The destination database is only written to. If an import is wrong, delete the
-Kern database (`~/.local/share/rcode/kern.db` or `--db <path>`) and re-run. No
+Kern database (`~/.local/share/kern/kern.db` or `--db <path>`) and re-run. No
 backup of the source is created because the source is never touched.

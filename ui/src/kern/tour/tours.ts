@@ -16,10 +16,10 @@ function ensureDesktopChatSurface() {
   closeGit();
   closeRe();
   // Expand desktop navigator if collapsed so navigation targets are visible.
-  const nav = document.querySelector<HTMLElement>(".huly-navigator.collapsed");
+  const nav = document.querySelector<HTMLElement>(".shell-navigator.collapsed");
   if (nav) {
     document
-      .querySelector<HTMLButtonElement>('.huly-workbench-bar button[aria-expanded="false"]')
+      .querySelector<HTMLButtonElement>('.shell-workbench-bar button[aria-expanded="false"]')
       ?.click();
   }
 }

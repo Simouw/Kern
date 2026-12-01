@@ -19,7 +19,7 @@
 3. Arbitrary web content fetched by `webfetch`.
 4. A compromised dependency (crate supply chain).
 5. A local user or another process on the machine.
-6. Another AI agent/tool installed by the user (OpenCode, Claude, Cursor).
+6. Another AI agent/tool installed by the user.
 
 ## Surfaces and mitigations
 
@@ -47,12 +47,12 @@
 - The session token is printed to the terminal and can appear in shell history.
 - T2/T1 plugin sandboxes and Code Mode do not exist yet, so they cannot be attacked
   or relied upon.
-- A future internal MCP gateway is **not** implemented; there is no socket to attack.
-  When added: per-session 256-bit token, peer UID/GID checks, rotation on resume,
-  scope filtering, no unauthenticated discovery.
-- Console `client_id` acceptance is controlled by the server. If the public
-  `opencode-cli` id is refused, `KERN_CONSOLE_CLIENT_ID` is the documented escape
-  hatch; no token scraping.
+- No public network/HTTP MCP listener is exposed by default. Kern's built-in internal
+  MCP runs in-process (or over explicit `kern mcp-server` stdio invocation) without
+  opening unauthenticated network sockets.
+- Console OAuth `client_id` acceptance is controlled by the server. If the default
+  client id is refused, `KERN_CONSOLE_CLIENT_ID` overrides it cleanly without token
+  scraping.
 
 ## Review triggers
 

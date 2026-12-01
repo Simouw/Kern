@@ -65,11 +65,11 @@ impl ClientConfig {
         }
     }
 
-    /// Honest user agent: Kern is compatible, not a clone.
+    /// Default user agent for provider requests.
     pub fn user_agent(&self) -> String {
         self.user_agent
             .clone()
-            .unwrap_or_else(|| format!("Kern/{KERN_VERSION} (OpenCode-compatible)"))
+            .unwrap_or_else(|| format!("Kern/{KERN_VERSION}"))
     }
 
     /// Headers for an inference request. Go endpoints use `x-opencode-org-id`;

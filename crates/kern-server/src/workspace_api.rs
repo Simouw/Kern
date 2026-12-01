@@ -570,7 +570,7 @@ mod tests {
             id: format!("stk_{}", ulid::Ulid::new()),
             project_id: project.id.clone(),
             title: "Polish buttons".into(),
-            body: "Add Huly cursor spotlight".into(),
+            body: "Add cursor spotlight".into(),
             color: "amber".into(),
             pinned: true,
             time_created: now,

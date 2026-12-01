@@ -9,16 +9,18 @@
 .rcode-workspace
 .kern-backup
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
 .DS_Store
 
 # local agent/runtime state
 .kern/
 .rcode/
 
-# unrelated local UI experiment (kept out of the product tree)
-/omui
-
-# release artifacts (attach to the GitLab release, do not commit)
+# release artifacts (attach to the release, do not commit)
 /dist
 
 # local build/test noise

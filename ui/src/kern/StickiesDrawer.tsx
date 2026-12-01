@@ -161,7 +161,7 @@ export default function StickiesDrawer(props: {
             </div>
             <button
               type="submit"
-              class="btn primary small huly-glow"
+              class="btn primary small shell-glow"
               disabled={saving() || (!title().trim() && !body().trim())}
             >
               {t("kern.addNoteBtn")}

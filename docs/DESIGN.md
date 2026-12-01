@@ -34,7 +34,7 @@ Preferences are stored under `kern.ui.prefs.v1` and applied as `data-theme`,
 document root. The favicon and the `theme-color` meta tag follow the active accent
 and theme.
 
-Tokens live in `ui/src/kern/hulyTheme.css`, `hulyMotion.css` and `kern.css`. Use the
+Tokens live in `ui/src/kern/shellTheme.css`, `shellMotion.css` and `kern.css`. Use the
 existing custom properties (`--text-*`, `--state-*`, `--surface-*`, `--font-*`)
 rather than literal colours.
 
@@ -79,7 +79,7 @@ rather than literal colours.
 
 Motion follows the settle language: short decelerating entrances, damped error
 shakes, and mechanical number ticks. Use springs or cubic-bezier curves already in
-`hulyMotion.css`; do not add long decorative loops. Every animation must respect
+`shellMotion.css`; do not add long decorative loops. Every animation must respect
 `data-motion="reduced"` or `"off"` and `prefers-reduced-motion`.
 
 ## Sound

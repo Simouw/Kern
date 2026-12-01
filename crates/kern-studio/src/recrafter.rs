@@ -329,7 +329,7 @@ pub struct StudioCompatibility {
 }
 
 /// Fast check (<1ms) establishing whether a workspace is a web/UI project
-/// suited for the Onlook-style Studio split view.
+/// suited for the live preview split view.
 pub fn detect_compatibility(workspace: &Path) -> StudioCompatibility {
     let preview_root = crate::detect_preview_root(workspace);
     let has_static_preview = preview_root.join("index.html").is_file();
