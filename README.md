@@ -1,7 +1,9 @@
 # Kern
 
-**Version 1.1.0 — local-first coding agent.** See [`CHANGELOG.md`](CHANGELOG.md)
-for the release scope and known limitations.
+**Version 1.1.1 — local-first coding agent.** See [`CHANGELOG.md`](CHANGELOG.md)
+for release notes, or download prebuilt binaries on
+[GitLab Releases](https://gitlab.com/simolorotor/Kern/-/releases) and
+[GitHub Releases](https://github.com/Simouw/Kern/releases).
 
 Kern is a local-first coding agent built in Rust. It reads, edits, and verifies code
 directly in your workspace. The engine, providers, SQLite storage, built-in tools,
@@ -26,6 +28,7 @@ language can be changed in **Settings → Appearance**.
 ## Contents
 
 - [Quick start](#quick-start)
+- [Releases](#releases)
 - [Desktop build](#desktop-build)
 - [Providers and OpenCode Console / Go](#providers-and-opencode-console--go)
 - [Usage](#usage)
@@ -66,6 +69,13 @@ and can be fixed with `--token` or `KERN_TOKEN`. The server
 only listens on `127.0.0.1` unless `--allow-remote` is passed explicitly.
 
 Without a built UI, the server still exposes the API and a minimal landing page.
+
+## Releases
+
+Prebuilt desktop installers (`.AppImage`, `.deb`, `.msi`, `-setup.exe`, and `.dmg` when Apple runners are available) plus standalone `kern` CLI archives (`.tar.gz`, `.zip`, `.sha256`) are published for every tagged version on:
+
+- **[GitLab Releases](https://gitlab.com/simolorotor/Kern/-/releases)** (`v1.1.1` latest)
+- **[GitHub Releases](https://github.com/Simouw/Kern/releases)** (`v1.1.1` latest)
 
 ## Desktop build
 

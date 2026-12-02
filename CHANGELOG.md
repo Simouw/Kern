@@ -4,6 +4,35 @@ All notable changes to Kern are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] — 2026-12-02
+
+In-app project folder browser, unified multi-provider usage & quota tracking, hands-on
+guided product tour covering Studio, Git & Inspector directly on live controls, and
+repository documentation screenshots.
+
+### Added
+
+- **In-app directory browser** (`GET /api/fs/dirs`, `POST /api/fs/mkdir`,
+  `FolderPickerModal`): browse local directories natively inside Kern across both web
+  and desktop shells with Quick Places, clickable breadcrumbs, `~` path expansion,
+  filter search, hidden-folder toggle, subfolder creation, and Git repository detection.
+- **Multi-provider usage dashboard** (`Store::provider_usage`, `GET /api/usage`):
+  aggregates local session telemetry per provider and per model alongside concurrent
+  live account balances/quotas for OpenCode Console/Go, OpenRouter, and DeepSeek.
+- **Hands-on interactive tour upgrade** (`TOURS.core` v4, `TOURS.workbench` v3):
+  automatically opens Studio Live Preview (launch config + `Select (⌘I)` / `768`/`390`
+  viewports), Git Diffs & AI Commits, and App & Binary Inspector inputs/AI tools/tabs,
+  including safe isolated demo canvases when starting with an empty workspace.
+- **README screenshots** under `docs/screenshots/` showcasing Obsidian dark theme, Bone
+  light theme, Studio Live Preview, Git Diffs, App & Binary Inspector, and Usage.
+
+### Changed
+
+- Refined tour modal/popover spacing, keyboard focus rings, interactive hint scoping
+  within spotlight cutouts, and responsive 2×2 KPI layout in **Settings → Usage**.
+- Hardened `.github/workflows/release.yml` so Linux and Windows CLI archives still
+  upload cleanly even if another platform matrix runner fails to acquire.
+
 ## [1.1.0] — 2026-11-30
 
 Full **Kern** rebrand, Antigravity CLI support, Settings overhaul, interactive guided

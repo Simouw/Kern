@@ -118,6 +118,7 @@ jobs:
 
   publish-cli:
     needs: [bundle, cli]
+    if: ${{ !cancelled() && (needs.cli.result == 'success' || needs.cli.result == 'failure') && (needs.bundle.result == 'success' || needs.bundle.result == 'failure') }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/download-artifact@v4
@@ -127,4 +128,12 @@ jobs:
       - name: Upload standalone CLI assets to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" cli-artifacts/* --clobber
+        run: |
+          if ! gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release create "${{ github.ref_name }}" --title "Kern ${{ github.ref_name }}" --notes "See CHANGELOG.md for the full release notes."
+          fi
+          shopt -s nullglob
+          files=(cli-artifacts/*)
+          if [ ${#files[@]} -gt 0 ]; then
+            gh release upload "${{ github.ref_name }}" "${files[@]}" --clobber
+          fi
