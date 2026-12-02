@@ -13,6 +13,8 @@ The developer environment and all repository documentation are English. The
 application itself is bilingual: **English and French** are both supported, and the
 language can be changed in **Settings → Appearance**.
 
+![Kern Workbench](docs/screenshots/workbench.png)
+
 > **Status:** engine, storage, HTTP server, OpenAI Chat Completions, Anthropic
 > Messages, Antigravity CLI (`agy acp`), tools, Console/Go auth, built-in MCP
 > (`kern-skills` built-in skill library), stdio/HTTP MCP client,
@@ -154,6 +156,8 @@ In **Settings → Permissions**, “never ask” executes sensitive actions with
 confirmation; `deny` rules, workspace confinement and sensitive-file protection
 remain active.
 
+![Multi-provider Usage Dashboard](docs/screenshots/usage.png)
+
 ### Session API
 
 - `POST /api/session` creates a session;
@@ -185,6 +189,8 @@ the **real project** (no copy, no merge):
 An optional dev-server command and port run behind the HTTP proxy. The preview
 inspector is bilingual and follows the application language.
 
+![Kern Studio Live App Preview](docs/screenshots/studio.png)
+
 Details and limits: [`docs/STUDIO.md`](docs/STUDIO.md).
 
 ## Git
@@ -204,6 +210,8 @@ Git shortcut next to a project.
 
 `gix` provides the model, status and revisions; operations it does not expose yet go
 through the `git` executable. Details: [`docs/GIT.md`](docs/GIT.md).
+
+![Kern Integrated Git View](docs/screenshots/git.png)
 
 ## Internal MCP & Built-in Skills
 
@@ -226,6 +234,8 @@ The App & Binary Inspector and the `re` agent use the pure-Rust `kern-re` engine
 
 The inspector separates **Public Web Only** (Clean Room external behavior) from
 **Full Inspection** (Deep binary & bundle analysis). See [`docs/REVERSE_ENGINEERING.md`](docs/REVERSE_ENGINEERING.md).
+
+![Kern App & Binary Inspector](docs/screenshots/inspector.png)
 
 ## Security and limits
 
@@ -306,6 +316,8 @@ Run the UI build before Rust tests: `kern-server` embeds `ui/dist` at compile ti
   `t("key")`; hardcoded user-facing English or French is not accepted.
 - `cd ui && npm run check:i18n` verifies that both dictionaries have the same keys
   and no duplicate entries.
+
+![Kern Bone Light Theme](docs/screenshots/workbench-bone.png)
 
 ## Documentation
 
