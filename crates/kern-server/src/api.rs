@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,11 +18,11 @@ use kern_schema::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
 
 use crate::snapshot;
 use crate::{AppState, PendingApprovals, PendingPermission};
 
+#[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,
     pub message: String,
@@ -178,7 +178,7 @@ pub async fn create_project(
     Json(body): Json<CreateProject>,
 ) -> ApiResult<Json<Value>> {
     let directory = match body.directory {
-        Some(directory) => PathBuf::from(directory),
+        Some(directory) => crate::workspace_api::expand_user_path(&directory),
         None => {
             std::env::current_dir().map_err(|error| ApiError::bad_request(error.to_string()))?
         }
@@ -2419,41 +2419,471 @@ pub async fn get_config(State(state): State<AppState>) -> ApiResult<Json<Value>>
     Ok(Json(json!(config)))
 }
 
-pub async fn usage(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageQuery {
+    #[serde(default)]
+    pub days: Option<u32>,
+}
+
+#[derive(Clone)]
+struct CatalogProviderMeta {
+    name: String,
+    integration_id: String,
+    env: Vec<String>,
+    model_names: HashMap<String, String>,
+    model_count: usize,
+}
+
+fn resolve_provider_token(
+    state: &AppState,
+    integration_id: &str,
+    env_vars: &[String],
+) -> Option<String> {
+    if let Some(creds) = &state.credentials {
+        if let Ok(Some(record)) = creds.load(integration_id) {
+            let tok = record.secret.access_token.trim();
+            if !tok.is_empty() {
+                return Some(tok.to_string());
+            }
+        }
+    }
+    for key in env_vars {
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+async fn fetch_openrouter_quota(http: &reqwest::Client, token: String) -> Option<Value> {
+    let key_resp = http
+        .get("https://openrouter.ai/api/v1/key")
+        .bearer_auth(&token)
+        .send()
+        .await
+        .ok()?;
+    if !key_resp.status().is_success() {
+        return None;
+    }
+    let key_json: Value = key_resp.json().await.ok()?;
+    let data = key_json.get("data").unwrap_or(&key_json);
+    let usage = data.get("usage").and_then(Value::as_f64);
+    let limit = data.get("limit").and_then(Value::as_f64);
+    let limit_remaining = data.get("limit_remaining").and_then(Value::as_f64);
+    let limit_reset = data
+        .get("limit_reset")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let is_free_tier = data.get("is_free_tier").and_then(Value::as_bool);
+
+    let mut total_credits = None;
+    let mut total_usage = None;
+    if limit.is_none() {
+        if let Ok(cred_resp) = http
+            .get("https://openrouter.ai/api/v1/credits")
+            .bearer_auth(&token)
+            .send()
+            .await
+        {
+            if cred_resp.status().is_success() {
+                if let Ok(cred_json) = cred_resp.json::<Value>().await {
+                    let cdata = cred_json.get("data").unwrap_or(&cred_json);
+                    total_credits = cdata.get("total_credits").and_then(Value::as_f64);
+                    total_usage = cdata.get("total_usage").and_then(Value::as_f64);
+                }
+            }
+        }
+    }
+
+    Some(json!({
+        "kind": "openrouter",
+        "usage": usage,
+        "limit": limit,
+        "limitRemaining": limit_remaining,
+        "limitReset": limit_reset,
+        "isFreeTier": is_free_tier,
+        "totalCredits": total_credits,
+        "totalUsage": total_usage,
+    }))
+}
+
+async fn fetch_deepseek_quota(http: &reqwest::Client, token: String) -> Option<Value> {
+    let resp = http
+        .get("https://api.deepseek.com/user/balance")
+        .bearer_auth(&token)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    let balances: Vec<Value> = body
+        .get("balance_infos")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|entry| {
+                    json!({
+                        "currency": entry.get("currency").and_then(Value::as_str).unwrap_or("USD"),
+                        "totalBalance": entry.get("total_balance").and_then(Value::as_str).unwrap_or("0"),
+                        "grantedBalance": entry.get("granted_balance").and_then(Value::as_str).unwrap_or("0"),
+                        "toppedUpBalance": entry.get("topped_up_balance").and_then(Value::as_str).unwrap_or("0"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(json!({
+        "kind": "deepseek",
+        "isAvailable": body.get("is_available").and_then(Value::as_bool).unwrap_or(false),
+        "balances": balances,
+    }))
+}
+
+async fn fetch_opencode_quota(
+    state: &AppState,
+) -> (
+    bool,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<kern_auth::GoUsage>,
+    Vec<Value>,
+) {
     let Some(credentials) = &state.credentials else {
-        return Ok(Json(json!({"connected": false})));
+        return (false, None, None, None, None, Vec::new());
     };
-    let Some(record) = credentials.load("opencode")? else {
-        return Ok(Json(json!({"connected": false})));
+    let Ok(Some(record)) = credentials.load("opencode") else {
+        return (false, None, None, None, None, Vec::new());
     };
     let server = record
         .secret
         .server
         .clone()
         .unwrap_or_else(|| "https://opencode.ai/console".into());
+    if std::env::var_os("KERN_CATALOG_OFFLINE").is_some() {
+        return (
+            true,
+            Some(server),
+            record.secret.org_id,
+            record.secret.org_name,
+            None,
+            Vec::new(),
+        );
+    }
     let client = ConsoleClient::new(server.clone());
-    let Some(record) = credentials
-        .ensure_fresh("opencode", &client, 60_000)
-        .await?
-    else {
-        return Ok(Json(json!({"connected": false})));
+    let Ok(Some(fresh)) = credentials.ensure_fresh("opencode", &client, 60_000).await else {
+        return (false, None, None, None, None, Vec::new());
     };
-    let access = record.secret.access_token.clone();
-    let org = record.secret.org_id.clone();
-    let go = match &org {
-        Some(org) => client.go_usage(&access, org).await.ok().flatten(),
-        None => None,
+    let access = fresh.secret.access_token.clone();
+    let org = fresh.secret.org_id.clone();
+    let org_name = fresh.secret.org_name.clone();
+    let (go, budgets) = tokio::join!(
+        async {
+            match &org {
+                Some(org) => client.go_usage(&access, org).await.ok().flatten(),
+                None => None,
+            }
+        },
+        async {
+            client
+                .budgets(&access, org.as_deref())
+                .await
+                .unwrap_or_default()
+        }
+    );
+    (true, Some(server), org, org_name, go, budgets)
+}
+
+pub async fn usage(
+    State(state): State<AppState>,
+    Query(query): Query<UsageQuery>,
+) -> ApiResult<Json<Value>> {
+    let since_ms = query
+        .days
+        .filter(|&d| d > 0)
+        .map(|d| kern_schema::now_ms() - i64::from(d) * 86_400_000);
+    let aggregate = state.store.provider_usage(since_ms)?;
+
+    let catalog_meta: BTreeMap<String, CatalogProviderMeta> = {
+        let guard = state
+            .catalog
+            .read()
+            .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "catalog unavailable"))?;
+        guard
+            .models
+            .providers
+            .iter()
+            .map(|(id, p)| {
+                let integration_id = p.integration_id.clone().unwrap_or_else(|| p.id.clone());
+                let model_names = p
+                    .models
+                    .iter()
+                    .map(|(mid, m)| (mid.clone(), m.name.clone()))
+                    .collect();
+                (
+                    id.clone(),
+                    CatalogProviderMeta {
+                        name: p.name.clone(),
+                        integration_id,
+                        env: p.env.clone(),
+                        model_names,
+                        model_count: p.models.len(),
+                    },
+                )
+            })
+            .collect()
     };
-    let budgets = client
-        .budgets(&access, org.as_deref())
-        .await
+
+    let cred_metas = state
+        .credentials
+        .as_ref()
+        .and_then(|c| c.list().ok())
         .unwrap_or_default();
+    let mut cred_by_integration: HashMap<String, kern_storage::CredentialMeta> = HashMap::new();
+    for meta in cred_metas {
+        if meta.active {
+            cred_by_integration
+                .entry(meta.integration_id.clone())
+                .or_insert(meta);
+        }
+    }
+
+    let agy_installed = crate::antigravity::find_agy_binary().is_some();
+    let offline = std::env::var_os("KERN_CATALOG_OFFLINE").is_some();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap_or_default();
+
+    let openrouter_tok = if offline {
+        None
+    } else {
+        catalog_meta
+            .get("openrouter")
+            .and_then(|m| resolve_provider_token(&state, &m.integration_id, &m.env))
+            .or_else(|| {
+                resolve_provider_token(&state, "openrouter", &["OPENROUTER_API_KEY".into()])
+            })
+    };
+    let deepseek_tok = if offline {
+        None
+    } else {
+        catalog_meta
+            .get("deepseek")
+            .and_then(|m| resolve_provider_token(&state, &m.integration_id, &m.env))
+            .or_else(|| resolve_provider_token(&state, "deepseek", &["DEEPSEEK_API_KEY".into()]))
+    };
+
+    let (
+        (opencode_ok, opencode_server, opencode_org, opencode_org_name, go, budgets),
+        openrouter_quota,
+        deepseek_quota,
+    ) = tokio::join!(
+        fetch_opencode_quota(&state),
+        async {
+            match openrouter_tok {
+                Some(tok) => fetch_openrouter_quota(&http, tok).await,
+                None => None,
+            }
+        },
+        async {
+            match deepseek_tok {
+                Some(tok) => fetch_deepseek_quota(&http, tok).await,
+                None => None,
+            }
+        }
+    );
+
+    let mut usage_by_provider: HashMap<String, kern_storage::ProviderUsageSummary> = aggregate
+        .providers
+        .iter()
+        .map(|p| (p.provider_id.clone(), p.clone()))
+        .collect();
+
+    let mut candidate_ids: BTreeMap<String, ()> = BTreeMap::new();
+    for id in usage_by_provider.keys() {
+        candidate_ids.insert(id.clone(), ());
+    }
+    for (id, meta) in &catalog_meta {
+        let env_var = meta.env.iter().find(|k| {
+            std::env::var(k)
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false)
+        });
+        let has_cred = cred_by_integration.contains_key(&meta.integration_id);
+        let is_agy = id == crate::antigravity::PROVIDER_ID && agy_installed;
+        if has_cred || env_var.is_some() || is_agy {
+            candidate_ids.insert(id.clone(), ());
+        }
+    }
+    for integ in cred_by_integration.keys() {
+        let already_mapped = catalog_meta
+            .values()
+            .any(|meta| meta.integration_id == *integ);
+        if !already_mapped {
+            candidate_ids.insert(integ.clone(), ());
+        }
+    }
+
+    let mut connected_providers: usize = 0;
+    let mut providers_out: Vec<(u64, u64, bool, String, Value)> = Vec::new();
+    let has_opencode_go = candidate_ids.contains_key("opencode-go");
+
+    for id in candidate_ids.keys() {
+        let meta = catalog_meta.get(id);
+        let integration = meta
+            .map(|m| m.integration_id.as_str())
+            .unwrap_or(id.as_str());
+        let cred = cred_by_integration.get(integration);
+        let env_hit = meta.and_then(|m| {
+            m.env.iter().find(|k| {
+                std::env::var(k)
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(false)
+            })
+        });
+        let is_agy = id == crate::antigravity::PROVIDER_ID && agy_installed;
+        let configured = cred.is_some() || env_hit.is_some() || is_agy;
+        if configured {
+            connected_providers += 1;
+        }
+
+        let (connection_method, connection_detail) = if is_agy {
+            (
+                "cli",
+                Some(format!(
+                    "agy · {} models",
+                    meta.map(|m| m.model_count).unwrap_or(0)
+                )),
+            )
+        } else if let Some(c) = cred {
+            let method = match c.method_id.as_deref() {
+                Some("device") => "device",
+                _ => "key",
+            };
+            let detail = c
+                .metadata
+                .get("orgName")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| c.label.clone());
+            (method, Some(detail))
+        } else if let Some(env_name) = env_hit {
+            ("env", Some(env_name.clone()))
+        } else {
+            ("none", None)
+        };
+
+        let local = usage_by_provider.remove(id);
+        let requests = local.as_ref().map(|u| u.requests).unwrap_or(0);
+        let sessions = local.as_ref().map(|u| u.sessions).unwrap_or(0);
+        let cost = local.as_ref().map(|u| u.cost).unwrap_or(0.0);
+        let last_used = local.as_ref().map(|u| u.last_used).filter(|&t| t > 0);
+        let tokens = local.as_ref().map(|u| u.tokens).unwrap_or_default();
+        let total_tokens = tokens.total();
+
+        let models: Vec<Value> = local
+            .map(|u| {
+                u.models
+                    .into_iter()
+                    .map(|m| {
+                        let m_name = meta
+                            .and_then(|c| c.model_names.get(&m.model_id).cloned())
+                            .unwrap_or_else(|| m.model_id.clone());
+                        json!({
+                            "id": m.model_id,
+                            "name": m_name,
+                            "requests": m.requests,
+                            "cost": m.cost,
+                            "tokens": m.tokens,
+                            "totalTokens": m.tokens.total(),
+                            "lastUsed": m.last_used,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let quota = if id == "openrouter" {
+            openrouter_quota.clone()
+        } else if id == "deepseek" {
+            deepseek_quota.clone()
+        } else if opencode_ok
+            && ((has_opencode_go && id == "opencode-go") || (!has_opencode_go && id == "opencode"))
+            && (go.is_some() || !budgets.is_empty())
+        {
+            Some(json!({
+                "kind": "opencode",
+                "org": {"id": opencode_org, "name": opencode_org_name},
+                "go": go,
+                "budgets": budgets,
+            }))
+        } else {
+            None
+        };
+
+        let display_name = meta.map(|m| m.name.clone()).unwrap_or_else(|| id.clone());
+        let has_quota = quota.is_some();
+
+        providers_out.push((
+            total_tokens,
+            requests,
+            has_quota || configured,
+            display_name.to_lowercase(),
+            json!({
+                "id": id,
+                "name": display_name,
+                "integrationId": integration,
+                "configured": configured,
+                "connectionMethod": connection_method,
+                "connectionDetail": connection_detail,
+                "modelCount": meta.map(|m| m.model_count).unwrap_or(0),
+                "requests": requests,
+                "sessions": sessions,
+                "cost": cost,
+                "tokens": tokens,
+                "totalTokens": total_tokens,
+                "lastUsed": last_used,
+                "models": models,
+                "quota": quota,
+            }),
+        ));
+    }
+
+    providers_out.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+    let providers_json: Vec<Value> = providers_out.into_iter().map(|entry| entry.4).collect();
+    let used_providers = aggregate.providers.len();
+
     Ok(Json(json!({
-        "connected": true,
-        "server": server,
-        "org": {"id": org, "name": record.secret.org_name},
+        "connected": opencode_ok,
+        "opencodeConnected": opencode_ok,
+        "server": opencode_server,
+        "org": {"id": opencode_org, "name": opencode_org_name},
         "go": go,
         "budgets": budgets,
+        "days": query.days,
+        "summary": {
+            "connectedProviders": connected_providers,
+            "usedProviders": used_providers,
+            "totalRequests": aggregate.total_requests,
+            "totalSessions": aggregate.total_sessions,
+            "totalCost": aggregate.total_cost,
+            "totalTokens": aggregate.total_tokens,
+            "totalTokenCount": aggregate.total_tokens.total(),
+        },
+        "providers": providers_json,
     })))
 }
 

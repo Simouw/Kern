@@ -9,6 +9,7 @@ import Timeline from "./Timeline";
 const StudioPanel = lazy(() => import("../components/StudioPanel"));
 import { ChatGroups, SortSwitch } from "./Sidebar";
 import { startTour } from "./tour/TourController";
+import { TOUR_DEMO_SESSION, tourStudioDemoMode } from "./tour/tourSignals";
 import {
   activeProject,
   blockingEntries,
@@ -255,8 +256,11 @@ export default function ChatStage() {
         </div>
       </header>
 
-      <Show when={session()} fallback={<ChatListStage />}>
-        <Show when={session()!.readOnly}>
+      <Show
+        when={session() || (studioOpen() && tourStudioDemoMode() !== "off" && window.innerWidth > 819)}
+        fallback={<ChatListStage />}
+      >
+        <Show when={session()?.readOnly}>
           <div class="rc-readonly-banner">
             <Icon name="lock" size={13} />
             <span>{t("kern.importedReadonly")}</span>
@@ -296,7 +300,7 @@ export default function ChatStage() {
               <Suspense fallback={<div class="preview-preview-pane" aria-busy="true" />}>
                 <StudioPanel
                   t={t}
-                  session={session()!}
+                  session={session() ?? TOUR_DEMO_SESSION}
                   focus={!studioChatVisible()}
                   chatVisible={studioChatVisible()}
                   onToggleFocus={() => setStudioChatVisible((v) => !v)}
@@ -329,7 +333,7 @@ export default function ChatStage() {
               />
               <section class="preview-chat-pane">
                 <Show
-                  when={timeline().length > 0}
+                  when={session() && timeline().length > 0}
                   fallback={<EmptyWelcomeStage compact />}
                 >
                   <Timeline
@@ -337,7 +341,7 @@ export default function ChatStage() {
                     busy={busy()}
                     onOpenGit={openGitForSession}
                   />
-                  <Show when={permission()}>
+                  <Show when={session() && permission()}>
                     {(request) => (
                       <ApprovalCard
                         request={request()}

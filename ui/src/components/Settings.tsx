@@ -16,11 +16,15 @@ import {
   type PluginInfo,
   type Project,
   type ProviderInfo,
+  type ProviderQuota,
+  type ProviderUsageEntry,
+  type UsageReport,
 } from "../api";
 import type { Lang, T } from "../i18n";
 import { notify } from "../toast";
 import { BrandIcon, BRAND_COLORS, Icon, type IconName } from "../kern/icons";
-import { providerBrand } from "../kern/store";
+import { pickFolder } from "../kern/FolderPickerModal";
+import { openProject, providerBrand } from "../kern/store";
 import { isTourCompleted, startTour } from "../kern/tour/TourController";
 import { TOURS } from "../kern/tour/tours";
 import {
@@ -65,13 +69,6 @@ type Props = {
   onCatalogChanged: () => void;
   onConfigChanged?: () => void;
   onOpenSpace?: (id: string) => void;
-};
-
-type Usage = {
-  connected: boolean;
-  org?: { id?: string; name?: string };
-  go?: { rolling: Meter; weekly: Meter; monthly: Meter };
-  budgets?: unknown[];
 };
 
 type NavItem = {
@@ -171,7 +168,10 @@ function readInitialSection(propSection?: SettingsSection): SettingsSection {
 export default function Settings(props: Props) {
   const [section, setSection] = createSignal<SettingsSection>(readInitialSection(props.initialSection));
   const [settingsQuery, setSettingsQuery] = createSignal("");
-  const [usage, setUsage] = createSignal<Usage | null>(null);
+  const [usage, setUsage] = createSignal<UsageReport | null>(null);
+  const [usageDays, setUsageDays] = createSignal<number>(30);
+  const [usageLoading, setUsageLoading] = createSignal(false);
+  const [expandedUsageModels, setExpandedUsageModels] = createSignal<Record<string, boolean>>({});
   const [auth, setAuth] = createSignal<AuthState | null>(null);
   const [device, setDevice] = createSignal<DeviceStart | null>(null);
   const [paneError, setPaneError] = createSignal("");
@@ -282,6 +282,24 @@ export default function Settings(props: Props) {
       setAgyLoggingIn(false);
     }
   }
+
+  async function refreshUsage(days = usageDays()) {
+    setUsageLoading(true);
+    try {
+      const next = await api.usage(days > 0 ? days : undefined);
+      setUsage(next);
+    } catch {
+      // ignore transient refresh failure
+    } finally {
+      setUsageLoading(false);
+    }
+  }
+
+  createEffect(() => {
+    if (section() === "usage") {
+      void refreshUsage(usageDays());
+    }
+  });
 
   createEffect(() => {
     if (section() === "mcp") void loadMcp();
@@ -559,7 +577,7 @@ export default function Settings(props: Props) {
         if (result.status === "connected") {
           setDevice(null);
           refreshAuth();
-          void api.usage().then(setUsage).catch(() => undefined);
+          void refreshUsage(usageDays());
           props.onProvidersChanged();
           notify(props.t("settings.connected"), { tone: "success" });
           return;
@@ -576,7 +594,7 @@ export default function Settings(props: Props) {
     setPaneError("");
     await authApi.logout("opencode").catch(() => undefined);
     refreshAuth();
-    setUsage(null);
+    void refreshUsage(usageDays());
     props.onProvidersChanged();
   }
 
@@ -594,12 +612,38 @@ export default function Settings(props: Props) {
     }
   }
 
-  function meterList(u: Usage) {
-    if (!u.go) return [];
+  function formatTokens(n: number) {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}k`;
+    return String(n);
+  }
+
+  function formatUsd(cost: number) {
+    if (!Number.isFinite(cost) || cost <= 0) return "$0.00";
+    return cost >= 0.01 ? `$${cost.toFixed(2)}` : `$${cost.toFixed(4)}`;
+  }
+
+  function usageMethodLabel(entry: ProviderUsageEntry) {
+    switch (entry.connectionMethod) {
+      case "cli":
+        return props.t("settings.usageMethodCli");
+      case "device":
+        return props.t("settings.usageMethodDevice");
+      case "key":
+        return props.t("settings.usageMethodKey");
+      case "env":
+        return props.t("settings.usageMethodEnv");
+      default:
+        return props.t("settings.usageMethodPast");
+    }
+  }
+
+  function opencodeMeters(go?: { rolling: Meter; weekly: Meter; monthly: Meter } | null) {
+    if (!go) return [];
     return [
-      { key: props.t("settings.rolling"), meter: u.go.rolling },
-      { key: props.t("settings.weekly"), meter: u.go.weekly },
-      { key: props.t("settings.monthly"), meter: u.go.monthly },
+      { key: props.t("settings.rolling"), meter: go.rolling },
+      { key: props.t("settings.weekly"), meter: go.weekly },
+      { key: props.t("settings.monthly"), meter: go.monthly },
     ];
   }
 
@@ -1011,9 +1055,28 @@ export default function Settings(props: Props) {
             <section class="settings-block">
               <div class="section-head">
                 <p class="micro">{props.t("kern.spaces")}</p>
-                <span class="settings-count-label tabular">
-                  {spaces().length === 1 ? props.t("settings.spaceOne") : props.t("settings.spacesCount", { count: spaces().length })}
-                </span>
+                <div class="row">
+                  <span class="settings-count-label tabular">
+                    {spaces().length === 1 ? props.t("settings.spaceOne") : props.t("settings.spacesCount", { count: spaces().length })}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn primary small"
+                    onClick={() => {
+                      void pickFolder().then(async (picked) => {
+                        if (!picked) return;
+                        try {
+                          await openProject(picked);
+                          setSpaces(await api.projects());
+                        } catch (cause) {
+                          setPaneError(cause instanceof Error ? cause.message : String(cause));
+                        }
+                      });
+                    }}
+                  >
+                    <Icon name="plus" size={12} /> {props.t("kern.addProjectConfirm")}
+                  </button>
+                </div>
               </div>
               <p class="settings-copy">{props.t("settings.spacesHint")}</p>
               <div class="provider-list">
@@ -1816,60 +1879,333 @@ export default function Settings(props: Props) {
 
           <Show when={section() === "usage"}>
             <section class="settings-block">
-              <div class="section-head">
-                <p class="micro">{props.t("settings.usage")}</p>
+              <div class="section-head usage-section-head">
+                <div>
+                  <p class="micro">{props.t("settings.usage")}</p>
+                  <p class="settings-copy" style={{ margin: "4px 0 0" }}>
+                    {props.t("settings.usageOverviewSub")}
+                  </p>
+                </div>
                 <div class="row">
+                  <div class="segmented" role="group" aria-label={props.t("settings.usagePeriod")}>
+                    {(
+                      [
+                        [1, props.t("settings.period24h")],
+                        [7, props.t("settings.period7d")],
+                        [30, props.t("settings.period30d")],
+                        [0, props.t("settings.periodAll")],
+                      ] as [number, string][]
+                    ).map(([days, label]) => (
+                      <button
+                        type="button"
+                        classList={{ active: usageDays() === days }}
+                        onClick={() => setUsageDays(days)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="button"
                     class="btn ghost small"
-                    onClick={() => void api.usage().then(setUsage).catch(() => undefined)}
+                    disabled={usageLoading()}
+                    onClick={() => void refreshUsage(usageDays())}
                   >
                     <Icon name="refresh" size={12} /> {props.t("settings.refresh")}
                   </button>
-                  <span class="settings-count-label">
-                    {usage()?.connected ? props.t("settings.connected") : props.t("settings.disconnected")}
+                </div>
+              </div>
+
+              <div class="usage-kpi-grid">
+                <div class="usage-kpi-card">
+                  <span class="usage-kpi-label">{props.t("settings.usageTotalTokens")}</span>
+                  <strong class="usage-kpi-value tabular">
+                    {formatTokens(usage()?.summary?.totalTokenCount ?? 0)}
+                  </strong>
+                  <span class="usage-kpi-sub tabular">
+                    {formatTokens(usage()?.summary?.totalTokens.input ?? 0)} {props.t("settings.usageIn")} ·{" "}
+                    {formatTokens(usage()?.summary?.totalTokens.output ?? 0)} {props.t("settings.usageOut")}
+                  </span>
+                </div>
+                <div class="usage-kpi-card">
+                  <span class="usage-kpi-label">{props.t("settings.usageEstCost")}</span>
+                  <strong class="usage-kpi-value tabular">
+                    {formatUsd(usage()?.summary?.totalCost ?? 0)}
+                  </strong>
+                  <span class="usage-kpi-sub">
+                    {props.t("settings.usageCostNote")}
+                  </span>
+                </div>
+                <div class="usage-kpi-card">
+                  <span class="usage-kpi-label">{props.t("settings.usageTurns")}</span>
+                  <strong class="usage-kpi-value tabular">
+                    {usage()?.summary?.totalRequests ?? 0}
+                  </strong>
+                  <span class="usage-kpi-sub tabular">
+                    {props.t("settings.usageSessionsCount", {
+                      count: usage()?.summary?.totalSessions ?? 0,
+                    })}
+                  </span>
+                </div>
+                <div class="usage-kpi-card">
+                  <span class="usage-kpi-label">{props.t("settings.usageActiveProviders")}</span>
+                  <strong class="usage-kpi-value tabular">
+                    {usage()?.summary?.connectedProviders ?? 0}
+                  </strong>
+                  <span class="usage-kpi-sub tabular">
+                    {props.t("settings.usageUsedCount", {
+                      count: usage()?.summary?.usedProviders ?? 0,
+                    })}
                   </span>
                 </div>
               </div>
-              <Show when={usage()?.connected}>
-                <Show when={usage()?.org?.name ?? usage()?.org?.id}>
-                  {(orgLabel) => (
-                    <div class="usage-org-row">
-                      <span class="usage-org-name">{orgLabel()}</span>
-                      <span class="settings-count-label">{props.t("settings.workspace")}</span>
+
+              <Show
+                when={(usage()?.providers?.length ?? 0) > 0}
+                fallback={
+                  <div class="usage-empty-panel">
+                    <p class="usage-empty-hint">{props.t("settings.usageHint")}</p>
+                    <div class="row">
+                      <button
+                        type="button"
+                        class="btn primary small"
+                        onClick={() => selectSection("providers")}
+                      >
+                        {props.t("settings.connect")}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn ghost small"
+                        onClick={() => selectSection("connection")}
+                      >
+                        {props.t("settings.openConnection")}
+                      </button>
                     </div>
-                  )}
-                </Show>
-                <Show
-                  when={usage() && meterList(usage()!).length > 0}
-                  fallback={
-                    <p class="usage-empty-hint">
-                      {props.t("settings.noMeters")}
-                      {usage()?.budgets?.length ? ` · ${props.t("settings.budgetRules", { count: usage()!.budgets!.length })}` : "."}
-                    </p>
-                  }
-                >
-                  <div class="meters">
-                    <For each={usage() ? meterList(usage()!) : []}>
-                      {(entry) => (
-                        <div class="meter-row">
-                          <span class="micro">{entry.key}</span>
-                          <div class="meter">
-                            <span style={{ width: `${Math.min(100, entry.meter.percent)}%` }} />
-                          </div>
-                          <span class="micro tabular">{entry.meter.percent.toFixed(1)}%</span>
-                          <span class="micro faint">{entry.meter.status}</span>
-                        </div>
-                      )}
-                    </For>
                   </div>
-                </Show>
-              </Show>
-              <Show when={!usage() || !usage()?.connected}>
-                <p class="usage-empty-hint">{props.t("settings.usageHint")}</p>
-                <button type="button" class="btn primary small auth-connect-btn" onClick={() => selectSection("connection")}>
-                  {props.t("settings.connect")}
-                </button>
+                }
+              >
+                <div class="usage-providers-list">
+                  <For each={usage()?.providers ?? []}>
+                    {(entry) => {
+                      const brand = () => providerBrand(entry.id);
+                      const showAllModels = () => Boolean(expandedUsageModels()[entry.id]);
+                      const visibleModels = () =>
+                        showAllModels() ? entry.models : entry.models.slice(0, 4);
+                      const cacheTotal = () =>
+                        entry.tokens.cacheRead + entry.tokens.cacheWrite;
+                      return (
+                        <article class="usage-provider-card">
+                          <div class="usage-provider-head">
+                            <div class="usage-provider-ident">
+                              <span class="provider-brand" style={{ color: BRAND_COLORS[brand()] ?? "var(--text-secondary)" }}>
+                                <BrandIcon name={brand()} size={16} color={BRAND_COLORS[brand()] ?? "currentColor"} />
+                              </span>
+                              <div class="usage-provider-copy">
+                                <div class="usage-provider-title-row">
+                                  <span class="usage-provider-name">{entry.name}</span>
+                                </div>
+                                <span class="usage-provider-meta">
+                                  {usageMethodLabel(entry)}
+                                  {entry.connectionDetail ? ` · ${entry.connectionDetail}` : ""}
+                                </span>
+                              </div>
+                            </div>
+                            <div class="usage-provider-totals">
+                              <Show
+                                when={entry.requests > 0 || entry.totalTokens > 0}
+                                fallback={
+                                  <span class="usage-ready-label">
+                                    {entry.configured
+                                      ? props.t("settings.usageReady")
+                                      : props.t("settings.disconnected")}
+                                  </span>
+                                }
+                              >
+                                <span class="usage-total-tokens tabular">
+                                  {formatTokens(entry.totalTokens)} {props.t("settings.usageTokensShort")}
+                                </span>
+                                <span class="usage-total-cost tabular">
+                                  {entry.cost > 0 ? formatUsd(entry.cost) : `${entry.requests} ${props.t("settings.usageTurnsShort")}`}
+                                </span>
+                              </Show>
+                            </div>
+                          </div>
+
+                          {/* Live remote quota / balance when supported by provider */}
+                          <Show when={entry.quota}>
+                            {(q) => (
+                              <div class="usage-quota-box">
+                                <Show when={q().kind === "opencode" ? (q() as Extract<ProviderQuota, { kind: "opencode" }>) : undefined}>
+                                  {(oc) => (
+                                    <>
+                                      <Show when={oc().org?.name ?? oc().org?.id}>
+                                        {(orgLabel) => (
+                                          <div class="usage-org-row">
+                                            <span class="usage-org-name">{orgLabel()}</span>
+                                            <span class="settings-count-label">{props.t("settings.workspace")}</span>
+                                          </div>
+                                        )}
+                                      </Show>
+                                      <Show when={opencodeMeters(oc().go).length > 0}>
+                                        <div class="meters">
+                                          <For each={opencodeMeters(oc().go)}>
+                                            {(m) => (
+                                              <div class="meter-row">
+                                                <span class="micro">{m.key}</span>
+                                                <div class="meter">
+                                                  <span style={{ width: `${Math.min(100, m.meter.percent)}%` }} />
+                                                </div>
+                                                <span class="micro tabular">{m.meter.percent.toFixed(1)}%</span>
+                                                <span class="micro faint">{m.meter.status}</span>
+                                              </div>
+                                            )}
+                                          </For>
+                                        </div>
+                                      </Show>
+                                    </>
+                                  )}
+                                </Show>
+
+                                <Show when={q().kind === "openrouter" ? (q() as Extract<ProviderQuota, { kind: "openrouter" }>) : undefined}>
+                                  {(or) => {
+                                    const pct = () => {
+                                      if (or().limit && or().limit! > 0 && or().usage != null) {
+                                        return Math.min(100, (or().usage! / or().limit!) * 100);
+                                      }
+                                      if (or().totalCredits && or().totalCredits! > 0 && or().totalUsage != null) {
+                                        return Math.min(100, (or().totalUsage! / or().totalCredits!) * 100);
+                                      }
+                                      return null;
+                                    };
+                                    return (
+                                      <div class="usage-remote-stats">
+                                        <div class="usage-remote-row">
+                                          <span class="micro">{props.t("settings.usageAccountQuota")}</span>
+                                          <span class="micro tabular">
+                                            {or().limit != null
+                                              ? `${formatUsd(or().limitRemaining ?? Math.max(0, or().limit! - (or().usage ?? 0)))} ${props.t("settings.usageRemaining")} / ${formatUsd(or().limit!)}`
+                                              : or().totalCredits != null
+                                                ? `${formatUsd(Math.max(0, or().totalCredits! - (or().totalUsage ?? 0)))} ${props.t("settings.usageRemaining")}`
+                                                : `${formatUsd(or().usage ?? 0)} ${props.t("settings.usageSpent")}`}
+                                            {or().limitReset ? ` · ${or().limitReset}` : ""}
+                                          </span>
+                                        </div>
+                                        <Show when={pct() !== null}>
+                                          <div class="meter">
+                                            <span style={{ width: `${pct()!}%` }} />
+                                          </div>
+                                        </Show>
+                                      </div>
+                                    );
+                                  }}
+                                </Show>
+
+                                <Show when={q().kind === "deepseek" ? (q() as Extract<ProviderQuota, { kind: "deepseek" }>) : undefined}>
+                                  {(ds) => (
+                                    <div class="usage-remote-stats">
+                                      <div class="usage-remote-row">
+                                        <span class="micro">{props.t("settings.usageAccountBalance")}</span>
+                                        <span class="micro tabular">
+                                          {ds().balances.length > 0
+                                            ? ds()
+                                                .balances.map((b) => `${b.totalBalance} ${b.currency}`)
+                                                .join(" · ")
+                                            : ds().isAvailable
+                                              ? props.t("settings.connected")
+                                              : props.t("settings.disconnected")}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
+                                </Show>
+                              </div>
+                            )}
+                          </Show>
+
+                          <Show
+                            when={entry.requests > 0 || entry.totalTokens > 0}
+                            fallback={
+                              <p class="usage-provider-idle">
+                                {entry.configured ? props.t("settings.usageNoActivity") : props.t("settings.usageHint")}
+                              </p>
+                            }
+                          >
+                            <div class="usage-stats-strip">
+                              <div class="usage-stat-cell">
+                                <span>{props.t("settings.usageTurns")}</span>
+                                <strong class="tabular">{entry.requests}</strong>
+                              </div>
+                              <div class="usage-stat-cell">
+                                <span>{props.t("settings.usageInput")}</span>
+                                <strong class="tabular">{formatTokens(entry.tokens.input)}</strong>
+                              </div>
+                              <div class="usage-stat-cell">
+                                <span>{props.t("settings.usageOutput")}</span>
+                                <strong class="tabular">{formatTokens(entry.tokens.output)}</strong>
+                              </div>
+                              <Show when={cacheTotal() > 0}>
+                                <div class="usage-stat-cell">
+                                  <span>{props.t("settings.usageCache")}</span>
+                                  <strong class="tabular">{formatTokens(cacheTotal())}</strong>
+                                </div>
+                              </Show>
+                              <Show when={entry.tokens.reasoning > 0}>
+                                <div class="usage-stat-cell">
+                                  <span>{props.t("settings.usageReasoning")}</span>
+                                  <strong class="tabular">{formatTokens(entry.tokens.reasoning)}</strong>
+                                </div>
+                              </Show>
+                            </div>
+
+                            <Show when={entry.models.length > 0}>
+                              <div class="usage-models-list">
+                                <For each={visibleModels()}>
+                                  {(m) => (
+                                    <div class="usage-model-row">
+                                      <span class="usage-model-name" title={m.id}>{m.name}</span>
+                                      <span class="usage-model-stat tabular">
+                                        {m.requests}× · {formatTokens(m.totalTokens)} tok
+                                        {m.cost > 0 ? ` · ${formatUsd(m.cost)}` : ""}
+                                      </span>
+                                    </div>
+                                  )}
+                                </For>
+                                <Show when={entry.models.length > 4}>
+                                  <button
+                                    type="button"
+                                    class="link-btn usage-more-models"
+                                    onClick={() =>
+                                      setExpandedUsageModels((prev) => ({
+                                        ...prev,
+                                        [entry.id]: !prev[entry.id],
+                                      }))
+                                    }
+                                  >
+                                    {showAllModels()
+                                      ? props.t("settings.showLess")
+                                      : props.t("settings.usageShowAllModels", { count: entry.models.length })}
+                                  </button>
+                                </Show>
+                              </div>
+                            </Show>
+                          </Show>
+
+                          <Show when={!entry.configured}>
+                            <div class="usage-provider-foot">
+                              <button
+                                type="button"
+                                class="btn ghost small"
+                                onClick={() => selectSection(entry.id === "opencode" || entry.id === "antigravity" ? "connection" : "providers")}
+                              >
+                                {props.t("settings.connect")}
+                              </button>
+                            </div>
+                          </Show>
+                        </article>
+                      );
+                    }}
+                  </For>
+                </div>
               </Show>
             </section>
           </Show>

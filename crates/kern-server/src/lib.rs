@@ -242,6 +242,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/workspace/files", get(workspace_api::list_files))
         .route("/api/workspace/file", get(workspace_api::read_file))
+        .route("/api/fs/dirs", get(workspace_api::browse_directories))
+        .route("/api/fs/mkdir", post(workspace_api::create_directory))
         .route("/api/system/open-url", post(workspace_api::open_url))
         .route(
             "/api/sticky",

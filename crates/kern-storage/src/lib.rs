@@ -8,7 +8,7 @@
 pub mod import;
 mod migrations;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -17,10 +17,116 @@ use kern_schema::{
     ProjectId, Role, Session, SessionId, SessionState, StickyNote, Tokens,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub use import::{ImportOptions, ImportReport};
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsageSummary {
+    pub model_id: String,
+    pub requests: u64,
+    pub cost: f64,
+    pub tokens: Tokens,
+    pub last_used: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderUsageSummary {
+    pub provider_id: String,
+    pub requests: u64,
+    pub sessions: u64,
+    pub cost: f64,
+    pub tokens: Tokens,
+    pub last_used: i64,
+    pub models: Vec<ModelUsageSummary>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageAggregate {
+    pub total_requests: u64,
+    pub total_sessions: u64,
+    pub total_cost: f64,
+    pub total_tokens: Tokens,
+    pub providers: Vec<ProviderUsageSummary>,
+}
+
+fn resolve_provider_and_model(msg_data: &str, session_model_raw: Option<&str>) -> (String, String) {
+    let session_ref = session_model_raw.and_then(|raw| serde_json::from_str::<ModelRef>(raw).ok());
+    let msg_val: Value = serde_json::from_str(msg_data).unwrap_or(Value::Null);
+    if let Some(raw_model) = msg_val.get("model").and_then(Value::as_str) {
+        let trimmed = raw_model.trim();
+        if let Some((prov, model)) = trimmed.split_once('/') {
+            if !prov.is_empty() && !model.is_empty() {
+                return (prov.to_string(), model.to_string());
+            }
+        }
+        if !trimmed.is_empty() {
+            let prov = session_ref
+                .as_ref()
+                .map(|r| r.provider_id.clone())
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| "unknown".into());
+            return (prov, trimmed.to_string());
+        }
+    }
+    if let Some(r) = session_ref {
+        return (
+            if r.provider_id.is_empty() {
+                "unknown".into()
+            } else {
+                r.provider_id
+            },
+            if r.model_id.is_empty() {
+                "default".into()
+            } else {
+                r.model_id
+            },
+        );
+    }
+    ("unknown".into(), "default".into())
+}
+
+#[derive(Default)]
+struct ModelBucket {
+    requests: u64,
+    cost: f64,
+    tokens: Tokens,
+    last_used: i64,
+}
+
+#[derive(Default)]
+struct ProviderBucket {
+    requests: u64,
+    sessions: HashSet<String>,
+    cost: f64,
+    tokens: Tokens,
+    last_used: i64,
+    models: BTreeMap<String, ModelBucket>,
+}
+
+impl ProviderBucket {
+    fn record(&mut self, session_id: &str, model_id: String, tokens: &Tokens, cost: f64, ts: i64) {
+        self.requests += 1;
+        self.sessions.insert(session_id.to_string());
+        self.cost += cost;
+        self.tokens.add(tokens);
+        if ts > self.last_used {
+            self.last_used = ts;
+        }
+        let m = self.models.entry(model_id).or_default();
+        m.requests += 1;
+        m.cost += cost;
+        m.tokens.add(tokens);
+        if ts > m.last_used {
+            m.last_used = ts;
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -651,6 +757,158 @@ impl Store {
             return Err(Error::NotFound(id.to_string()));
         }
         Ok(())
+    }
+
+    /// Aggregates per-provider and per-model token, request, and cost usage
+    /// from recorded `step-finish` parts, falling back to `session_v2` totals
+    /// for imported or pre-part sessions without double-counting.
+    pub fn provider_usage(&self, since_ms: Option<i64>) -> Result<UsageAggregate> {
+        let db = self.db()?;
+        let mut buckets: BTreeMap<String, ProviderBucket> = BTreeMap::new();
+        let mut sessions_with_parts: HashSet<String> = HashSet::new();
+        let mut all_sessions: HashSet<String> = HashSet::new();
+
+        {
+            let mut stmt = db.prepare(
+                "SELECT p.session_id, p.time_created, p.data, m.data, s.model
+                 FROM session_part p
+                 JOIN session_message m ON m.id = p.message_id
+                 LEFT JOIN session_v2 s ON s.id = p.session_id
+                 WHERE p.type = 'step-finish'",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            })?;
+            for row in rows {
+                let (session_id, ts, part_raw, msg_raw, session_model) = row?;
+                sessions_with_parts.insert(session_id.clone());
+                if let Some(min_ts) = since_ms {
+                    if ts < min_ts {
+                        continue;
+                    }
+                }
+                let Ok(PartData::StepFinish { cost, tokens, .. }) =
+                    serde_json::from_str::<PartData>(&part_raw)
+                else {
+                    continue;
+                };
+                let (provider_id, model_id) =
+                    resolve_provider_and_model(&msg_raw, session_model.as_deref());
+                all_sessions.insert(session_id.clone());
+                buckets.entry(provider_id).or_default().record(
+                    &session_id,
+                    model_id,
+                    &tokens,
+                    cost,
+                    ts,
+                );
+            }
+        }
+
+        {
+            let mut stmt = db.prepare(
+                "SELECT id, model, cost, tokens_input, tokens_output, tokens_reasoning,
+                        tokens_cache_read, tokens_cache_write, time_updated
+                 FROM session_v2
+                 WHERE cost > 0 OR tokens_input > 0 OR tokens_output > 0
+                    OR tokens_reasoning > 0 OR tokens_cache_read > 0 OR tokens_cache_write > 0",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, f64>(2)?,
+                    Tokens {
+                        input: row.get::<_, i64>(3)? as u64,
+                        output: row.get::<_, i64>(4)? as u64,
+                        reasoning: row.get::<_, i64>(5)? as u64,
+                        cache_read: row.get::<_, i64>(6)? as u64,
+                        cache_write: row.get::<_, i64>(7)? as u64,
+                    },
+                    row.get::<_, i64>(8)?,
+                ))
+            })?;
+            for row in rows {
+                let (session_id, session_model, cost, tokens, ts) = row?;
+                if sessions_with_parts.contains(&session_id) {
+                    continue;
+                }
+                if let Some(min_ts) = since_ms {
+                    if ts < min_ts {
+                        continue;
+                    }
+                }
+                let (provider_id, model_id) =
+                    resolve_provider_and_model("{}", session_model.as_deref());
+                all_sessions.insert(session_id.clone());
+                buckets.entry(provider_id).or_default().record(
+                    &session_id,
+                    model_id,
+                    &tokens,
+                    cost,
+                    ts,
+                );
+            }
+        }
+
+        let mut aggregate = UsageAggregate {
+            total_sessions: all_sessions.len() as u64,
+            ..Default::default()
+        };
+
+        let mut providers: Vec<ProviderUsageSummary> = buckets
+            .into_iter()
+            .map(|(provider_id, bucket)| {
+                aggregate.total_requests += bucket.requests;
+                aggregate.total_cost += bucket.cost;
+                aggregate.total_tokens.add(&bucket.tokens);
+
+                let mut models: Vec<ModelUsageSummary> = bucket
+                    .models
+                    .into_iter()
+                    .map(|(model_id, m)| ModelUsageSummary {
+                        model_id,
+                        requests: m.requests,
+                        cost: m.cost,
+                        tokens: m.tokens,
+                        last_used: m.last_used,
+                    })
+                    .collect();
+                models.sort_by(|a, b| {
+                    b.tokens
+                        .total()
+                        .cmp(&a.tokens.total())
+                        .then_with(|| b.requests.cmp(&a.requests))
+                        .then_with(|| a.model_id.cmp(&b.model_id))
+                });
+
+                ProviderUsageSummary {
+                    provider_id,
+                    requests: bucket.requests,
+                    sessions: bucket.sessions.len() as u64,
+                    cost: bucket.cost,
+                    tokens: bucket.tokens,
+                    last_used: bucket.last_used,
+                    models,
+                }
+            })
+            .collect();
+
+        providers.sort_by(|a, b| {
+            b.tokens
+                .total()
+                .cmp(&a.tokens.total())
+                .then_with(|| b.requests.cmp(&a.requests))
+                .then_with(|| a.provider_id.cmp(&b.provider_id))
+        });
+        aggregate.providers = providers;
+        Ok(aggregate)
     }
 
     pub fn delete_session(&self, id: &SessionId) -> Result<()> {
@@ -1486,5 +1744,117 @@ mod tests {
         let (mime, bytes) = store.get_blob(&hash).expect("blob").expect("some");
         assert_eq!(mime, "text/plain");
         assert_eq!(bytes, b"hello");
+    }
+
+    #[test]
+    fn provider_usage_aggregates_parts_and_legacy_sessions_without_double_counting() {
+        let (store, mut session) = store_with_session();
+        session.model = Some(ModelRef {
+            provider_id: "anthropic".into(),
+            model_id: "claude-sonnet-4".into(),
+            variant: None,
+        });
+        session.tokens = Tokens {
+            input: 999,
+            output: 999,
+            ..Default::default()
+        };
+        session.cost = 9.99;
+        store.update_session(&session).expect("update");
+
+        let msg1 = Message {
+            id: MessageId::new(),
+            session_id: session.id.clone(),
+            role: Role::Assistant,
+            seq: 1,
+            time_created: 1_000,
+            time_updated: 1_000,
+            model: Some("anthropic/claude-sonnet-4".into()),
+            agent: Some("build".into()),
+        };
+        store.add_message(&msg1).expect("msg1");
+        store
+            .put_part(&Part {
+                id: PartId::new(),
+                message_id: msg1.id.clone(),
+                session_id: session.id.clone(),
+                ordinal: 0,
+                data: PartData::StepFinish {
+                    reason: "stop".into(),
+                    cost: 0.25,
+                    tokens: Tokens {
+                        input: 100,
+                        output: 50,
+                        cache_read: 20,
+                        ..Default::default()
+                    },
+                },
+                time_created: 1_500,
+                time_updated: 1_500,
+            })
+            .expect("part1");
+
+        let msg2 = Message {
+            id: MessageId::new(),
+            session_id: session.id.clone(),
+            role: Role::Assistant,
+            seq: 2,
+            time_created: 3_000,
+            time_updated: 3_000,
+            model: Some("antigravity/gemini-3.5-pro".into()),
+            agent: Some("build".into()),
+        };
+        store.add_message(&msg2).expect("msg2");
+        store
+            .put_part(&Part {
+                id: PartId::new(),
+                message_id: msg2.id.clone(),
+                session_id: session.id.clone(),
+                ordinal: 0,
+                data: PartData::StepFinish {
+                    reason: "stop".into(),
+                    cost: 0.0,
+                    tokens: Tokens {
+                        input: 200,
+                        output: 80,
+                        reasoning: 40,
+                        ..Default::default()
+                    },
+                },
+                time_created: 3_500,
+                time_updated: 3_500,
+            })
+            .expect("part2");
+
+        // Legacy session without parts should contribute from session_v2.
+        let mut legacy = Session::new(session.project_id.clone(), &session.directory);
+        legacy.model = Some(ModelRef {
+            provider_id: "openai".into(),
+            model_id: "gpt-4o".into(),
+            variant: None,
+        });
+        legacy.tokens = Tokens {
+            input: 40,
+            output: 10,
+            ..Default::default()
+        };
+        legacy.cost = 0.05;
+        legacy.time_updated = 4_000;
+        store.create_session(&legacy).expect("legacy");
+
+        let all = store.provider_usage(None).expect("all usage");
+        assert_eq!(all.total_requests, 3);
+        assert_eq!(all.total_sessions, 2);
+        assert_eq!(all.providers.len(), 3);
+        assert_eq!(all.total_tokens.input, 340);
+        assert_eq!(all.total_tokens.output, 140);
+
+        let recent = store.provider_usage(Some(2_000)).expect("windowed usage");
+        assert_eq!(recent.total_requests, 2);
+        assert_eq!(recent.providers.len(), 2);
+        assert!(recent
+            .providers
+            .iter()
+            .all(|p| p.provider_id != "anthropic"));
     }
 }

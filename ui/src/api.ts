@@ -182,11 +182,123 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
+export type DirBrowseEntry = {
+  name: string;
+  path: string;
+  isGit: boolean;
+  hidden: boolean;
+};
+
+export type DirBrowseResult = {
+  current: string;
+  parent?: string | null;
+  separator: string;
+  crumbs: { name: string; path: string }[];
+  roots: { name: string; path: string; kind: "home" | "folder" | "code" | "drive" }[];
+  entries: DirBrowseEntry[];
+  truncated: boolean;
+};
+
+export type UsageTokens = {
+  input: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+
+export type ProviderModelUsage = {
+  id: string;
+  name: string;
+  requests: number;
+  cost: number;
+  tokens: UsageTokens;
+  totalTokens: number;
+  lastUsed: number;
+};
+
+export type ProviderQuota =
+  | {
+      kind: "opencode";
+      org?: { id?: string | null; name?: string | null };
+      go?: { rolling: Meter; weekly: Meter; monthly: Meter } | null;
+      budgets?: unknown[];
+    }
+  | {
+      kind: "openrouter";
+      usage?: number | null;
+      limit?: number | null;
+      limitRemaining?: number | null;
+      limitReset?: string | null;
+      isFreeTier?: boolean | null;
+      totalCredits?: number | null;
+      totalUsage?: number | null;
+    }
+  | {
+      kind: "deepseek";
+      isAvailable: boolean;
+      balances: {
+        currency: string;
+        totalBalance: string;
+        grantedBalance: string;
+        toppedUpBalance: string;
+      }[];
+    };
+
+export type ProviderUsageEntry = {
+  id: string;
+  name: string;
+  integrationId: string;
+  configured: boolean;
+  connectionMethod: "cli" | "device" | "key" | "env" | "none" | string;
+  connectionDetail?: string | null;
+  modelCount: number;
+  requests: number;
+  sessions: number;
+  cost: number;
+  tokens: UsageTokens;
+  totalTokens: number;
+  lastUsed?: number | null;
+  models: ProviderModelUsage[];
+  quota?: ProviderQuota | null;
+};
+
+export type UsageReport = {
+  connected: boolean;
+  opencodeConnected?: boolean;
+  org?: { id?: string; name?: string };
+  go?: { rolling: Meter; weekly: Meter; monthly: Meter };
+  budgets?: unknown[];
+  days?: number | null;
+  summary?: {
+    connectedProviders: number;
+    usedProviders: number;
+    totalRequests: number;
+    totalSessions: number;
+    totalCost: number;
+    totalTokens: UsageTokens;
+    totalTokenCount: number;
+  };
+  providers?: ProviderUsageEntry[];
+};
+
 export const api = {
   health: () => request<{ status: string; version: string }>("/health"),
   projects: () => request<Project[]>("/api/project"),
   createProject: (directory: string) =>
     request<Project>("/api/project", { method: "POST", body: JSON.stringify({ directory }) }),
+  browseDirs: (path?: string, hidden = false) => {
+    const params = new URLSearchParams();
+    if (path && path.trim()) params.set("path", path.trim());
+    if (hidden) params.set("hidden", "true");
+    const suffix = params.toString();
+    return request<DirBrowseResult>(`/api/fs/dirs${suffix ? `?${suffix}` : ""}`);
+  },
+  createDir: (parent: string, name: string) =>
+    request<{ name: string; path: string }>("/api/fs/mkdir", {
+      method: "POST",
+      body: JSON.stringify({ parent, name }),
+    }),
   updateProject: (
     id: string,
     body: {
@@ -329,13 +441,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ neverAskPermissions: enabled }),
     }),
-  usage: () =>
-    request<{
-      connected: boolean;
-      org?: { id?: string; name?: string };
-      go?: { rolling: Meter; weekly: Meter; monthly: Meter };
-      budgets?: unknown[];
-    }>("/api/usage"),
+  usage: (days?: number) => {
+    const query = days && days > 0 ? `?days=${days}` : "";
+    return request<UsageReport>(`/api/usage${query}`);
+  },
   dismissSession: (id: string) =>
     request<SessionState>(`/api/session/${id}/dismiss`, { method: "POST" }),
   openUrl: (url: string) =>

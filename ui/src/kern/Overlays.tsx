@@ -1,8 +1,8 @@
 import { For, Show, createSignal } from "solid-js";
 import type { InboxEntry } from "../api";
 import { api } from "../api";
-import { askText } from "../dialog";
 import { createPresence } from "./effects";
+import { pickFolder } from "./FolderPickerModal";
 import { Icon, KernMark } from "./icons";
 import { ChatGroups, SortSwitch, projectGlyph, projectName } from "./Sidebar";
 import { useModalDialog } from "./topLayer";
@@ -101,26 +101,8 @@ export function ProjectPicker() {
     });
 
   async function addFolder() {
-    const tauri = (window as unknown as { __TAURI__?: { dialog?: { open?: (options: unknown) => Promise<unknown> } } }).__TAURI__;
-    if (tauri?.dialog?.open) {
-      try {
-        const selected = await tauri.dialog.open({ directory: true, multiple: false, title: t("kern.addProjectTitle") });
-        if (typeof selected === "string" && selected) {
-          await openProject(selected);
-          return;
-        }
-      } catch {
-        /* fall back to text */
-      }
-    }
-    const path = await askText({
-      title: t("kern.addProjectTitle"),
-      message: t("kern.addProjectMessage"),
-      label: t("kern.folderPath"),
-      placeholder: "~/code/project",
-      confirmLabel: t("kern.addProjectConfirm"),
-    });
-    if (path) await openProject(path);
+    const selected = await pickFolder();
+    if (selected) await openProject(selected);
   }
 
   const presence = createPresence(projectPickerOpen, 180);

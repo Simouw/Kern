@@ -3,6 +3,7 @@ import { DialogHost } from "../dialog";
 import { ToastStack } from "../toast";
 import ChatStage from "./ChatStage";
 import ContextMenu from "./ContextMenu";
+import { FolderPickerModal } from "./FolderPickerModal";
 import ModelPicker, { ModelCatalog } from "./ModelPicker";
 import Missions from "./Missions";
 import Problems from "./Problems";
@@ -241,6 +242,7 @@ export default function KernApp() {
         <ModelCatalog />
         <InfoWindow />
         <ProjectPicker />
+        <FolderPickerModal />
         <FullAccessDialog />
         <WelcomeModal />
         <TourOverlay />

@@ -7915,9 +7915,9 @@ body {
    ============================================================================ */
 
 dialog.tour-welcome-dialog {
-  width: min(440px, calc(100vw - 24px));
-  padding: 22px 24px;
-  border-radius: 16px;
+  width: min(448px, calc(100vw - 32px));
+  padding: 26px 28px 24px;
+  border-radius: 18px;
   border: 1px solid var(--border-soft);
   background: var(--bg-elevated);
   color: var(--text-primary);

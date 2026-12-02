@@ -512,6 +512,292 @@ fn err_reason(raw: &str) -> &'static str {
     }
 }
 
+pub fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+}
+
+/// Expands a leading `~` or `~/` (or `~\`) to the user's home directory.
+pub fn expand_user_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        if let Some(home) = user_home_dir() {
+            return home;
+        }
+    } else if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        if let Some(home) = user_home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirBrowseQuery {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub hidden: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDirectoryBody {
+    pub parent: String,
+    pub name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DirEntryInfo {
+    name: String,
+    path: String,
+    is_git: bool,
+    hidden: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DirCrumb {
+    name: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DirRoot {
+    name: String,
+    path: String,
+    kind: &'static str,
+}
+
+const MAX_DIR_BROWSE_ENTRIES: usize = 500;
+
+fn build_crumbs(dir: &Path) -> Vec<DirCrumb> {
+    let mut ancestors: Vec<&Path> = dir.ancestors().collect();
+    ancestors.reverse();
+    ancestors
+        .into_iter()
+        .map(|p| {
+            let label = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| p.to_string_lossy().to_string());
+            DirCrumb {
+                name: label,
+                path: p.to_string_lossy().to_string(),
+            }
+        })
+        .collect()
+}
+
+fn quick_roots() -> Vec<DirRoot> {
+    let mut roots = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push = |name: String, path: PathBuf, kind: &'static str| {
+        if !path.is_dir() {
+            return;
+        }
+        let key = path
+            .canonicalize()
+            .unwrap_or_else(|_| path.clone())
+            .to_string_lossy()
+            .to_string();
+        if seen.insert(key.clone()) {
+            roots.push(DirRoot {
+                name,
+                path: key,
+                kind,
+            });
+        }
+    };
+
+    if let Some(home) = user_home_dir() {
+        push("Home".into(), home.clone(), "home");
+        for (rel, label, kind) in [
+            ("Desktop", "Desktop", "folder"),
+            ("Documents", "Documents", "folder"),
+            ("Downloads", "Downloads", "folder"),
+            ("code", "code", "code"),
+            ("Projects", "Projects", "code"),
+            ("projects", "projects", "code"),
+            ("repos", "repos", "code"),
+            ("workspace", "workspace", "code"),
+        ] {
+            push(label.into(), home.join(rel), kind);
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        for letter in b'A'..=b'Z' {
+            let drive = PathBuf::from(format!("{}:\\", letter as char));
+            if drive.is_dir() {
+                push(format!("{}:\\", letter as char), drive, "drive");
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        push("/".into(), PathBuf::from("/"), "drive");
+    }
+
+    roots
+}
+
+fn list_subdirs(dir: &Path, include_hidden: bool) -> ApiResult<(Vec<DirEntryInfo>, bool)> {
+    let read_dir = fs::read_dir(dir).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            ApiError::new(
+                StatusCode::FORBIDDEN,
+                format!("permission denied reading {}", dir.display()),
+            )
+        } else {
+            ApiError::bad_request(format!("cannot read {}: {error}", dir.display()))
+        }
+    })?;
+
+    let mut entries = Vec::new();
+    for item in read_dir.flatten() {
+        let Ok(file_type) = item.file_type() else {
+            continue;
+        };
+        let path = item.path();
+        let is_dir = file_type.is_dir() || (file_type.is_symlink() && path.is_dir());
+        if !is_dir {
+            continue;
+        }
+        let name = item.file_name().to_string_lossy().to_string();
+        let hidden = name.starts_with('.');
+        if hidden && !include_hidden {
+            continue;
+        }
+        let is_git = path.join(".git").exists();
+        entries.push(DirEntryInfo {
+            name,
+            path: path.to_string_lossy().to_string(),
+            is_git,
+            hidden,
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        a.hidden
+            .cmp(&b.hidden)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    let truncated = entries.len() > MAX_DIR_BROWSE_ENTRIES;
+    if truncated {
+        entries.truncate(MAX_DIR_BROWSE_ENTRIES);
+    }
+    Ok((entries, truncated))
+}
+
+fn browse_directories_blocking(query: DirBrowseQuery) -> ApiResult<Value> {
+    let raw = query.path.as_deref().map(str::trim).unwrap_or("");
+    let candidate = if raw.is_empty() {
+        user_home_dir()
+            .or_else(|| std::env::current_dir().ok())
+            .ok_or_else(|| ApiError::not_found("no default directory available"))?
+    } else {
+        expand_user_path(raw)
+    };
+    if !candidate.exists() {
+        return Err(ApiError::not_found(format!(
+            "directory does not exist: {}",
+            candidate.display()
+        )));
+    }
+    if !candidate.is_dir() {
+        return Err(ApiError::bad_request(format!(
+            "not a directory: {}",
+            candidate.display()
+        )));
+    }
+    let current = candidate
+        .canonicalize()
+        .unwrap_or_else(|_| candidate.clone());
+    let include_hidden = query.hidden.unwrap_or(false);
+    let (entries, truncated) = list_subdirs(&current, include_hidden)?;
+    let parent = current
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty());
+
+    Ok(json!({
+        "current": current.to_string_lossy(),
+        "parent": parent,
+        "separator": std::path::MAIN_SEPARATOR.to_string(),
+        "crumbs": build_crumbs(&current),
+        "roots": quick_roots(),
+        "entries": entries,
+        "truncated": truncated,
+    }))
+}
+
+/// Lists subdirectories for the in-app project folder browser (`GET /api/fs/dirs`).
+/// Returns directory metadata only — never regular file entries or file contents.
+pub async fn browse_directories(Query(query): Query<DirBrowseQuery>) -> ApiResult<Json<Value>> {
+    let value = tokio::task::spawn_blocking(move || browse_directories_blocking(query))
+        .await
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??;
+    Ok(Json(value))
+}
+
+fn create_directory_blocking(body: CreateDirectoryBody) -> ApiResult<Value> {
+    let parent_raw = body.parent.trim();
+    if parent_raw.is_empty() {
+        return Err(ApiError::bad_request("parent directory is required"));
+    }
+    let parent = expand_user_path(parent_raw);
+    if !parent.is_dir() {
+        return Err(ApiError::not_found(format!(
+            "parent directory does not exist: {}",
+            parent.display()
+        )));
+    }
+    let name = body.name.trim();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.chars().any(char::is_control)
+    {
+        return Err(ApiError::bad_request("invalid folder name"));
+    }
+    let target = parent.join(name);
+    if target.exists() {
+        return Err(ApiError::bad_request(
+            "a folder with that name already exists",
+        ));
+    }
+    fs::create_dir(&target)
+        .map_err(|error| ApiError::bad_request(format!("failed to create folder: {error}")))?;
+    let canon = target.canonicalize().unwrap_or(target);
+    Ok(json!({
+        "name": name,
+        "path": canon.to_string_lossy(),
+    }))
+}
+
+/// Creates a single new subfolder inside an existing directory (`POST /api/fs/mkdir`).
+pub async fn create_directory(Json(body): Json<CreateDirectoryBody>) -> ApiResult<Json<Value>> {
+    let value = tokio::task::spawn_blocking(move || create_directory_blocking(body))
+        .await
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??;
+    Ok(Json(value))
+}
+
 pub async fn open_url(Json(body): Json<OpenUrlBody>) -> ApiResult<Json<Value>> {
     let opened =
         open_external_url(&body.url).map_err(|(status, message)| ApiError::new(status, message))?;
@@ -610,5 +896,25 @@ mod tests {
             .expect("some");
         assert!(!st.unread);
         assert!(st.dismissed_at.is_some());
+    }
+
+    #[test]
+    fn dir_browser_lists_only_subdirs_and_creates_safe_folders() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let root = dir.path().canonicalize().expect("canon");
+        fs::create_dir_all(root.join("alpha/.git")).expect("alpha");
+        fs::create_dir_all(root.join(".secret_dir")).expect("hidden");
+        fs::write(root.join("note.txt"), "hi").expect("file");
+
+        let (visible, trunc) = list_subdirs(&root, false).expect("list");
+        assert!(!trunc);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].name, "alpha");
+        assert!(visible[0].is_git);
+
+        let (with_hidden, _) = list_subdirs(&root, true).expect("list hidden");
+        assert_eq!(with_hidden.len(), 2);
+        assert_eq!(with_hidden[0].name, "alpha");
+        assert_eq!(with_hidden[1].name, ".secret_dir");
     }
 }

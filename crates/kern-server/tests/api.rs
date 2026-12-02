@@ -2001,3 +2001,147 @@ async fn re_api_open_inspect_unknowns_and_clean_room_work() {
         .expect("bad resolve");
     assert_eq!(bad_resolve.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn folder_browser_and_multi_provider_usage_endpoints() {
+    let fixture = fixture();
+    let root = fixture._dir.path().canonicalize().expect("canon root");
+    std::fs::create_dir_all(root.join("alpha-repo/.git")).expect("alpha");
+    std::fs::write(root.join("plain-file.txt"), "hi").expect("file");
+
+    // 1. Directory browser lists only folders and prevents traversal on mkdir
+    let browse = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/fs/dirs?path={}", root.display()),
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("browse dirs");
+    assert_eq!(browse.status(), StatusCode::OK);
+    let listed = body_json(browse).await;
+    let entries = listed["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], "alpha-repo");
+    assert_eq!(entries[0]["isGit"], true);
+
+    let bad_mkdir = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/fs/mkdir",
+            Some(&fixture.token),
+            Some(json!({ "parent": root.to_string_lossy(), "name": "../escape" })),
+        ))
+        .await
+        .expect("bad mkdir");
+    assert_eq!(bad_mkdir.status(), StatusCode::BAD_REQUEST);
+
+    let good_mkdir = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/fs/mkdir",
+            Some(&fixture.token),
+            Some(json!({ "parent": root.to_string_lossy(), "name": "beta-app" })),
+        ))
+        .await
+        .expect("good mkdir");
+    assert_eq!(good_mkdir.status(), StatusCode::OK);
+    assert!(root.join("beta-app").is_dir());
+
+    // 2. Connect a provider via API key and record local usage for another provider
+    let store_key = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/auth/key",
+            Some(&fixture.token),
+            Some(json!({
+                "integrationId": "anthropic",
+                "label": "Anthropic dev",
+                "key": "sk-ant-test-key"
+            })),
+        ))
+        .await
+        .expect("store key");
+    assert_eq!(store_key.status(), StatusCode::OK);
+
+    let project = fixture
+        .state
+        .store
+        .project_for_directory(&root)
+        .expect("project");
+    let mut session = kern_schema::Session::new(project.id, root.to_string_lossy());
+    session.model = Some(kern_schema::ModelRef {
+        provider_id: "openai".into(),
+        model_id: "gpt-4o".into(),
+        variant: None,
+    });
+    fixture
+        .state
+        .store
+        .create_session(&session)
+        .expect("session");
+    let msg = Message {
+        id: MessageId::new(),
+        session_id: session.id.clone(),
+        role: Role::Assistant,
+        seq: 1,
+        time_created: kern_schema::now_ms(),
+        time_updated: kern_schema::now_ms(),
+        model: Some("openai/gpt-4o".into()),
+        agent: Some("build".into()),
+    };
+    fixture.state.store.add_message(&msg).expect("msg");
+    fixture
+        .state
+        .store
+        .put_part(&Part {
+            id: PartId::new(),
+            message_id: msg.id,
+            session_id: session.id,
+            ordinal: 0,
+            data: PartData::StepFinish {
+                reason: "stop".into(),
+                cost: 0.12,
+                tokens: Tokens {
+                    input: 500,
+                    output: 125,
+                    ..Default::default()
+                },
+            },
+            time_created: kern_schema::now_ms(),
+            time_updated: kern_schema::now_ms(),
+        })
+        .expect("part");
+
+    let usage_resp = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/api/usage?days=7",
+            Some(&fixture.token),
+            None,
+        ))
+        .await
+        .expect("usage");
+    assert_eq!(usage_resp.status(), StatusCode::OK);
+    let usage = body_json(usage_resp).await;
+    assert_eq!(usage["summary"]["totalRequests"], 1);
+    assert_eq!(usage["summary"]["totalTokenCount"], 625);
+    let providers = usage["providers"].as_array().expect("providers");
+    assert!(providers
+        .iter()
+        .any(|p| p["id"] == "anthropic" && p["configured"] == true));
+    assert!(providers
+        .iter()
+        .any(|p| p["id"] == "openai" && p["totalTokens"] == 625));
+}

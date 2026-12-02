@@ -10,7 +10,7 @@ export type TourInteractive = {
 
 export type TourStep = {
   id: string;
-  target: string;
+  target: string | (() => string);
   fallbackTarget?: string;
   title: (t: T) => string;
   description: (t: T) => string;

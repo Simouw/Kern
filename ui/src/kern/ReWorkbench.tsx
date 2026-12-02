@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import {
   reApi,
   type ReEngineInfo,
@@ -328,22 +328,31 @@ export default function ReWorkbench() {
     closeRe();
   }
 
-  onMount(async () => {
-    const initial = reInitialPath().trim();
-    if (initial) {
-      setOpenPathInput(initial);
-      setReInitialPath("");
-    } else {
-      const workspaceDir = current()?.directory ?? activeProject()?.worktree ?? "";
-      if (workspaceDir) setOpenPathInput(workspaceDir);
-    }
-    const ov = await refreshOverview();
-    if (initial) {
-      await handleOpenPath(initial);
-    } else if (ov?.targets.length) {
-      const t = ov.targets.find((x) => x.id === ov.activeTargetId) ?? ov.targets[0];
-      await loadTargetDetails(t);
-    }
+  onMount(() => {
+    const onTourTab = (event: Event) => {
+      const next = (event as CustomEvent<ReTab>).detail;
+      if (next) setTab(next);
+    };
+    window.addEventListener("kern:re-tab", onTourTab);
+    onCleanup(() => window.removeEventListener("kern:re-tab", onTourTab));
+
+    void (async () => {
+      const initial = reInitialPath().trim();
+      if (initial) {
+        setOpenPathInput(initial);
+        setReInitialPath("");
+      } else {
+        const workspaceDir = current()?.directory ?? activeProject()?.worktree ?? "";
+        if (workspaceDir) setOpenPathInput(workspaceDir);
+      }
+      const ov = await refreshOverview();
+      if (initial) {
+        await handleOpenPath(initial);
+      } else if (ov?.targets.length) {
+        const t = ov.targets.find((x) => x.id === ov.activeTargetId) ?? ov.targets[0];
+        await loadTargetDetails(t);
+      }
+    })();
   });
 
   createEffect(() => {
@@ -380,7 +389,7 @@ export default function ReWorkbench() {
             <ShellIcon name="re" size={16} />
             <span>{t("kern.reTitle")}</span>
           </h1>
-          <div class="re-mode-switch" role="group" aria-label={t("kern.reMode")}>
+          <div class="re-mode-switch" data-tour="re-mode-switch" role="group" aria-label={t("kern.reMode")}>
             <button
               type="button"
               class="re-mode-btn"
@@ -402,7 +411,7 @@ export default function ReWorkbench() {
           </div>
         </div>
 
-        <div class="re-inputs-row">
+        <div class="re-inputs-row" data-tour="re-inputs">
           <form
             class="re-input-group"
             onSubmit={(e) => {
@@ -498,7 +507,7 @@ export default function ReWorkbench() {
       </div>
 
       {/* Mode tabs */}
-      <nav class="re-tabs" role="tablist" aria-label={t("kern.reTitle")}>
+      <nav class="re-tabs" data-tour="re-tabs" role="tablist" aria-label={t("kern.reTitle")}>
         <button type="button" role="tab" aria-selected={tab() === "study"} class="re-tab" classList={{ active: tab() === "study" }} onClick={() => setTab("study")}>
           {t("kern.tabStudy")}
         </button>
@@ -544,7 +553,7 @@ export default function ReWorkbench() {
           <div class="re-scroll-pane">
             <div class="re-cards-grid">
               <Show when={activeTarget()} fallback={
-                <div class="re-card">
+                <div class="re-card" data-tour="re-ai-card">
                   <h3>{t("kern.quickStart")}</h3>
                   <p class="re-muted">{t("kern.quickStartBody")}</p>
                   <div class="re-btn-row">
@@ -573,7 +582,7 @@ export default function ReWorkbench() {
                 </div>
               }>
                 {(tgt) => (
-                  <div class="re-card">
+                  <div class="re-card" data-tour="re-ai-card">
                     <div class="re-card-top">
                       <div>
                         <h3>{tgt().name}</h3>

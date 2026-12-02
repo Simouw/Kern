@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import {
   gitApi,
   type GitBranch,
@@ -56,6 +56,42 @@ function countDiffLines(patch: string): { added: number; removed: number } {
   return { added, removed };
 }
 
+const DEMO_GIT_PATH = "__tour_demo__";
+
+function demoGitDiffFor(path: string): GitDiff {
+  if (path === "src/auth/session.ts") {
+    return {
+      path,
+      staged: true,
+      binary: false,
+      patch: [
+        "--- a/src/auth/session.ts",
+        "+++ b/src/auth/session.ts",
+        "@@ -12,6 +12,9 @@ export async function refreshToken(token: string) {",
+        "   if (!token) return null;",
+        "+  const res = await fetch(\"/api/auth/refresh\", { method: \"POST\" });",
+        "+  if (!res.ok) throw new Error(\"session expired\");",
+        "+  return res.json();",
+        " }",
+      ].join("\n"),
+    };
+  }
+  return {
+    path,
+    staged: false,
+    binary: false,
+    patch: [
+      "--- a/src/components/LoginButton.tsx",
+      "+++ b/src/components/LoginButton.tsx",
+      "@@ -8,4 +8,6 @@ export function LoginButton() {",
+      "-  return <button>Sign in</button>;",
+      "+  const [busy, setBusy] = createSignal(false);",
+      "+  return <button disabled={busy()}>{busy() ? \"Signing in…\" : \"Sign in\"}</button>;",
+      " }",
+    ].join("\n"),
+  };
+}
+
 export default function GitView(props: Props) {
   const [status, setStatus] = createSignal<GitStatus | null>(null);
   const [commits, setCommits] = createSignal<GitCommit[]>([]);
@@ -79,6 +115,17 @@ export default function GitView(props: Props) {
   const [prBody, setPrBody] = createSignal("");
   const [prBase, setPrBase] = createSignal("main");
 
+  onMount(() => {
+    const onTourTab = (event: Event) => {
+      const next = (event as CustomEvent<Tab>).detail;
+      if (next) setTab(next);
+    };
+    window.addEventListener("kern:git-tab", onTourTab);
+    onCleanup(() => window.removeEventListener("kern:git-tab", onTourTab));
+  });
+
+  const isDemo = () => props.path === DEMO_GIT_PATH;
+
   const stagedFiles = createMemo(() => (status()?.files ?? []).filter((file) => file.staged));
   const workingFiles = createMemo(() =>
     (status()?.files ?? []).filter((file) => file.unstaged || file.untracked || file.conflict),
@@ -91,6 +138,40 @@ export default function GitView(props: Props) {
 
   async function load() {
     setError("");
+    if (isDemo()) {
+      const files: GitFile[] = [
+        { path: "src/auth/session.ts", index: "M", worktree: " ", staged: true, unstaged: false, untracked: false, conflict: false },
+        { path: "src/components/LoginButton.tsx", index: " ", worktree: "M", staged: false, unstaged: true, untracked: false, conflict: false },
+      ];
+      setStatus({
+        path: "/demo/kern-sample-app",
+        name: "kern-sample-app",
+        branch: "feat/auth-flow",
+        detached: false,
+        oid: "a1b2c3d4",
+        upstream: "origin/feat/auth-flow",
+        ahead: 1,
+        behind: 0,
+        dirty: true,
+        state: "dirty",
+        operation: null,
+        counts: { staged: 1, unstaged: 1, untracked: 0, conflicts: 0, changed: 2 },
+        files,
+        github: null,
+      });
+      setCommits([
+        { id: "a1b2c3d4e5f6", short: "a1b2c3d", subject: "feat(auth): refresh expired session tokens", author: "Kern Demo", email: "demo@kern.local", time: Math.floor(Date.now() / 1000) - 3600, parents: ["e5f6a7b8c9d0"] },
+        { id: "e5f6a7b8c9d0", short: "e5f6a7b", subject: "ui: refine composer model selector", author: "Kern Demo", email: "demo@kern.local", time: Math.floor(Date.now() / 1000) - 86400, parents: [] },
+      ]);
+      setBranches([
+        { name: "feat/auth-flow", current: true, remote: false, ahead: 1, behind: 0 },
+        { name: "main", current: false, remote: false, ahead: 0, behind: 0 },
+      ]);
+      setWorktrees([]);
+      setSelected({ file: files[1], staged: false });
+      setDiff(demoGitDiffFor(files[1].path));
+      return;
+    }
     try {
       const [state, history, refs, trees, githubState] = await Promise.all([
         gitApi.status(props.path),
@@ -137,6 +218,10 @@ export default function GitView(props: Props) {
   });
 
   async function run(action: () => Promise<unknown>, success = "") {
+    if (isDemo()) {
+      setNotice(success || props.t("git.tourDemoNotice"));
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -154,6 +239,10 @@ export default function GitView(props: Props) {
   async function openDiff(file: GitFile, useStaged = file.staged) {
     const targetStaged = file.untracked ? false : useStaged;
     setSelected({ file, staged: targetStaged });
+    if (isDemo()) {
+      setDiff(demoGitDiffFor(file.path));
+      return;
+    }
     setError("");
     try {
       setDiff(await gitApi.diff(props.path, targetStaged, file.path));
@@ -163,6 +252,10 @@ export default function GitView(props: Props) {
   }
 
   async function generateMessage() {
+    if (isDemo()) {
+      setMessage("feat(auth): add loading state and auto token refresh");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -292,7 +385,7 @@ export default function GitView(props: Props) {
         <p class="git-notice">{notice()}</p>
       </Show>
 
-      <nav class="git-tabs" role="tablist" aria-label={props.t("git.changesHeading")}>
+      <nav class="git-tabs" data-tour="git-tabs" role="tablist" aria-label={props.t("git.changesHeading")}>
         <For
           each={
             [
@@ -334,7 +427,7 @@ export default function GitView(props: Props) {
             <Show when={tab() === "changes"}>
               <div class="git-columns git-changes-columns">
                 <aside class="git-changes-side">
-                  <section class="git-files">
+                  <section class="git-files" data-tour="git-files">
                     <Show when={state().operation}>
                       <div class="git-operation">
                         <span>{props.t("git.operationInProgress", { kind: state().operation!.kind })}</span>
@@ -474,7 +567,7 @@ export default function GitView(props: Props) {
                     </For>
                   </section>
 
-                  <section class="git-commit">
+                  <section class="git-commit" data-tour="git-commit">
                     <div class="git-commit-head">
                       <div class="git-commit-title-group">
                         <h3>{props.t("git.commit")}</h3>

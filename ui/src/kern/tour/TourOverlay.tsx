@@ -36,10 +36,23 @@ export function WelcomeModal() {
   const presence = createPresence(welcomeOpen, 180);
   const modal = useModalDialog(welcomeOpen, () => skipWelcome());
 
+  let dialogNode: HTMLDialogElement | undefined;
+  createEffect(() => {
+    if (!welcomeOpen() || !presence.mounted()) return;
+    const raf = requestAnimationFrame(() => {
+      if (dialogNode?.open) dialogNode.focus({ preventScroll: true });
+    });
+    onCleanup(() => cancelAnimationFrame(raf));
+  });
+
   return (
     <Show when={presence.mounted()}>
       <dialog
-        ref={modal.ref}
+        ref={(el) => {
+          dialogNode = el;
+          modal.ref(el);
+        }}
+        tabIndex={-1}
         class="kern-modal tour-welcome-dialog"
         data-state={presence.phase()}
         aria-labelledby="tour-welcome-title"
@@ -165,8 +178,8 @@ export function TourOverlay() {
       const arr = arrowEl();
       const middleware = [
         offset(14),
-        flip({ padding: 14, fallbackPlacements: ["bottom", "top", "right", "left"] }),
-        shift({ padding: 14 }),
+        flip({ padding: 16, fallbackPlacements: ["bottom", "top", "right", "left"] }),
+        shift({ padding: 16 }),
       ];
       if (arr) middleware.push(arrow({ element: arr, padding: 14 }));
 

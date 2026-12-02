@@ -1,6 +1,26 @@
 import { createSignal } from "solid-js";
-import { closeGit, closeRe, closeSettings, openSettings, settingsSection, view } from "../store";
+import type { Session } from "../../api";
+import {
+  activeProject,
+  closeGit,
+  closeRe,
+  closeSettings,
+  closeStudio,
+  current,
+  gitPath,
+  openGit,
+  openRe,
+  openSession,
+  openSettings,
+  openStudio,
+  projects,
+  setCurrent,
+  settingsSection,
+  studioOpen,
+  view,
+} from "../store";
 import { TOURS } from "./tours";
+import { resetTourDemoSignals } from "./tourSignals";
 import type { OnboardingPersistedState, TourDefinition, TourId, TourStep } from "./types";
 
 export const ONBOARDING_VERSION = 2;
@@ -9,6 +29,9 @@ const STORAGE_KEY = "kern.onboarding.v2";
 type ViewSnapshot = {
   view: "chat" | "settings" | "git" | "re";
   settingsSection: string;
+  studioOpen: boolean;
+  session: Session | null;
+  gitPath: string;
 };
 
 function defaultState(): OnboardingPersistedState {
@@ -133,6 +156,9 @@ function captureSnapshot() {
   snapshot = {
     view: view(),
     settingsSection: settingsSection(),
+    studioOpen: studioOpen(),
+    session: current(),
+    gitPath: gitPath(),
   };
 }
 
@@ -140,11 +166,37 @@ function restoreSnapshot() {
   const snap = snapshot;
   snapshot = null;
   if (!snap) return;
+
+  if (snap.session) {
+    if (current()?.id !== snap.session.id) {
+      void openSession(snap.session);
+    }
+  } else if (current()) {
+    setCurrent(null);
+  }
+
+  if (snap.studioOpen) {
+    openStudio();
+  } else {
+    closeStudio();
+  }
+
   if (snap.view === "settings") {
     closeGit();
     closeRe();
     openSettings(snap.settingsSection);
-  } else if (snap.view === "chat") {
+  } else if (snap.view === "git") {
+    closeSettings();
+    closeRe();
+    const dir =
+      snap.gitPath || snap.session?.directory || activeProject()?.worktree || projects()[0]?.worktree || "";
+    if (dir) openGit(dir);
+    else closeGit();
+  } else if (snap.view === "re") {
+    closeSettings();
+    closeGit();
+    openRe();
+  } else {
     closeSettings();
     closeGit();
     closeRe();
@@ -169,11 +221,14 @@ function queryVisibleElement(selector: string): HTMLElement | null {
 }
 
 async function waitForStepTarget(step: TourStep, seq: number): Promise<HTMLElement | null> {
-  const resolve = () =>
-    queryVisibleElement(step.target) ??
-    (step.fallbackTarget ? queryVisibleElement(step.fallbackTarget) : null);
+  const resolvePrimary = () => {
+    const primary = typeof step.target === "function" ? step.target() : step.target;
+    return queryVisibleElement(primary);
+  };
+  const resolveFallback = () =>
+    step.fallbackTarget ? queryVisibleElement(step.fallbackTarget) : null;
 
-  const immediate = resolve();
+  const immediate = resolvePrimary();
   if (immediate) return immediate;
 
   return new Promise((resolvePromise) => {
@@ -195,11 +250,12 @@ async function waitForStepTarget(step: TourStep, seq: number): Promise<HTMLEleme
         finish(null);
         return;
       }
-      const found = resolve();
+      const found = resolvePrimary();
       if (found) finish(found);
     };
 
     observer = new MutationObserver(() => {
+      if (raf) cancelAnimationFrame(raf);
       raf = requestAnimationFrame(probe);
     });
     observer.observe(document.body, {
@@ -210,8 +266,8 @@ async function waitForStepTarget(step: TourStep, seq: number): Promise<HTMLEleme
     });
 
     const timer = window.setTimeout(() => {
-      finish(resolve());
-    }, 1200);
+      finish(resolvePrimary() ?? resolveFallback());
+    }, 1500);
   });
 }
 
@@ -300,6 +356,7 @@ export function finishTour() {
   const id = activeTourId();
   currentStep()?.onExit?.();
   clearInteractive();
+  resetTourDemoSignals();
   transitionSeq++;
   setActiveTourId(null);
   setActiveSteps([]);
@@ -324,6 +381,7 @@ export function closeTour(options: { restore?: boolean; markSkipped?: boolean } 
   const shouldRestore = options.restore ?? true;
   currentStep()?.onExit?.();
   clearInteractive();
+  resetTourDemoSignals();
   transitionSeq++;
   setActiveTourId(null);
   setActiveSteps([]);

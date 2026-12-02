@@ -10,6 +10,8 @@ import type { T } from "../i18n";
 import { notify } from "../toast";
 import { onStudioCommand } from "../studioBus";
 import { Icon } from "../kern/icons";
+import { activeTourId } from "../kern/tour/TourController";
+import { tourStudioDemoMode } from "../kern/tour/tourSignals";
 import { lang, openFilePeek, studioCompat, studioPreviewTick } from "../kern/store";
 
 type Props = {
@@ -36,10 +38,16 @@ export default function StudioPanel(props: Props) {
   const [viewportMode, setViewportMode] = createSignal<"desktop" | "tablet" | "mobile">("desktop");
   const [autoStartedFor, setAutoStartedFor] = createSignal<string | null>(null);
   const [liveUpdated, setLiveUpdated] = createSignal(false);
+  const [demoPinned, setDemoPinned] = createSignal("");
   let frame: HTMLIFrameElement | undefined;
   let lastPreviewTick = 0;
 
   const attachments = () => studio()?.attachments ?? [];
+  const demoPreviewActive = () => !studio() && tourStudioDemoMode() === "preview";
+
+  createEffect(() => {
+    if (!demoPreviewActive()) setDemoPinned("");
+  });
 
   function previewUrl(base: string) {
     const url = new URL(base);
@@ -116,7 +124,7 @@ export default function StudioPanel(props: Props) {
   }
 
   function shortcut(event: KeyboardEvent) {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "i" && studio()) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "i" && (studio() || demoPreviewActive())) {
       event.preventDefault();
       toggleSelectMode();
     }
@@ -149,7 +157,7 @@ export default function StudioPanel(props: Props) {
         const compat = studioCompat();
         if (compat?.devCommand && !command()) setCommand(compat.devCommand);
         if (compat?.defaultPort && !port()) setPort(String(compat.defaultPort));
-        if (compat?.hasStaticPreview && autoStartedFor() !== id) {
+        if (!activeTourId() && compat?.hasStaticPreview && autoStartedFor() !== id) {
           setAutoStartedFor(id);
           await start();
         }
@@ -223,6 +231,10 @@ export default function StudioPanel(props: Props) {
   });
 
   async function start() {
+    if (!props.session.id) {
+      notify(props.t("studio.tourDemoNeedProject"), { tone: "info", timeout: 2200 });
+      return;
+    }
     setStarting(true);
     setError("");
     try {
@@ -286,8 +298,8 @@ export default function StudioPanel(props: Props) {
   });
 
   return (
-    <aside class="studio" classList={{ focus: props.focus }}>
-      <header class="studio-head">
+    <aside class="studio" data-tour="studio-panel" classList={{ focus: props.focus }}>
+      <header class="studio-head" data-tour="studio-head">
         <div class="studio-head-copy">
           <p class="studio-title-label">
             {props.t("kern.studioLabel")}
@@ -298,13 +310,15 @@ export default function StudioPanel(props: Props) {
           <p class="studio-sub">
             {studio()
               ? `${props.t("studio.live")} · ${studio()!.source}`
-              : studioCompat()?.frameworks.length
-                ? props.t("studio.detectedFrameworks", { list: studioCompat()!.frameworks.join(", ") })
-                : props.t("studio.subtitle")}
+              : demoPreviewActive()
+                ? `${props.t("studio.live")} · http://localhost:5173`
+                : studioCompat()?.frameworks.length
+                  ? props.t("studio.detectedFrameworks", { list: studioCompat()!.frameworks.join(", ") })
+                  : props.t("studio.subtitle")}
           </p>
         </div>
-        <div class="studio-head-actions">
-          <Show when={studio()}>
+        <div class="studio-head-actions" data-tour="studio-toolbar">
+          <Show when={studio() || demoPreviewActive()}>
             <button
               class="btn tiny preview-select-btn"
               classList={{ active: selectMode() }}
@@ -348,7 +362,7 @@ export default function StudioPanel(props: Props) {
               aria-label={props.t("studio.refresh")}
               onClick={() => {
                 if (frame && studio()) frame.src = previewUrl(studio()!.previewUrl);
-                void checkPreview();
+                if (studio()) void checkPreview();
               }}
             >
               <Icon name="refresh" size={14} />
@@ -382,49 +396,108 @@ export default function StudioPanel(props: Props) {
       <Show
         when={studio()}
         fallback={
-          <div class="studio-empty">
-            <div class="studio-empty-mark" aria-hidden="true">
-              <Icon name="columns" size={22} />
+          <Show
+            when={demoPreviewActive()}
+            fallback={
+              <div class="studio-empty" data-tour="studio-launch">
+                <div class="studio-empty-mark" aria-hidden="true">
+                  <Icon name="columns" size={22} />
+                </div>
+                <h2>{props.t("studio.design")}</h2>
+                <p class="studio-copy">{props.t("studio.emptyHint")}</p>
+                <button class="btn primary" disabled={starting()} onClick={() => void start()}>
+                  <Icon name="play" size={14} />
+                  {starting() ? props.t("studio.starting") : props.t("studio.start")}
+                </button>
+                <details class="studio-advanced" open={tourStudioDemoMode() === "launch"}>
+                  <summary class="micro">{props.t("studio.advanced")}</summary>
+                  <p class="studio-copy">{props.t("studio.advancedHint")}</p>
+                  <label class="studio-field">
+                    <span class="micro">{props.t("studio.command")}</span>
+                    <input
+                      class="input"
+                      placeholder="npm run dev"
+                      value={command()}
+                      onInput={(event) => setCommand(event.currentTarget.value)}
+                    />
+                  </label>
+                  <label class="studio-field">
+                    <span class="micro">{props.t("studio.port")}</span>
+                    <input
+                      class="input"
+                      placeholder="5173"
+                      inputmode="numeric"
+                      value={port()}
+                      onInput={(event) => setPort(event.currentTarget.value)}
+                    />
+                  </label>
+                  <label class="studio-field">
+                    <span class="micro">{props.t("studio.upstream")}</span>
+                    <input
+                      class="input"
+                      placeholder="http://localhost:5173"
+                      value={upstreamUrl()}
+                      onInput={(event) => setUpstreamUrl(event.currentTarget.value)}
+                    />
+                  </label>
+                </details>
+              </div>
+            }
+          >
+            <div class={`studio-frame-wrap preview-canvas-stage vp-${viewportMode()}`}>
+              <div class="studio-tour-demo-app" classList={{ selecting: selectMode() }}>
+                <div class="studio-tour-demo-bar">
+                  <span class="studio-tour-demo-url">localhost:5173</span>
+                  <span class="studio-tour-demo-vp">{viewportMode()}</span>
+                </div>
+                <div class="studio-tour-demo-card">
+                  <h4
+                    class="studio-tour-demo-el"
+                    onClick={() => setDemoPinned("h4.hero-title · App.tsx:18")}
+                  >
+                    {props.t("studio.tourDemoCardTitle")}
+                  </h4>
+                  <p
+                    class="studio-tour-demo-el"
+                    onClick={() => setDemoPinned("p.subtitle · App.tsx:21")}
+                  >
+                    {props.t("studio.tourDemoCardDesc")}
+                  </p>
+                  <div class="studio-tour-demo-actions">
+                    <button
+                      type="button"
+                      class="btn primary small studio-tour-demo-el"
+                      onClick={() => {
+                        if (!selectMode()) toggleSelectMode();
+                        setDemoPinned("button.primary · App.tsx:26");
+                      }}
+                    >
+                      {props.t("studio.tourDemoBtnPrimary")}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn ghost small studio-tour-demo-el"
+                      onClick={() => {
+                        if (!selectMode()) toggleSelectMode();
+                        setDemoPinned("button.secondary · App.tsx:31");
+                      }}
+                    >
+                      {props.t("studio.tourDemoBtnSecondary")}
+                    </button>
+                  </div>
+                  <Show when={demoPinned()}>
+                    <div class="studio-tour-pinned">
+                      <Icon name="pin" size={12} />
+                      <span>{props.t("studio.tourPinnedSample", { target: demoPinned() })}</span>
+                    </div>
+                  </Show>
+                </div>
+              </div>
             </div>
-            <h2>{props.t("studio.design")}</h2>
-            <p class="studio-copy">{props.t("studio.emptyHint")}</p>
-            <button class="btn primary" disabled={starting()} onClick={() => void start()}>
-              <Icon name="play" size={14} />
-              {starting() ? props.t("studio.starting") : props.t("studio.start")}
-            </button>
-            <details class="studio-advanced">
-              <summary class="micro">{props.t("studio.advanced")}</summary>
-              <p class="studio-copy">{props.t("studio.advancedHint")}</p>
-              <label class="studio-field">
-                <span class="micro">{props.t("studio.command")}</span>
-                <input
-                  class="input"
-                  placeholder="npm run dev"
-                  value={command()}
-                  onInput={(event) => setCommand(event.currentTarget.value)}
-                />
-              </label>
-              <label class="studio-field">
-                <span class="micro">{props.t("studio.port")}</span>
-                <input
-                  class="input"
-                  placeholder="5173"
-                  inputmode="numeric"
-                  value={port()}
-                  onInput={(event) => setPort(event.currentTarget.value)}
-                />
-              </label>
-              <label class="studio-field">
-                <span class="micro">{props.t("studio.upstream")}</span>
-                <input
-                  class="input"
-                  placeholder="http://localhost:5173"
-                  value={upstreamUrl()}
-                  onInput={(event) => setUpstreamUrl(event.currentTarget.value)}
-                />
-              </label>
-            </details>
-          </div>
+            <p class="studio-hint micro faint">
+              {selectMode() ? props.t("studio.hintActive") : props.t("studio.hintIdle")}
+            </p>
+          </Show>
         }
       >
         {(info) => (
